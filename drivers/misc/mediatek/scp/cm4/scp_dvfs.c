@@ -589,8 +589,9 @@ void wait_scp_dvfs_init_done(void)
 		mdelay(1);
 		count++;
 		if (count > 3000) {
-			pr_err("SCP dvfs driver init fail\n");
+			pr_err("SCP dvfs driver init fail (timeout, breaking to avoid watchdog)\n");
 			WARN_ON(1);
+			break;
 		}
 	}
 }
@@ -600,6 +601,11 @@ int scp_pll_ctrl_set(unsigned int pll_ctrl_flag, unsigned int pll_sel)
 	int idx;
 	int mux_idx = 0;
 	int ret = 0;
+
+	if (!mt_scp_pll || g_scp_dvfs_init_flag != 1) {
+		pr_err("%s: scp dvfs not initialized\n", __func__);
+		return -ENODEV;
+	}
 
 	pr_debug("%s(%d, %d)\n", __func__, pll_ctrl_flag, pll_sel);
 

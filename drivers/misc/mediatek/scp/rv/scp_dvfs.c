@@ -667,8 +667,9 @@ void wait_scp_dvfs_init_done(void)
 		mdelay(1);
 		count++;
 		if (count > 3000) {
-			pr_notice("SCP dvfs driver init fail\n");
+			pr_notice("SCP dvfs driver init fail (timeout, breaking to avoid watchdog)\n");
 			WARN_ON(1);
+			break;
 		}
 	}
 }
