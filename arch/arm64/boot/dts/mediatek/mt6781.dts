@@ -421,7 +421,7 @@
 		reserve-memory-scp_share {
 			compatible = "mediatek,reserve-memory-scp_share";
 			no-map;
-			size = <0x00 0x300000>;
+			size = <0x00 0x380000>;
 			alignment = <0x00 0x1000000>;
 			alloc-ranges = <0x00 0x50000000 0x00 0x40000000>;
 		};

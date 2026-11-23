@@ -1083,7 +1083,7 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 	if (num != NUMS_MEM_ID) {
 		pr_err("[SCP] number of entries of reserved memory %u / %u\n",
 			num, NUMS_MEM_ID);
-		BUG_ON(1);
+		WARN_ON(1);
 		return -1;
 	}
 
@@ -1123,7 +1123,7 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 		 */
 		pr_err("[SCP] Error: Wrong Address (0x%llx)\n",
 			(uint64_t)scp_mem_base_phys);
-		BUG_ON(1);
+		WARN_ON(1);
 		return -1;
 	}
 
@@ -1184,7 +1184,12 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 			(uint64_t)scp_reserve_mblock[id].size);
 #endif  // DEBUG
 	}
-	BUG_ON(accumlate_memory_size > scp_mem_size);
+	if (accumlate_memory_size > scp_mem_size) {
+		pr_err("[SCP] Error: accumlate_memory_size (0x%llx) > scp_mem_size (0x%llx)\n",
+			(uint64_t)accumlate_memory_size, (uint64_t)scp_mem_size);
+		WARN_ON(1);
+		return -ENOMEM;
+	}
 
 #ifdef DEBUG
 	for (id = 0; id < NUMS_MEM_ID; id++) {

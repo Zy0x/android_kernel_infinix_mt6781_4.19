@@ -1410,7 +1410,12 @@ static int scp_reserve_memory_ioremap(struct platform_device *pdev)
 #endif  // DEBUG
 	}
 #ifdef SCP_DEBUG_NODE_ENABLE
-	BUG_ON(accumlate_memory_size > scp_mem_size);
+	if (accumlate_memory_size > scp_mem_size) {
+		pr_err("[SCP] Error: accumlate_memory_size (0x%llx) > scp_mem_size (0x%llx)\n",
+			(uint64_t)accumlate_memory_size, (uint64_t)scp_mem_size);
+		WARN_ON(1);
+		return -ENOMEM;
+	}
 #endif
 #ifdef DEBUG
 	for (id = 0; id < NUMS_MEM_ID; id++) {
