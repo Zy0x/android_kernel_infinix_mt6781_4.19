@@ -668,12 +668,16 @@ static s32 mtk_smi_clks_get(struct mtk_smi_dev *smi)
 		return PTR_ERR(smi->clks[i]);
 	atomic_set(&(smi->clk_cnts), 0);
 
+	if (smi_dev_number == 1)
+		smi_dev_number = smi_get_dev_num();
+	count_number = count_number + 1;
+
 	if (count_number == smi_dev_number+1) {
 		ret = smi_register();
 		if (ret)
 			pr_info("Failed to register SMI_EXT driver\n");
-	} else if (count_number > smi_dev_number) {
-		pr_info("SMI probe too much\n");
+	} else if (count_number > smi_dev_number+1) {
+		pr_info("SMI probe too much (%d/%d)\n", count_number, smi_dev_number+1);
 	}
 
 	return 0;
@@ -779,8 +783,6 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 		dev_info(&pdev->dev, "LARB read failed:%d\n", ret);
 		return ret;
 	}
-	count_number = count_number + 1;
-
 	return mtk_smi_dev_probe(pdev, id);
 
 
@@ -816,7 +818,6 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 	if (!smi_dev)
 		return -ENOMEM;
 
-	count_number = count_number + 1;
 	return mtk_smi_dev_probe(pdev, id);
 }
 
@@ -881,7 +882,7 @@ err_unreg_smi:
 		late_initcall(mtk_smi_init_late);
 	#endif
 #else
-	#if (defined(CONFIG_MACH_MT6833) || defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6885))
+	#if (defined(CONFIG_MACH_MT6781) || defined(CONFIG_MACH_MT6833) || defined(CONFIG_MACH_MT6893) || defined(CONFIG_MACH_MT6885))
 		arch_initcall_sync(mtk_smi_init);
 	#else
 		arch_initcall(mtk_smi_init);

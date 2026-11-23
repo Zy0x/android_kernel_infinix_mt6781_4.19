@@ -446,6 +446,9 @@ smi_bwl_update(const u32 id, const u32 bwl, const bool soft, const char *user)
 	val = (soft ? 0x1000 : 0x3000) | SMI_PMQOS_BWL_MASK(bwl);
 	smi_scen_pair[SMI_LARB_NUM + comm][SMI_ESL_INIT][id & 0xffff].val = val;
 
+	if (!smi_dev[SMI_LARB_NUM + comm])
+		return;
+
 	if (ATOMR_CLK(SMI_LARB_NUM + comm)) {
 		smi_bus_prepare_enable(SMI_LARB_NUM + comm, user);
 		writel(val, smi_dev[SMI_LARB_NUM + comm]->base + smi_scen_pair[
@@ -462,14 +465,6 @@ void smi_ostd_update(const struct plist_head *head, const char *user)
 
 	if (plist_head_empty(head))
 		return;
-#if defined (CONFIG_MACH_MT6833)
-// TODO Migration
-	if (smi_dev[larb] == NULL){
-                 pr_notice("[SMI 6833] ERROR smi_ostd_update larb not ready \n");
-		return;
-	}
-#endif
-
 	plist_for_each_entry(req, head, owner_node) {
 		larb = SMI_PMQOS_LARB_DEC(req->master_id);
 		if (!req->updated || larb >= SMI_LARB_NUM)
@@ -483,6 +478,11 @@ void smi_ostd_update(const struct plist_head *head, const char *user)
 		else
 			ostd = req->ostd;
 		smi_scen_pair[larb][SMI_ESL_INIT][port].val = ostd;
+
+		if (!smi_dev[larb]) {
+			req->updated = false;
+			continue;
+		}
 
 		if (ATOMR_CLK(larb)) {
 			smi_bus_prepare_enable(larb, user);

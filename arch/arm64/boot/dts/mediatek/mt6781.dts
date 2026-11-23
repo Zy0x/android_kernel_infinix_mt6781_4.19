@@ -4265,7 +4265,7 @@
 	};
 
 	mdpsys_config@1b000000 {
-		compatible = "mediatek,mdpsys_config\0syscon";
+		compatible = "mediatek,mt6781-mdpsys\0mediatek,mdpsys_config\0syscon";
 		reg = <0x00 0x1b000000 0x00 0x1000>;
 		#clock-cells = <0x01>;
 		clocks = <0x6f 0x02 0x6f 0x03 0x6f 0x12 0x6f 0x13 0x6f 0x07>;
