@@ -1,8 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
+ * Copyright (C) 2010 - 2018 Novatek, Inc.
+ *
+ * $Revision: 46000 $
+ * $Date: 2019-06-12 14:25:52 +0800 (週三, 12 六月 2019) $
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
  */
-
 #ifndef _LINUX_NVT_TOUCH_H
 #define	_LINUX_NVT_TOUCH_H
 
@@ -10,6 +22,7 @@
 #include <linux/input.h>
 #include <linux/of.h>
 #include <linux/spi/spi.h>
+#include <linux/pm_qos.h>
 #include <linux/uaccess.h>
 
 #ifdef CONFIG_HAS_EARLYSUSPEND
@@ -65,6 +78,14 @@
 extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #endif
 #define TOUCH_FORCE_NUM 1000
+#define NVT_MICRO_GAIN_MAX 12
+#define NVT_MICRO_GAIN_DEFAULT 0
+#define NVT_MICRO_GAIN_MAX_OFF 36
+#define NVT_MICRO_GAIN_MAX_OFF_CEIL 120
+#define NVT_EDGE_GUARD_MAX 240
+#define NVT_EDGE_GUARD_DEFAULT 48
+#define NVT_SPI_SPEED_MIN 4800000
+#define NVT_SPI_SPEED_MAX 24000000
 
 /* Enable only when module have tp reset pin and connected to host */
 #define NVT_TOUCH_SUPPORT_HW_RST 0
@@ -127,6 +148,49 @@ struct nvt_ts_data {
 	uint8_t *xbuf;
 	struct mutex xbuf_lock;
 	bool irq_enabled;
+	bool irq_big_cores;
+	int spi_ctrl_irq;
+	bool game_mode_enabled;
+	bool hopping_fix_freq;
+	bool has_jitter_level;
+	uint8_t jitter_level;
+	bool has_smooth_level;
+	uint8_t smooth_level;
+	uint8_t last_cmd;
+	uint8_t last_cmd_sub;
+	uint8_t last_cmd_val;
+	uint8_t last_cmd_ack;
+	int32_t last_cmd_ret;
+	uint32_t spi_max_hz_req;
+	u64 irq_cnt;
+	u64 spi_err_cnt;
+	u64 csum_err_cnt;
+	u64 frame_cnt;
+	u64 dup_xy_cnt;
+	u64 micro_move_cnt;
+	ktime_t last_frame_kt;
+	u32 dt_us_last;
+	u32 dt_us_min;
+	u32 dt_us_max;
+	uint32_t last_x;
+	uint32_t last_y;
+	int32_t last_dx;
+	int32_t last_dy;
+	bool last_xy_valid;
+	struct pm_qos_request touch_qos;
+	bool touch_qos_active;
+	uint8_t micro_gain;
+	uint16_t edge_guard_px;
+	bool slot_active[TOUCH_MAX_FINGER_NUM];
+	bool slot_edge_lock[TOUCH_MAX_FINGER_NUM];
+	int32_t down_raw_x[TOUCH_MAX_FINGER_NUM];
+	int32_t down_raw_y[TOUCH_MAX_FINGER_NUM];
+	int32_t prev_raw_x[TOUCH_MAX_FINGER_NUM];
+	int32_t prev_raw_y[TOUCH_MAX_FINGER_NUM];
+	int32_t gain_off_x[TOUCH_MAX_FINGER_NUM];
+	int32_t gain_off_y[TOUCH_MAX_FINGER_NUM];
+	int32_t gain_acc_x[TOUCH_MAX_FINGER_NUM];
+	int32_t gain_acc_y[TOUCH_MAX_FINGER_NUM];
 #ifdef CONFIG_MTK_SPI
 	struct mt_chip_conf spi_ctrl;
 #endif
@@ -157,6 +221,22 @@ typedef enum {
 	EVENT_MAP_PROJECTID = 0x9A,
 } SPI_EVENT_MAP;
 
+/* Novatek extended host commands (register EVENT_MAP_HOST_CMD = 0x50) */
+#define EVENTBUFFER_HOPPING_POLLING_ON   0x73
+#define EVENTBUFFER_HOPPING_POLLING_OFF  0x74
+#define EVENTBUFFER_HOPPING_FIX_FREQ_ON  0x75
+#define EVENTBUFFER_HOPPING_FIX_FREQ_OFF 0x76
+#define EVENTBUFFER_HS_PLUG_IN           0x77
+#define EVENTBUFFER_HS_PLUG_OUT          0x78
+#define EVENTBUFFER_EDGE_LIMIT_VERTICAL  0x7A
+#define EVENTBUFFER_EDGE_LIMIT_LEFT_UP   0x7B
+#define EVENTBUFFER_EDGE_LIMIT_RIGHT_UP  0x7C
+#define EVENTBUFFER_GAME_ON              0x7D
+#define EVENTBUFFER_GAME_OFF             0x7E
+#define EVENTBUFFER_EXT_CMD              0x7F
+#define EVENTBUFFER_EXT_JITTER_LEVEL     0x0C
+#define EVENTBUFFER_EXT_SMOOTH_LEVEL     0x0D
+
 //---SPI READ/WRITE---
 #define SPI_WRITE_MASK(a)	(a | 0x80)
 #define SPI_READ_MASK(a)	(a & 0x7F)
@@ -183,14 +263,23 @@ void nvt_boot_ready(void);
 void nvt_bld_crc_enable(void);
 void nvt_fw_crc_enable(void);
 int32_t nvt_update_firmware(char *firmware_name);
-void nvt_irq_enable(bool enable);
-extern uint8_t bTouchIsAwake;
 int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state);
 int32_t nvt_get_fw_info(void);
 int32_t nvt_clear_fw_status(void);
 int32_t nvt_check_fw_status(void);
 int32_t nvt_set_page(uint32_t addr);
 int32_t nvt_write_addr(uint32_t addr, uint8_t data);
+int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
+			  uint8_t val, bool has_val, uint8_t *ack_out);
+int32_t nvt_set_game_mode(bool enable);
+int32_t nvt_set_spi_speed(uint32_t hz);
+void nvt_reapply_touch_modes(void);
+void nvt_set_micro_gain(uint8_t gain);
+void nvt_set_edge_guard(uint16_t px);
+void nvt_reset_touch_stats(void);
+void nvt_set_irq_big_cores(bool enable);
+void nvt_irq_enable(bool enable);
+extern uint8_t bTouchIsAwake;
 #if NVT_TOUCH_ESD_PROTECT
 extern void nvt_esd_check_enable(uint8_t enable);
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */

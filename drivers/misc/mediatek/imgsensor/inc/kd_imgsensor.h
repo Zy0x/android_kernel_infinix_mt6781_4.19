@@ -636,4 +636,31 @@ void KD_IMGSENSOR_PROFILE_I2C(char *tag, int trans_num);
 
 #define mDELAY(ms)     mdelay(ms)
 #define uDELAY(us)       udelay(us)
+
+/* Infinix X698 (Note 11S / 11 Pro) 4-Camera Stack */
+#ifndef S5KJN1_SENSOR_ID
+#define S5KJN1_SENSOR_ID                        0x38E1
+#endif
+#ifndef SENSOR_DRVNAME_S5KJN1_MIPI_RAW
+#define SENSOR_DRVNAME_S5KJN1_MIPI_RAW          "s5kjn1_mipi_raw"
+#endif
+#ifndef HI1631Q_SENSOR_ID
+#define HI1631Q_SENSOR_ID                       0x1631
+#endif
+#ifndef SENSOR_DRVNAME_HI1631Q_MIPI_RAW
+#define SENSOR_DRVNAME_HI1631Q_MIPI_RAW         "hi1631q_mipi_raw"
+#endif
+#ifndef GC02M1_SENSOR_ID
+#define GC02M1_SENSOR_ID                        0x02e0
+#endif
+#ifndef SENSOR_DRVNAME_GC02M1_MIPI_RAW
+#define SENSOR_DRVNAME_GC02M1_MIPI_RAW          "gc02m1_mipi_raw"
+#endif
+#ifndef GC02M1B_SENSOR_ID
+#define GC02M1B_SENSOR_ID                       0x02e0
+#endif
+#ifndef SENSOR_DRVNAME_GC02M1B_MIPI_RAW
+#define SENSOR_DRVNAME_GC02M1B_MIPI_RAW         "gc02m1b_mipi_raw"
+#endif
+
 #endif              /* _KD_IMGSENSOR_H */

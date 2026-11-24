@@ -2400,7 +2400,7 @@ out_unlock:
 }
 
 int kbase_mem_shrink(struct kbase_context *const kctx,
-		struct kbase_va_region *const reg, u64 const new_pages)
+		struct kbase_va_region *const reg, u64 new_pages)
 {
 	u64 delta, old_pages;
 	int err;
@@ -2420,6 +2420,7 @@ int kbase_mem_shrink(struct kbase_context *const kctx,
 	delta = old_pages - new_pages;
 
 #ifdef CONFIG_MALI_2MB_ALLOC
+	{
 		struct tagged_addr *start_free = reg->gpu_alloc->pages + new_pages;
 
 		/* Move the end of new committed range to a valid location.

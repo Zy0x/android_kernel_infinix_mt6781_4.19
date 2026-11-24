@@ -16,7 +16,8 @@ config HAVE_MTK_ENABLE_GENIEZONE
 
 config MTK_ENABLE_GENIEZONE
 	tristate "MTK GenieZone enable"
-	depends on HAVE_MTK_ENABLE_GENIEZONE
+	select MTK_GZ_KREE
+	select VIRTIO
 	help
 	  This is used for Trusty to support MTK Geniezone
 	  Irq will be masked in trusty irq handler

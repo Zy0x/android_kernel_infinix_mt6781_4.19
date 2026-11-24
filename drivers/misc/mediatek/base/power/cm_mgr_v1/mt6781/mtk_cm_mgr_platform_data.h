@@ -73,10 +73,10 @@ unsigned int cpu_power_ratio_down[CM_MGR_EMI_OPP] = {120, 120, 40, 60};
 unsigned int vcore_power_ratio_up[CM_MGR_EMI_OPP] = {100, 100, 100, 100};
 unsigned int vcore_power_ratio_down[CM_MGR_EMI_OPP] = {100, 100, 100, 100};
 unsigned int debounce_times_up_adb[CM_MGR_EMI_OPP] = {0, 0, 0, 0};
-unsigned int debounce_times_down_adb[CM_MGR_EMI_OPP] = {3, 0, 0, 0};
+unsigned int debounce_times_down_adb[CM_MGR_EMI_OPP] = {6, 0, 0, 0};
 
 int debounce_times_reset_adb;
-int debounce_times_perf_down = 5;
+int debounce_times_perf_down = 15;
 int debounce_times_perf_force_down = 100;
 static int update;
 static int update_v2f_table = 1;

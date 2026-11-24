@@ -37,3 +37,4 @@ subdir-ccflags-y += $(CUSTOM_KERNEL_FLAGS)
 
 obj-y += $(subst ",,$(CONFIG_MTK_PLATFORM_SENSOR))/
 
+subdir-ccflags-y += -Wno-unused-variable -Wno-unused-function

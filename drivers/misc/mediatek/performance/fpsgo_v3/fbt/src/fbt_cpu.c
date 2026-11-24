@@ -3267,10 +3267,10 @@ void __exit fbt_cpu_exit(void)
 
 int __init fbt_cpu_init(void)
 {
-	bhr = 5;
-	bhr_opp = 1;
+	bhr = 20;
+	bhr_opp = 2;
 	rescue_opp_c = (NR_FREQ_CPU - 1);
-	rescue_opp_f = 5;
+	rescue_opp_f = 8;
 	rescue_percent = DEF_RESCUE_PERCENT;
 	min_rescue_percent = 10;
 	short_rescue_ns = DEF_RESCUE_NS_TH;

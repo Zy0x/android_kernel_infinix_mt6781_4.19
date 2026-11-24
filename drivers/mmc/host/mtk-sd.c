@@ -331,7 +331,7 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define MSDC_ASYNC_FLAG (0x1 << 1)
 #define MSDC_MMAP_FLAG (0x1 << 2)
 
-#define MTK_MMC_AUTOSUSPEND_DELAY	50
+#define MTK_MMC_AUTOSUSPEND_DELAY	10000
 #define CMD_TIMEOUT         (HZ/10 * 5)	/* 100ms x5 */
 #define DAT_TIMEOUT         (HZ    * 5)	/* 1000ms x5 */
 
@@ -2961,7 +2961,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	else
 		mmc->max_seg_size = BDMA_DESC_BUFLEN;
 	mmc->max_blk_size = 2048;
-	mmc->max_req_size = 512 * 1024;
+	mmc->max_req_size = 1024 * 1024;
 	mmc->max_blk_count = mmc->max_req_size / 512;
 	if (host->dev_comp->support_64g)
 		host->dma_mask = DMA_BIT_MASK(36);

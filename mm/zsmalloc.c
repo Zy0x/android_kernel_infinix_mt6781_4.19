@@ -567,7 +567,7 @@ static inline void zs_stat_dec(struct size_class *class,
 static inline unsigned long zs_stat_get(struct size_class *class,
 				int type)
 {
-	return class->stats.objs[type];
+	return READ_ONCE(class->stats.objs[type]);
 }
 
 #ifdef CONFIG_ZSMALLOC_STAT
@@ -830,7 +830,11 @@ static int get_pages_per_zspage(int class_size)
 		waste = zspage_size % class_size;
 		usedpc = (zspage_size - waste) * 100 / zspage_size;
 
-		if (usedpc > max_usedpc) {
+		if (waste == 0) {
+			max_usedpc_order = i;
+			break;
+		}
+		if (usedpc > max_usedpc + 1) {
 			max_usedpc = usedpc;
 			max_usedpc_order = i;
 		}
@@ -2322,6 +2326,9 @@ static unsigned long __zs_compact(struct zs_pool *pool,
 	struct zspage *src_zspage;
 	struct zspage *dst_zspage = NULL;
 	unsigned long pages_freed = 0;
+
+	if (!zs_can_compact(class))
+		return 0;
 
 	spin_lock(&class->lock);
 	while ((src_zspage = isolate_zspage(class, true))) {

@@ -1,11 +1,26 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
+ * Copyright (C) 2010 - 2018 Novatek, Inc.
+ *
+ * $Revision: 47376 $
+ * $Date: 2019-07-12 09:06:29 +0800 (週五, 12 七月 2019) $
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
  */
 
 
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/uaccess.h>
+#include <linux/string.h>
 
 #include "nt36xxx.h"
 
@@ -14,6 +29,13 @@
 #define NVT_BASELINE "nvt_baseline"
 #define NVT_RAW "nvt_raw"
 #define NVT_DIFF "nvt_diff"
+#define NVT_GAME_MODE "nvt_game_mode"
+#define NVT_TOUCH_CMD "nvt_touch_cmd"
+#define NVT_SPI_SPEED "nvt_spi_speed"
+#define NVT_TOUCH_STATS "nvt_touch_stats"
+#define NVT_MICRO_GAIN "nvt_micro_gain"
+#define NVT_EDGE_GUARD "nvt_edge_guard"
+#define NVT_IRQ_BIG_CORES "nvt_irq_big_cores"
 
 #define BUS_TRANSFER_LENGTH  256
 
@@ -31,6 +53,13 @@ static struct proc_dir_entry *NVT_proc_fw_version_entry;
 static struct proc_dir_entry *NVT_proc_baseline_entry;
 static struct proc_dir_entry *NVT_proc_raw_entry;
 static struct proc_dir_entry *NVT_proc_diff_entry;
+static struct proc_dir_entry *NVT_proc_game_mode_entry;
+static struct proc_dir_entry *NVT_proc_touch_cmd_entry;
+static struct proc_dir_entry *NVT_proc_spi_speed_entry;
+static struct proc_dir_entry *NVT_proc_touch_stats_entry;
+static struct proc_dir_entry *NVT_proc_micro_gain_entry;
+static struct proc_dir_entry *NVT_proc_edge_guard_entry;
+static struct proc_dir_entry *NVT_proc_irq_big_cores_entry;
 
 /*******************************************************
 Description:
@@ -498,6 +527,318 @@ static const struct file_operations nvt_diff_fops = {
 	.release = seq_release,
 };
 
+static int nvt_game_mode_show(struct seq_file *m, void *v)
+{
+	if (!ts || !ts->client)
+		return -ENODEV;
+
+	seq_printf(m, "game_mode=%d pid=0x%04X fw_ver=0x%02X spi_hz=%u irq=%d last_cmd=0x%02X sub=0x%02X val=0x%02X ack=0x%02X ret=%d\n",
+		   ts->game_mode_enabled ? 1 : 0, ts->nvt_pid, ts->fw_ver,
+		   ts->client->max_speed_hz, ts->client->irq,
+		   ts->last_cmd, ts->last_cmd_sub, ts->last_cmd_val,
+		   ts->last_cmd_ack, ts->last_cmd_ret);
+	return 0;
+}
+
+static int nvt_game_mode_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_game_mode_show, NULL);
+}
+
+static ssize_t nvt_game_mode_write(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	unsigned int val;
+	int32_t ret;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (kstrtouint(strim(kbuf), 10, &val))
+		return -EINVAL;
+
+	ret = nvt_set_game_mode(val != 0);
+	return ret < 0 ? ret : (ssize_t)count;
+}
+
+static const struct file_operations nvt_game_mode_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_game_mode_open,
+	.read = seq_read,
+	.write = nvt_game_mode_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int nvt_touch_cmd_show(struct seq_file *m, void *v)
+{
+	if (!ts)
+		return -ENODEV;
+
+	seq_printf(m, "last_cmd=0x%02X sub=0x%02X val=0x%02X ack=0x%02X ret=%d\n",
+		   ts->last_cmd, ts->last_cmd_sub, ts->last_cmd_val,
+		   ts->last_cmd_ack, ts->last_cmd_ret);
+	return 0;
+}
+
+static int nvt_touch_cmd_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_touch_cmd_show, NULL);
+}
+
+static ssize_t nvt_touch_cmd_write(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
+{
+	char kbuf[32];
+	unsigned int b0 = 0, b1 = 0, b2 = 0;
+	int n;
+	uint8_t ack = 0xFF;
+	int32_t ret;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	n = sscanf(strim(kbuf), "%x %x %x", &b0, &b1, &b2);
+	if (n < 1 || b0 > 0xFF || b1 > 0xFF || b2 > 0xFF)
+		return -EINVAL;
+
+	ret = nvt_send_host_cmd((uint8_t)b0, (uint8_t)b1, (n >= 2),
+				(uint8_t)b2, (n >= 3), &ack);
+	return ret < 0 ? ret : (ssize_t)count;
+}
+
+static const struct file_operations nvt_touch_cmd_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_touch_cmd_open,
+	.read = seq_read,
+	.write = nvt_touch_cmd_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int nvt_spi_speed_show(struct seq_file *m, void *v)
+{
+	if (!ts || !ts->client)
+		return -ENODEV;
+
+	seq_printf(m, "spi_hz=%u req=%u\n",
+		   ts->client->max_speed_hz, ts->spi_max_hz_req);
+	return 0;
+}
+
+static int nvt_spi_speed_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_spi_speed_show, NULL);
+}
+
+static ssize_t nvt_spi_speed_write(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
+{
+	char kbuf[24];
+	unsigned int hz;
+	int32_t ret;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (kstrtouint(strim(kbuf), 10, &hz))
+		return -EINVAL;
+
+	ret = nvt_set_spi_speed((uint32_t)hz);
+	return ret < 0 ? ret : (ssize_t)count;
+}
+
+static const struct file_operations nvt_spi_speed_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_spi_speed_open,
+	.read = seq_read,
+	.write = nvt_spi_speed_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int nvt_touch_stats_show(struct seq_file *m, void *v)
+{
+	uint32_t ev_addr = 0;
+
+	if (!ts || !ts->client)
+		return -ENODEV;
+
+	mutex_lock(&ts->lock);
+	ev_addr = ts->mmap ? ts->mmap->EVENT_BUF_ADDR : 0;
+	seq_printf(m, "awake=%u pid=0x%04X fw_ver=0x%02X ev_buf=0x%05X spi_hz=%u spi_req=%u game=%d hop_fix=%d jitter=%d(0x%02X) smooth=%d(0x%02X) gain=%u eg=%u qos=%d irq_big=%d\n",
+		   bTouchIsAwake, ts->nvt_pid, ts->fw_ver, ev_addr,
+		   ts->client->max_speed_hz, ts->spi_max_hz_req,
+		   ts->game_mode_enabled ? 1 : 0, ts->hopping_fix_freq ? 1 : 0,
+		   ts->has_jitter_level ? 1 : 0, ts->jitter_level,
+		   ts->has_smooth_level ? 1 : 0, ts->smooth_level,
+		   ts->micro_gain, ts->edge_guard_px, ts->touch_qos_active ? 1 : 0,
+		   ts->irq_big_cores ? 1 : 0);
+	seq_printf(m, "irq=%llu frame=%llu spi_err=%llu csum_err=%llu dup_xy=%llu micro_move=%llu\n",
+		   ts->irq_cnt, ts->frame_cnt, ts->spi_err_cnt, ts->csum_err_cnt,
+		   ts->dup_xy_cnt, ts->micro_move_cnt);
+	seq_printf(m, "dt_us(last/min/max)=%u/%u/%u last_xy=(%u,%u) last_d=(%d,%d)\n",
+		   ts->dt_us_last,
+		   (ts->dt_us_min == U32_MAX) ? 0 : ts->dt_us_min,
+		   ts->dt_us_max, ts->last_x, ts->last_y, ts->last_dx, ts->last_dy);
+	seq_printf(m, "last_cmd=0x%02X sub=0x%02X val=0x%02X ack=0x%02X ret=%d\n",
+		   ts->last_cmd, ts->last_cmd_sub, ts->last_cmd_val,
+		   ts->last_cmd_ack, ts->last_cmd_ret);
+	mutex_unlock(&ts->lock);
+
+	return 0;
+}
+
+static int nvt_touch_stats_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_touch_stats_show, NULL);
+}
+
+static ssize_t nvt_touch_stats_write(struct file *file, const char __user *buf,
+				     size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+
+	nvt_reset_touch_stats();
+	return (ssize_t)count;
+}
+
+static int nvt_micro_gain_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%u\n", ts ? ts->micro_gain : 0);
+	return 0;
+}
+
+static int nvt_micro_gain_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_micro_gain_show, NULL);
+}
+
+static ssize_t nvt_micro_gain_write(struct file *file, const char __user *buf,
+				    size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	unsigned int val;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (kstrtouint(strim(kbuf), 10, &val) || val > NVT_MICRO_GAIN_MAX)
+		return -EINVAL;
+	nvt_set_micro_gain((uint8_t)val);
+	return (ssize_t)count;
+}
+
+static const struct file_operations nvt_micro_gain_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_micro_gain_open,
+	.read = seq_read,
+	.write = nvt_micro_gain_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int nvt_edge_guard_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%u\n", ts ? ts->edge_guard_px : 0);
+	return 0;
+}
+
+static int nvt_edge_guard_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_edge_guard_show, NULL);
+}
+
+static ssize_t nvt_edge_guard_write(struct file *file, const char __user *buf,
+				    size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	unsigned int val;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (kstrtouint(strim(kbuf), 10, &val) || val > NVT_EDGE_GUARD_MAX)
+		return -EINVAL;
+	nvt_set_edge_guard((uint16_t)val);
+	return (ssize_t)count;
+}
+
+static const struct file_operations nvt_edge_guard_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_edge_guard_open,
+	.read = seq_read,
+	.write = nvt_edge_guard_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int nvt_irq_big_cores_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%u\n", (ts && ts->irq_big_cores) ? 1 : 0);
+	return 0;
+}
+
+static int nvt_irq_big_cores_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_irq_big_cores_show, NULL);
+}
+
+static ssize_t nvt_irq_big_cores_write(struct file *file, const char __user *buf,
+				       size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	unsigned int val;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (kstrtouint(strim(kbuf), 10, &val) || val > 1)
+		return -EINVAL;
+	nvt_set_irq_big_cores(val != 0);
+	return (ssize_t)count;
+}
+
+static const struct file_operations nvt_irq_big_cores_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_irq_big_cores_open,
+	.read = seq_read,
+	.write = nvt_irq_big_cores_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static const struct file_operations nvt_touch_stats_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_touch_stats_open,
+	.read = seq_read,
+	.write = nvt_touch_stats_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+
 /*******************************************************
 Description:
 	Novatek touchscreen extra function proc. file node
@@ -540,6 +881,34 @@ int32_t nvt_extra_proc_init(void)
 		NVT_LOG("create proc/%s Succeeded!\n", NVT_DIFF);
 	}
 
+	NVT_proc_game_mode_entry = proc_create(NVT_GAME_MODE, 0664, NULL, &nvt_game_mode_fops);
+	if (NVT_proc_game_mode_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_GAME_MODE);
+
+	NVT_proc_touch_cmd_entry = proc_create(NVT_TOUCH_CMD, 0664, NULL, &nvt_touch_cmd_fops);
+	if (NVT_proc_touch_cmd_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_TOUCH_CMD);
+
+	NVT_proc_spi_speed_entry = proc_create(NVT_SPI_SPEED, 0664, NULL, &nvt_spi_speed_fops);
+	if (NVT_proc_spi_speed_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_SPI_SPEED);
+
+	NVT_proc_touch_stats_entry = proc_create(NVT_TOUCH_STATS, 0664, NULL, &nvt_touch_stats_fops);
+	if (NVT_proc_touch_stats_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_TOUCH_STATS);
+
+	NVT_proc_micro_gain_entry = proc_create(NVT_MICRO_GAIN, 0664, NULL, &nvt_micro_gain_fops);
+	if (NVT_proc_micro_gain_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_MICRO_GAIN);
+
+	NVT_proc_edge_guard_entry = proc_create(NVT_EDGE_GUARD, 0664, NULL, &nvt_edge_guard_fops);
+	if (NVT_proc_edge_guard_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_EDGE_GUARD);
+
+	NVT_proc_irq_big_cores_entry = proc_create(NVT_IRQ_BIG_CORES, 0664, NULL, &nvt_irq_big_cores_fops);
+	if (NVT_proc_irq_big_cores_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_IRQ_BIG_CORES);
+
 	return 0;
 }
 
@@ -575,6 +944,41 @@ void nvt_extra_proc_deinit(void)
 		remove_proc_entry(NVT_DIFF, NULL);
 		NVT_proc_diff_entry = NULL;
 		NVT_LOG("Removed /proc/%s\n", NVT_DIFF);
+	}
+
+	if (NVT_proc_game_mode_entry != NULL) {
+		remove_proc_entry(NVT_GAME_MODE, NULL);
+		NVT_proc_game_mode_entry = NULL;
+	}
+
+	if (NVT_proc_touch_cmd_entry != NULL) {
+		remove_proc_entry(NVT_TOUCH_CMD, NULL);
+		NVT_proc_touch_cmd_entry = NULL;
+	}
+
+	if (NVT_proc_spi_speed_entry != NULL) {
+		remove_proc_entry(NVT_SPI_SPEED, NULL);
+		NVT_proc_spi_speed_entry = NULL;
+	}
+
+	if (NVT_proc_touch_stats_entry != NULL) {
+		remove_proc_entry(NVT_TOUCH_STATS, NULL);
+		NVT_proc_touch_stats_entry = NULL;
+	}
+
+	if (NVT_proc_micro_gain_entry != NULL) {
+		remove_proc_entry(NVT_MICRO_GAIN, NULL);
+		NVT_proc_micro_gain_entry = NULL;
+	}
+
+	if (NVT_proc_edge_guard_entry != NULL) {
+		remove_proc_entry(NVT_EDGE_GUARD, NULL);
+		NVT_proc_edge_guard_entry = NULL;
+	}
+
+	if (NVT_proc_irq_big_cores_entry != NULL) {
+		remove_proc_entry(NVT_IRQ_BIG_CORES, NULL);
+		NVT_proc_irq_big_cores_entry = NULL;
 	}
 }
 #endif
