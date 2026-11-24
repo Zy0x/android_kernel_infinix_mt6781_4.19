@@ -413,6 +413,7 @@ static int mtk_gpio_create_attr(void)
 				pr_notice("[pinctrl]error create mtk_gpio\n");
 				break;
 			}
+			break;
 		}
 
 		pin = (pin + 1) - gdesc->gdev->chip->base;

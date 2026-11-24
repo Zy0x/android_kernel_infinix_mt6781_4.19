@@ -13,6 +13,149 @@
 		phandle = <0x91>;
 	};
 
+
+	opp_table0 {
+		compatible = "operating-points-v2";
+		opp-shared;
+		phandle = <0x210>;
+
+		opp0 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <600000>;
+		};
+		opp1 {
+			opp-hz = /bits/ 64 <774000000>;
+			opp-microvolt = <675000>;
+		};
+		opp2 {
+			opp-hz = /bits/ 64 <875000000>;
+			opp-microvolt = <700000>;
+		};
+		opp3 {
+			opp-hz = /bits/ 64 <975000000>;
+			opp-microvolt = <725000>;
+		};
+		opp4 {
+			opp-hz = /bits/ 64 <1075000000>;
+			opp-microvolt = <750000>;
+		};
+		opp5 {
+			opp-hz = /bits/ 64 <1175000000>;
+			opp-microvolt = <775000>;
+		};
+		opp6 {
+			opp-hz = /bits/ 64 <1275000000>;
+			opp-microvolt = <800000>;
+		};
+		opp7 {
+			opp-hz = /bits/ 64 <1375000000>;
+			opp-microvolt = <825000>;
+		};
+		opp8 {
+			opp-hz = /bits/ 64 <1500000000>;
+			opp-microvolt = <856250>;
+		};
+		opp9 {
+			opp-hz = /bits/ 64 <1618000000>;
+			opp-microvolt = <875000>;
+		};
+		opp10 {
+			opp-hz = /bits/ 64 <1666000000>;
+			opp-microvolt = <900000>;
+		};
+		opp11 {
+			opp-hz = /bits/ 64 <1733000000>;
+			opp-microvolt = <925000>;
+		};
+		opp12 {
+			opp-hz = /bits/ 64 <1800000000>;
+			opp-microvolt = <950000>;
+		};
+		opp13 {
+			opp-hz = /bits/ 64 <1866000000>;
+			opp-microvolt = <981250>;
+		};
+		opp14 {
+			opp-hz = /bits/ 64 <1933000000>;
+			opp-microvolt = <1006250>;
+		};
+		opp15 {
+			opp-hz = /bits/ 64 <2000000000>;
+			opp-microvolt = <1031250>;
+		};
+	};
+
+	opp_table1 {
+		compatible = "operating-points-v2";
+		opp-shared;
+		phandle = <0x211>;
+
+		opp0 {
+			opp-hz = /bits/ 64 <774000000>;
+			opp-microvolt = <675000>;
+		};
+		opp1 {
+			opp-hz = /bits/ 64 <835000000>;
+			opp-microvolt = <693750>;
+		};
+		opp2 {
+			opp-hz = /bits/ 64 <919000000>;
+			opp-microvolt = <718750>;
+		};
+		opp3 {
+			opp-hz = /bits/ 64 <1002000000>;
+			opp-microvolt = <743750>;
+		};
+		opp4 {
+			opp-hz = /bits/ 64 <1085000000>;
+			opp-microvolt = <775000>;
+		};
+		opp5 {
+			opp-hz = /bits/ 64 <1169000000>;
+			opp-microvolt = <800000>;
+		};
+		opp6 {
+			opp-hz = /bits/ 64 <1308000000>;
+			opp-microvolt = <843750>;
+		};
+		opp7 {
+			opp-hz = /bits/ 64 <1419000000>;
+			opp-microvolt = <875000>;
+		};
+		opp8 {
+			opp-hz = /bits/ 64 <1530000000>;
+			opp-microvolt = <912500>;
+		};
+		opp9 {
+			opp-hz = /bits/ 64 <1670000000>;
+			opp-microvolt = <956250>;
+		};
+		opp10 {
+			opp-hz = /bits/ 64 <1733000000>;
+			opp-microvolt = <981250>;
+		};
+		opp11 {
+			opp-hz = /bits/ 64 <1796000000>;
+			opp-microvolt = <1012500>;
+		};
+		opp12 {
+			opp-hz = /bits/ 64 <1860000000>;
+			opp-microvolt = <1037500>;
+		};
+		opp13 {
+			opp-hz = /bits/ 64 <1923000000>;
+			opp-microvolt = <1062500>;
+		};
+		opp14 {
+			opp-hz = /bits/ 64 <1986000000>;
+			opp-microvolt = <1093750>;
+		};
+		opp15 {
+			opp-hz = /bits/ 64 <2050000000>;
+			opp-microvolt = <1118750>;
+		};
+	};
+
 	cpus {
 		#address-cells = <0x01>;
 		#size-cells = <0x00>;
@@ -23,6 +166,9 @@
 			reg = <0x00>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x08>;
 		};
@@ -33,6 +179,9 @@
 			reg = <0x100>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x09>;
 		};
@@ -43,6 +192,9 @@
 			reg = <0x200>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x0a>;
 		};
@@ -53,6 +205,9 @@
 			reg = <0x300>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x0b>;
 		};
@@ -63,6 +218,9 @@
 			reg = <0x400>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x0c>;
 		};
@@ -73,6 +231,9 @@
 			reg = <0x500>;
 			enable-method = "psci";
 			clock-frequency = <0x77359400>;
+			operating-points-v2 = <0x210>;
+			dynamic-power-coefficient = <0x55>;
+			capacity-dmips-mhz = <0x1ab>;
 			cpu-idle-states = <0x02 0x03 0x04 0x05>;
 			phandle = <0x0d>;
 		};
@@ -83,6 +244,9 @@
 			reg = <0x600>;
 			enable-method = "psci";
 			clock-frequency = <0x7a308480>;
+			operating-points-v2 = <0x211>;
+			dynamic-power-coefficient = <0x113>;
+			capacity-dmips-mhz = <0x400>;
 			cpu-idle-states = <0x06 0x07 0x04 0x05>;
 			phandle = <0x0e>;
 		};
@@ -93,6 +257,9 @@
 			reg = <0x700>;
 			enable-method = "psci";
 			clock-frequency = <0x7a308480>;
+			operating-points-v2 = <0x211>;
+			dynamic-power-coefficient = <0x113>;
+			capacity-dmips-mhz = <0x400>;
 			cpu-idle-states = <0x06 0x07 0x04 0x05>;
 			phandle = <0x0f>;
 		};
@@ -529,6 +696,51 @@
 		reg = <0x00 0x10001000 0x00 0x1000 0x00 0x10006000 0x00 0x1000 0x00 0x1020e000 0x00 0x1000 0x00 0x10000000 0x00 0x1000 0x00 0x14002000 0x00 0x1000>;
 		#clock-cells = <0x01>;
 		phandle = <0x2d>;
+	};
+
+	mdpsys_config@1b000000 {
+		compatible = "mediatek,mt6781-mdpsys\0mediatek,mdpsys_config\0syscon";
+		reg = <0x00 0x1b000000 0x00 0x1000>;
+		#clock-cells = <0x01>;
+		clocks = <0x6f 0x02 0x6f 0x03 0x6f 0x12 0x6f 0x13 0x6f 0x07>;
+		clock-names = "MDP_IMG_DL_ASYNC0\0MDP_IMG_DL_ASYNC1\0MDP_IMG_DL_RELAY0_ASYNC0\0MDP_IMG_DL_RELAY1_ASYNC1\0MDP_APB_BUS";
+		phandle = <0x6f>;
+	};
+
+	vdec_gcon@1602f000 {
+		compatible = "mediatek,vdec_gcon\0mediatek,mt6833-vdec_gcon\0syscon";
+		reg = <0x00 0x1602f000 0x00 0x1000>;
+		pwr-regmap = <0x6b>;
+		#clock-cells = <0x01>;
+		phandle = <0x70>;
+	};
+
+	camsys@1a000000 {
+		compatible = "mediatek,camsys\0syscon";
+		reg = <0x00 0x1a000000 0x00 0x1000>;
+		#clock-cells = <0x01>;
+		phandle = <0x2e>;
+	};
+
+	camsys_rawa@1a04f000 {
+		compatible = "mediatek,camsys_rawa\0syscon";
+		reg = <0x00 0x1a04f000 0x00 0x1000>;
+		#clock-cells = <0x01>;
+		phandle = <0x71>;
+	};
+
+	camsys_rawb@1a06f000 {
+		compatible = "mediatek,camsys_rawb\0syscon";
+		reg = <0x00 0x1a06f000 0x00 0x1000>;
+		#clock-cells = <0x01>;
+		phandle = <0x72>;
+	};
+
+	ipesys@1c000000 {
+		compatible = "mediatek,ipesys\0syscon";
+		reg = <0x00 0x1c000000 0x00 0x1000>;
+		#clock-cells = <0x01>;
+		phandle = <0x73>;
 	};
 
 	cache_parity {
@@ -1136,8 +1348,8 @@
 		reg = <0x00 0x1000a000 0x00 0x1000>;
 	};
 
-	apirq@1000b000 {
-		compatible = "mediatek,apirq";
+	eint@1000b000 {
+		compatible = "mediatek,eint\0mediatek,apirq";
 		reg = <0x00 0x1000b000 0x00 0x1000>;
 		phandle = <0x2c>;
 	};
@@ -1582,6 +1794,7 @@
 
 			mt6358_rtc {
 				compatible = "mediatek,mt6358-rtc";
+				bootmode = <0x91>;
 				interrupts = <0x40 0x00>;
 				interrupt-names = "rtc";
 				base = <0x580>;
@@ -2029,6 +2242,7 @@
 
 	cmdq-test {
 		compatible = "mediatek,cmdq-test";
+		status = "disabled";
 		mediatek,gce = <0x38>;
 		mmsys_config = <0x39>;
 		mediatek,gce-subsys = <0x63 0x01>;
@@ -2072,6 +2286,7 @@
 
 	mt6358_gauge {
 		compatible = "mediatek,mt6358_gauge";
+		bootmode = <0x91>;
 		gauge_name = "gauge";
 		alias_name = "MT6358";
 	};
@@ -3109,7 +3324,7 @@
 		gce-event-names = "disp_mutex0_eof\0disp_token_stream_dirty0\0disp_token_sodi0\0disp_wait_dsi0_te\0disp_token_stream_eof0\0disp_dsi0_eof\0disp_token_esd_eof0\0disp_rdma0_eof0\0disp_wdma0_eof0\0disp_token_stream_block0\0disp_token_cabc_eof0\0disp_wdma0_eof2\0disp_dsi0_sof0";
 		gce-events = <0x38 0x1b2 0x38 0x280 0x38 0x29f 0x38 0x1c2 0x38 0x281 0x38 0x19a 0x38 0x282 0x38 0x19e 0x38 0x19b 0x38 0x283 0x38 0x284 0x38 0x19b 0x38 0x18e>;
 		helper-name = "MTK_DRM_OPT_STAGE\0MTK_DRM_OPT_USE_CMDQ\0MTK_DRM_OPT_USE_M4U\0MTK_DRM_OPT_SODI_SUPPORT\0MTK_DRM_OPT_IDLE_MGR\0MTK_DRM_OPT_IDLEMGR_SWTCH_DECOUPLE\0MTK_DRM_OPT_IDLEMGR_BY_REPAINT\0MTK_DRM_OPT_IDLEMGR_ENTER_ULPS\0MTK_DRM_OPT_IDLEMGR_KEEP_LP11\0MTK_DRM_OPT_DYNAMIC_RDMA_GOLDEN_SETTING\0MTK_DRM_OPT_IDLEMGR_DISABLE_ROUTINE_IRQ\0MTK_DRM_OPT_MET_LOG\0MTK_DRM_OPT_USE_PQ\0MTK_DRM_OPT_ESD_CHECK_RECOVERY\0MTK_DRM_OPT_ESD_CHECK_SWITCH\0MTK_DRM_OPT_PRESENT_FENCE\0MTK_DRM_OPT_RDMA_UNDERFLOW_AEE\0MTK_DRM_OPT_DSI_UNDERRUN_AEE\0MTK_DRM_OPT_HRT\0MTK_DRM_OPT_HRT_MODE\0MTK_DRM_OPT_DELAYED_TRIGGER\0MTK_DRM_OPT_OVL_EXT_LAYER\0MTK_DRM_OPT_AOD\0MTK_DRM_OPT_RPO\0MTK_DRM_OPT_DUAL_PIPE\0MTK_DRM_OPT_DC_BY_HRT\0MTK_DRM_OPT_OVL_WCG\0MTK_DRM_OPT_OVL_SBCH\0MTK_DRM_OPT_COMMIT_NO_WAIT_VBLANK\0MTK_DRM_OPT_MET\0MTK_DRM_OPT_REG_PARSER_RAW_DUMP\0MTK_DRM_OPT_VP_PQ\0MTK_DRM_OPT_GAME_PQ\0MTK_DRM_OPT_MMPATH\0MTK_DRM_OPT_HBM\0MTK_DRM_OPT_VDS_PATH_SWITCH\0MTK_DRM_OPT_LAYER_REC\0MTK_DRM_OPT_CLEAR_LAYER\0MTK_DRM_OPT_LFR\0MTK_DRM_OPT_DYN_MIPI_CHANGE\0MTK_DRM_OPT_SF_PF";
-		helper-value = <0x00 0x01 0x01 0x00 0x01 0x00 0x01 0x00 0x00 0x00 0x01 0x00 0x01 0x01 0x01 0x01 0x00 0x01 0x01 0x01 0x00 0x01 0x00 0x01 0x00 0x00 0x00 0x00 0x01 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x01 0x00 0x01 0x01>;
+		helper-value = <0x00 0x01 0x01 0x00 0x01 0x00 0x01 0x00 0x00 0x00 0x01 0x00 0x01 0x01 0x01 0x01 0x00 0x01 0x01 0x01 0x00 0x01 0x00 0x01 0x00 0x00 0x00 0x00 0x01 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x01 0x00 0x01 0x00>;
 		phandle = <0xfb>;
 	};
 
@@ -3509,7 +3724,7 @@
 	};
 
 	pwmleds {
-		compatible = "mediatek,pwm-leds";
+		compatible = "mediatek,disp-pwm-leds";
 
 		backlight {
 			label = "lcd-backlight";
@@ -4018,14 +4233,6 @@
 		reg = <0x00 0x16018000 0x00 0x8000>;
 	};
 
-	vdec_gcon@1602f000 {
-		compatible = "mediatek,vdec_gcon\0mediatek,mt6833-vdec_gcon\0syscon";
-		reg = <0x00 0x1602f000 0x00 0x1000>;
-		pwr-regmap = <0x6b>;
-		#clock-cells = <0x01>;
-		phandle = <0x70>;
-	};
-
 	venc_gcon@17000000 {
 		compatible = "mediatek,venc_gcon\0mediatek,mt6833-venc_gcon\0syscon";
 		reg = <0x00 0x17000000 0x00 0x10000>;
@@ -4089,13 +4296,6 @@
 		phandle = <0x115>;
 	};
 
-	camsys@1a000000 {
-		compatible = "mediatek,camsys\0syscon";
-		reg = <0x00 0x1a000000 0x00 0x1000>;
-		#clock-cells = <0x01>;
-		phandle = <0x2e>;
-	};
-
 	cam_smi_subcom@1a00c000 {
 		compatible = "mediatek,cam_smi_subcom\0mediatek,smi_common";
 		reg = <0x00 0x1a00c000 0x00 0x1000>;
@@ -4110,20 +4310,6 @@
 		clocks = <0x2d 0x08>;
 		clock-names = "scp-cam";
 		mediatek,smi-id = <0x1b>;
-	};
-
-	camsys_rawa@1a04f000 {
-		compatible = "mediatek,camsys_rawa\0syscon";
-		reg = <0x00 0x1a04f000 0x00 0x1000>;
-		#clock-cells = <0x01>;
-		phandle = <0x71>;
-	};
-
-	camsys_rawb@1a06f000 {
-		compatible = "mediatek,camsys_rawb\0syscon";
-		reg = <0x00 0x1a06f000 0x00 0x1000>;
-		#clock-cells = <0x01>;
-		phandle = <0x72>;
 	};
 
 	flashlight_core {
@@ -4241,15 +4427,6 @@
 		compatible = "mediatek,camsv8";
 		reg = <0x00 0x1a097000 0x00 0x1000>;
 		interrupts = <0x00 0x108 0x04>;
-	};
-
-	mdpsys_config@1b000000 {
-		compatible = "mediatek,mt6781-mdpsys\0mediatek,mdpsys_config\0syscon";
-		reg = <0x00 0x1b000000 0x00 0x1000>;
-		#clock-cells = <0x01>;
-		clocks = <0x6f 0x02 0x6f 0x03 0x6f 0x12 0x6f 0x13 0x6f 0x07>;
-		clock-names = "MDP_IMG_DL_ASYNC0\0MDP_IMG_DL_ASYNC1\0MDP_IMG_DL_RELAY0_ASYNC0\0MDP_IMG_DL_RELAY1_ASYNC1\0MDP_APB_BUS";
-		phandle = <0x6f>;
 	};
 
 	mdp_mutex@1b001000 {
@@ -4438,13 +4615,6 @@
 		reg = <0x00 0x1c000000 0x00 0x1000>;
 	};
 
-	ipesys@1c000000 {
-		compatible = "mediatek,ipesys\0syscon";
-		reg = <0x00 0x1c000000 0x00 0x1000>;
-		#clock-cells = <0x01>;
-		phandle = <0x73>;
-	};
-
 	fdvt@1c001000 {
 		compatible = "mediatek,fdvt";
 		reg = <0x00 0x1c001000 0x00 0x1000>;
@@ -4618,6 +4788,7 @@
 
 	mt_charger {
 		compatible = "mediatek,mt-charger";
+		bootmode = <0x91>;
 		phandle = <0x12e>;
 	};
 
@@ -4643,6 +4814,7 @@
 
 	charger {
 		compatible = "mediatek,charger";
+		bootmode = <0x91>;
 		algorithm_name = "SwitchCharging2";
 		enable_type_c;
 		power_path_support;
@@ -5075,7 +5247,7 @@
 		sleep = "/sleep@10006000";
 		spmtwam = "/spmtwam@10006000";
 		toprgu = "/toprgu@10007000";
-		eint = "/apirq@1000b000";
+		eint = "/eint@1000b000";
 		apmixed = "/apmixed@1000c000";
 		pwrap = "/pwrap@1000d000";
 		main_pmic = "/pwrap@1000d000/mt6358-pmic";

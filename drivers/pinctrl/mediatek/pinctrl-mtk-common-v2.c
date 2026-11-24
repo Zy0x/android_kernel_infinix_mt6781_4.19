@@ -498,6 +498,8 @@ int mtk_build_eint(struct mtk_pinctrl *hw, struct platform_device *pdev)
 		node = of_parse_phandle(np, "reg_base_eint", 0);
 	#else
 		node = of_find_node_by_name(NULL, "eint");
+		if (!node)
+			node = of_parse_phandle(np, "reg_base_eint", 0);
 	#endif /* CONFIG_MACH_MT6739 */
 		if (!node)
 			return -ENODEV;

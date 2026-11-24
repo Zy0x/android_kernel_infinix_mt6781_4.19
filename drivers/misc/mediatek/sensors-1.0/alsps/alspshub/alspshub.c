@@ -938,7 +938,11 @@ static int alspshub_register_backlight(struct alspshub_ipi_data *obj)
 	memset(&obj->backlight_nb, 0, sizeof(obj->backlight_nb));
 	obj->backlight_nb.notifier_call = backlight_level_notifier_callback;
 
+#ifdef CONFIG_LEDS_MTK_DISP
 	return backlight_level_register_notifier(&obj->backlight_nb);
+#else
+	return 0;
+#endif
 }
 
 static int alspshub_probe(struct platform_device *pdev)
