@@ -55,3 +55,4 @@ obj-$(CONFIG_CHARGER_SC8551_3) += sc8551_3.o
 obj-$(CONFIG_CHARGER_LN8000) += ln8000_charger.o
 obj-$(CONFIG_CHARGER_LN8000_2) += ln8000_charger_2.o
 obj-$(CONFIG_CHARGER_PPM) += pd_policy_manager.o
+obj-y += lynx_power.o

@@ -9,6 +9,7 @@
 #include <linux/time.h>
 #include <linux/slab.h>
 #include "mtk_intf.h"
+#include "lynx_power.h"
 
 #define PE40_VBUS_STEP 50
 #define PE40_MIN_WATT 5000000
@@ -288,7 +289,7 @@ bool pe40_is_ready(void)
 	tmp = battery_get_bat_temperature();
 
 	if (!adapter_is_support_pd_pps() ||
-		tmp > pe4->data.high_temp_to_enter_pe40 ||
+		tmp > (g_lynx_hyper_charge ? 47 : pe4->data.high_temp_to_enter_pe40) ||
 		tmp < pe4->data.low_temp_to_enter_pe40)
 		return false;
 

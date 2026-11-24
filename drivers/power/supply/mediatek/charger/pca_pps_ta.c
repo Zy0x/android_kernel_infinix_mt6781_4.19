@@ -10,7 +10,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
-#include <mt-plat/prop_chgalgo_class.h>
+#include <mt-plat/v1/prop_chgalgo_class.h>
 #include <tcpm.h>
 
 #define PCA_PPS_TA_VERSION	"2.0.0_G"

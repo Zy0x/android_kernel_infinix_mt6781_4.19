@@ -249,8 +249,7 @@ static int __init sol_perf_setup(char *str)
 }
 __setup("sol_perf=", sol_perf_setup);
 
-bool g_lynx_thermal_silencer;
-EXPORT_SYMBOL(g_lynx_thermal_silencer);
+extern bool g_lynx_thermal_silencer;
 static unsigned int g_lynx_oc_max_khz = 1004200;
 static DEFINE_MUTEX(mt_gpufreq_power_lock);
 static DEFINE_MUTEX(mt_gpufreq_limit_table_lock);

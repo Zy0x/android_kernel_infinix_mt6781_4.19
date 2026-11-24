@@ -28,6 +28,7 @@
 
 #include "mtk_charger_intf.h"
 #include "rt9471.h"
+#include "lynx_power.h"
 #define RT9471_DRV_VERSION	"1.0.16_MTK"
 
 enum rt9471_stat_idx {
@@ -2316,10 +2317,92 @@ static int rt9471_plug_out(struct charger_device *chg_dev)
 	return ret;
 }
 
+static struct rt9471_chip *g_rt9471_chip;
+
+int rt9471_lynx_get_hw_info(bool *hz, bool *chg_en, bool *chg_done,
+			    bool *vbus_gd, u32 *aicr_ua)
+{
+	struct rt9471_chip *chip = g_rt9471_chip;
+	enum rt9471_ic_stat ic_stat = RT9471_ICSTAT_SLEEP;
+	bool tmp_bool = false;
+	u32 tmp_u32 = 0;
+
+	if (!chip)
+		return -ENODEV;
+
+	if (hz) {
+		__rt9471_is_hz_enabled(chip, &tmp_bool);
+		*hz = tmp_bool;
+	}
+	if (chg_en) {
+		__rt9471_is_chg_enabled(chip, &tmp_bool);
+		*chg_en = tmp_bool;
+	}
+	if (chg_done) {
+		if (__rt9471_get_ic_stat(chip, &ic_stat) >= 0)
+			*chg_done = (ic_stat == RT9471_ICSTAT_CHGDONE);
+		else
+			*chg_done = false;
+	}
+	if (vbus_gd)
+		*vbus_gd = rt9471_is_vbus_gd(chip);
+	if (aicr_ua) {
+		if (__rt9471_get_aicr(chip, &tmp_u32) >= 0)
+			*aicr_ua = tmp_u32;
+		else
+			*aicr_ua = 0;
+	}
+	return 0;
+}
+EXPORT_SYMBOL(rt9471_lynx_get_hw_info);
+
+int rt9471_set_bypass_mode(bool enable)
+{
+	struct rt9471_chip *chip = g_rt9471_chip;
+
+	if (!chip) {
+		pr_warn("rt9471: g_rt9471_chip is NULL\n");
+		return -ENODEV;
+	}
+
+	pr_info("rt9471: set bypass mode: %d (effective=%d)\n",
+		enable ? 1 : 0, lynx_is_bypass_effective() ? 1 : 0);
+
+	if (enable) {
+		u32 aicr = 0, mivr = 0;
+		u32 min_aicr = (mt_get_charger_type() == STANDARD_HOST) ? 500000 : 3200000;
+
+		mutex_lock(&chip->hz_lock);
+		chip->hz_users[RT9471_HZU_PP] = false;
+		chip->hz_users[RT9471_HZU_VBUS_GD] = false;
+		__rt9471_enable_hz(chip, false);
+		mutex_unlock(&chip->hz_lock);
+
+		rt9471_clr_bit(chip, RT9471_REG_FUNCTION,
+			       RT9471_HZ_MASK | RT9471_BATFETDIS_MASK);
+		__rt9471_enable_chg(chip, false);
+		__rt9471_enable_safe_tmr(chip, false);
+
+		if (__rt9471_get_aicr(chip, &aicr) >= 0 && aicr < min_aicr)
+			__rt9471_set_aicr(chip, min_aicr);
+		if (__rt9471_get_mivr(chip, &mivr) >= 0 && mivr > 4400000)
+			__rt9471_set_mivr(chip, 4400000);
+	} else if (!lynx_is_bypass_effective()) {
+		__rt9471_enable_safe_tmr(chip, chip->desc->en_safe_tmr);
+		__rt9471_enable_chg(chip, true);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(rt9471_set_bypass_mode);
+
 static int rt9471_enable_charging(struct charger_device *chg_dev, bool en)
 {
 	int ret = 0;
 	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
+
+	if (lynx_is_bypass_effective())
+		en = false;
 
 	dev_info(chip->dev, "%s en = %d\n", __func__, en);
 
@@ -3005,6 +3088,8 @@ static int rt9471_probe(struct i2c_client *client,
 	if (ret < 0)
 		dev_notice(chip->dev, "%s reset register fail(%d)\n",
 				      __func__, ret);
+
+	g_rt9471_chip = chip;
 
 	ret = rt9471_init_setting(chip);
 	if (ret < 0) {

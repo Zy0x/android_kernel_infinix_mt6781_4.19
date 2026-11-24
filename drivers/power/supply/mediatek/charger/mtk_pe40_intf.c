@@ -13,6 +13,7 @@
 #include <mt-plat/v1/mtk_battery.h>
 #include <upmu_common.h>
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_charger_init.h"
 #include "mtk_switch_charging.h"
 
@@ -485,15 +486,15 @@ bool mtk_pe40_is_ready(struct charger_manager *pinfo)
 
 	if (pinfo->enable_pe_4 == false ||
 		pinfo->enable_hv_charging == false ||
-		pdata->thermal_charging_current_limit != -1 ||
-		pdata->thermal_input_current_limit != -1 ||
-		tmp > pinfo->data.high_temp_to_enter_pe40 ||
+		(!g_lynx_hyper_charge && pdata->thermal_charging_current_limit != -1) ||
+		(!g_lynx_hyper_charge && pdata->thermal_input_current_limit != -1) ||
+		tmp > (g_lynx_hyper_charge ? 47 : pinfo->data.high_temp_to_enter_pe40) ||
 		tmp < pinfo->data.low_temp_to_enter_pe40 ||
 		ret == -ENOTSUPP)
 		return false;
 
 	if (is_dual_charger_supported(pinfo) == true &&
-		(battery_get_soc() >= pinfo->data.pe40_stop_battery_soc ||
+		(battery_get_soc() >= (g_lynx_hyper_charge ? 96 : pinfo->data.pe40_stop_battery_soc) ||
 		battery_get_uisoc() == -1))
 		return false;
 

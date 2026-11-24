@@ -8,7 +8,7 @@
 #include <linux/delay.h>
 #include <linux/time.h>
 #include <linux/slab.h>
-#include <mt-plat/prop_chgalgo_class.h>
+#include <mt-plat/v1/prop_chgalgo_class.h>
 #include "mtk_intf.h"
 
 static struct pe50 *pe5;

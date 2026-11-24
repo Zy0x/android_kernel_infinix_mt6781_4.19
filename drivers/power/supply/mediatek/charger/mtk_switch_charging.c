@@ -57,6 +57,7 @@
 #include <mt-plat/mtk_boot.h>
 /* #include <musb_core.h> */ /* FIXME */
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_switch_charging.h"
 
 struct tag_bootmode {
@@ -104,6 +105,21 @@ static void _disable_all_charging(struct charger_manager *info)
 		mtk_pdc_reset(info);
 }
 
+static void mtk_switch_enter_hw_bypass(struct charger_manager *info)
+{
+	struct switch_charging_alg_data *swchgalg = info->algorithm_data;
+	u32 min_aicr = (info->chr_type == STANDARD_HOST) ? 500000 : 3200000;
+
+	rt9471_set_bypass_mode(true);
+	charger_dev_enable_powerpath(info->chg1_dev, true);
+	charger_dev_enable(info->chg1_dev, false);
+	charger_dev_set_input_current(info->chg1_dev, min_aicr);
+	charger_dev_set_mivr(info->chg1_dev, 4400000);
+	charger_dev_set_charging_current(info->chg1_dev, 0);
+	if (swchgalg)
+		swchgalg->total_charging_time = 0;
+}
+
 static void swchg_select_charging_current_limit(struct charger_manager *info)
 {
 	struct charger_data *pdata = NULL;
@@ -135,6 +151,22 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 
 	if (info->pe5.online) {
 		chr_err("In PE5.0\n");
+		return;
+	}
+
+	if (lynx_is_bypass_effective()) {
+		u32 min_aicr = (info->chr_type == STANDARD_HOST) ? 500000 : 3200000;
+
+		pdata = &info->chg1_data;
+		mutex_lock(&swchgalg->ichg_aicr_access_mutex);
+		pdata->input_current_limit = min_aicr;
+		pdata->charging_current_limit = 0;
+		charger_dev_enable_powerpath(info->chg1_dev, true);
+		charger_dev_enable(info->chg1_dev, false);
+		charger_dev_set_input_current(info->chg1_dev, min_aicr);
+		charger_dev_set_mivr(info->chg1_dev, 4400000);
+		charger_dev_set_charging_current(info->chg1_dev, 0);
+		mutex_unlock(&swchgalg->ichg_aicr_access_mutex);
 		return;
 	}
 
@@ -170,6 +202,9 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 
 	if (info->usb_unlimited) {
 		if (pdata->input_current_limit_by_aicl != -1) {
+			if (pdata->input_current_limit_by_aicl < 2000000 &&
+			    (info->chr_type == STANDARD_CHARGER || info->chr_type == CHARGING_HOST))
+				pdata->input_current_limit_by_aicl = 2000000;
 			pdata->input_current_limit =
 				pdata->input_current_limit_by_aicl;
 		} else {
@@ -664,9 +699,54 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 	swchg_turn_on_charging(info);
 
 	charger_dev_is_charging_done(info->chg1_dev, &chg_done);
+	if (!chg_done) {
+		static int full_sat_cnt;
+		static unsigned long sat_99_start_jiffies;
+		int uisoc = battery_get_uisoc();
+		int real_soc = battery_get_soc();
+		int vbat = battery_get_bat_voltage();
+		int ibat_ma = battery_get_bat_current() / 10;
+
+		if (real_soc >= 0 && real_soc <= 100)
+			real_soc *= 100;
+
+		if (uisoc >= 99 && vbat >= 4430) {
+			if (!sat_99_start_jiffies)
+				sat_99_start_jiffies = jiffies;
+		} else {
+			sat_99_start_jiffies = 0;
+		}
+
+		if (uisoc >= 99 &&
+		    (((real_soc >= 9800 &&
+		       ((vbat >= 4430 && ibat_ma <= 220) ||
+		        (vbat >= 4440 && ibat_ma <= 260))) ||
+		      (vbat >= 4440 && ibat_ma <= 200)) ||
+		     (sat_99_start_jiffies &&
+		      time_after(jiffies, sat_99_start_jiffies + 300 * HZ)))) {
+			full_sat_cnt++;
+			chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ibat=%dmA watchdog=%d\n",
+				full_sat_cnt, uisoc, real_soc, vbat, ibat_ma,
+				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 300 * HZ));
+			if (full_sat_cnt >= 3) {
+				chg_done = true;
+				full_sat_cnt = 0;
+				sat_99_start_jiffies = 0;
+			}
+		} else {
+			full_sat_cnt = 0;
+		}
+	}
+
 	if (chg_done) {
 		swchgalg->state = CHR_BATFULL;
+		if (lynx_is_full_bypass_enabled() && !lynx_is_manual_bypass_active()) {
+			lynx_bypass_set_full_latch(true);
+			mtk_switch_enter_hw_bypass(info);
+			info->polling_interval = CHARGING_FULL_INTERVAL;
+		}
 		charger_dev_do_event(info->chg1_dev, EVENT_EOC, 0);
+		charger_manager_notifier(info, CHARGER_NOTIFY_EOC);
 		chr_err("battery full!\n");
 	}
 
@@ -728,6 +808,14 @@ int mtk_switch_chr_full(struct charger_manager *info)
 	 */
 	swchg_select_cv(info);
 	info->polling_interval = CHARGING_FULL_INTERVAL;
+	if (lynx_is_full_bypass_active()) {
+		int uisoc = battery_get_uisoc();
+		if (uisoc >= 98) {
+			mtk_switch_enter_hw_bypass(info);
+			return 0;
+		}
+		lynx_bypass_set_full_latch(false);
+	}
 	charger_dev_is_charging_done(info->chg1_dev, &chg_done);
 	if (!chg_done) {
 		swchgalg->state = CHR_CC;

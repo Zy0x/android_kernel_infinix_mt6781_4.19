@@ -64,6 +64,7 @@
 #include <mtk_gauge_time_service.h>
 
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_charger_init.h"
 #include <tcpm.h>
 
@@ -1796,10 +1797,75 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 	return 0;
 }
 
+void lynx_sync_bypass_charger(bool entering_bypass)
+{
+	struct power_supply *bat_psy;
+
+	if (!pinfo)
+		return;
+
+	if (entering_bypass) {
+		if (mtk_pe50_is_running(pinfo) || mtk_pe50_get_is_connect(pinfo))
+			mtk_pe50_stop_algo(pinfo, true);
+		charger_manager_notifier(pinfo, CHARGER_NOTIFY_NORMAL);
+	} else if (!lynx_is_bypass_effective()) {
+		pinfo->cmd_discharging = false;
+		if (mt_get_charger_type() != CHARGER_UNKNOWN)
+			charger_manager_notifier(pinfo, CHARGER_NOTIFY_START_CHARGING);
+	}
+
+	_wake_up_charger(pinfo);
+
+	bat_psy = power_supply_get_by_name("battery");
+	if (bat_psy) {
+		power_supply_changed(bat_psy);
+		power_supply_put(bat_psy);
+	}
+}
+EXPORT_SYMBOL(lynx_sync_bypass_charger);
+
+void lynx_sync_hyper_hv(bool en)
+{
+	struct list_head *pos = NULL;
+	struct charger_consumer *ptr = NULL;
+
+	if (!pinfo || !en || lynx_is_bypass_effective())
+		return;
+
+	mutex_lock(&consumer_mutex);
+	list_for_each(pos, &consumer_head) {
+		ptr = container_of(pos, struct charger_consumer, list);
+		ptr->hv_charging_disabled = false;
+	}
+	pinfo->enable_hv_charging = true;
+	mutex_unlock(&consumer_mutex);
+
+	if (pinfo->chg1_data.thermal_input_current_limit >= 0 &&
+	    pinfo->chg1_data.thermal_input_current_limit < 3000000)
+		pinfo->chg1_data.thermal_input_current_limit = -1;
+	if (pinfo->chg2_data.thermal_input_current_limit >= 0 &&
+	    pinfo->chg2_data.thermal_input_current_limit < 3000000)
+		pinfo->chg2_data.thermal_input_current_limit = -1;
+	if (pinfo->chg1_data.thermal_charging_current_limit >= 0 &&
+	    pinfo->chg1_data.thermal_charging_current_limit < 3000000)
+		pinfo->chg1_data.thermal_charging_current_limit = -1;
+	if (pinfo->chg2_data.thermal_charging_current_limit >= 0 &&
+	    pinfo->chg2_data.thermal_charging_current_limit < 3000000)
+		pinfo->chg2_data.thermal_charging_current_limit = -1;
+	if (pinfo->dvchg1_data.thermal_input_current_limit >= 0 &&
+	    pinfo->dvchg1_data.thermal_input_current_limit < 3000000)
+		pinfo->dvchg1_data.thermal_input_current_limit = -1;
+	_mtk_charger_change_current_setting(pinfo);
+	_wake_up_charger(pinfo);
+}
+EXPORT_SYMBOL(lynx_sync_hyper_hv);
+
 static int mtk_charger_plug_out(struct charger_manager *info)
 {
 	struct charger_data *pdata1 = &info->chg1_data;
 	struct charger_data *pdata2 = &info->chg2_data;
+
+	lynx_bypass_on_plug_out();
 
 	chr_err("%s\n", __func__);
 	info->chr_type = CHARGER_UNKNOWN;
@@ -2048,6 +2114,10 @@ static void check_dynamic_mivr(struct charger_manager *info)
 			!mtk_pe_get_is_connect(info) &&
 			!mtk_pdc_check_charger(info)) {
 
+			if (lynx_is_bypass_effective()) {
+				charger_dev_set_mivr(info->chg1_dev, 4400000);
+				return;
+			}
 			vbat = battery_get_bat_voltage();
 			vbus = battery_get_vbus();
 			if (info->chr_type == HVDCP_CHARGER && vbus > 8000){
@@ -2063,7 +2133,7 @@ static void check_dynamic_mivr(struct charger_manager *info)
 						info->data.min_charger_voltage_1);
 				else
 					charger_dev_set_mivr(info->chg1_dev,
-						info->data.min_charger_voltage);
+						min_t(u32, info->data.min_charger_voltage, 4500000));
 			}
 		}
 	}
@@ -3506,9 +3576,12 @@ static ssize_t mtk_chg_current_cmd_write(struct file *file,
 						CHARGER_NOTIFY_STOP_CHARGING);
 		} else if (cmd_discharging == 0) {
 			info->cmd_discharging = false;
-			charger_dev_enable(info->chg1_dev, true);
-			charger_manager_notifier(info,
-						CHARGER_NOTIFY_START_CHARGING);
+			if (!lynx_is_bypass_effective()) {
+				charger_dev_enable(info->chg1_dev, true);
+				if (mt_get_charger_type() != CHARGER_UNKNOWN)
+					charger_manager_notifier(info,
+								CHARGER_NOTIFY_START_CHARGING);
+			}
 		}
 
 		pr_debug("%s current_unlimited=%d, cmd_discharging=%d\n",
