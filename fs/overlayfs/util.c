@@ -195,6 +195,7 @@ void ovl_path_lowerdata(struct dentry *dentry, struct path *path)
 	}
 }
 
+
 enum ovl_path_type ovl_path_real(struct dentry *dentry, struct path *path)
 {
 	enum ovl_path_type type = ovl_path_type(dentry);
