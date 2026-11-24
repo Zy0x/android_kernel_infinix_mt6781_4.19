@@ -20,10 +20,15 @@
 #include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/notifier.h>
 #include <linux/platform_device.h>
+#include <linux/reboot.h>
 #include <linux/reset-controller.h>
 #include <linux/types.h>
 #include <linux/watchdog.h>
+#ifdef CONFIG_MTK_RTC
+#include "../misc/mediatek/include/mt-plat/mtk_rtc.h"
+#endif
 
 #define WDT_MAX_TIMEOUT		31
 #define WDT_MIN_TIMEOUT		1
@@ -44,6 +49,11 @@
 #define WDT_MODE_AUTO_START	(1 << 4)
 #define WDT_MODE_DUAL_EN	(1 << 6)
 #define WDT_MODE_KEY		0x22000000
+
+#define WDT_STATUS		0x0c
+#define WDT_NONRST_REG		0x20
+#define WDT_NONRST_REG2		0x24
+#define WDT_NONRST2_BYPASS_PWR_KEY	(1U << 13)
 
 #define WDT_SWRST		0x14
 #define WDT_SWRST_KEY		0x1209
@@ -73,6 +83,7 @@ struct mtk_wdt_dev {
 	void __iomem *wdt_base;
 	spinlock_t lock; /* protects WDT_SWSYSRST reg */
 	struct reset_controller_dev rcdev;
+	struct notifier_block reboot_notifier;
 };
 
 struct mtk_wdt_data {
@@ -202,19 +213,86 @@ static void mtk_wdt_init(struct device_node *np,
 	}
 }
 
+static void mtk_wdt_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *cmd)
+{
+	void __iomem *wdt_base = mtk_wdt->wdt_base;
+	u32 reg, non_rst2;
+	bool bypass_pwr_key = true;
+
+	pr_info("[mtk-wdt] prepare reboot: cmd=%s\n", cmd ? cmd : "NULL");
+
+	writel(readl(wdt_base + WDT_STATUS), wdt_base + WDT_NONRST_REG);
+
+	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
+	non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
+
+	reg = readl(wdt_base + WDT_MODE);
+	reg &= ~(WDT_MODE_DUAL_EN | WDT_MODE_IRQ_EN | WDT_MODE_EN |
+		 WDT_MODE_AUTO_START);
+
+	if (cmd && !strcmp(cmd, "charger")) {
+		bypass_pwr_key = false;
+	} else if (cmd && !strcmp(cmd, "kpoc")) {
+#ifdef CONFIG_MTK_RTC
+		rtc_mark_kpoc();
+#endif
+		bypass_pwr_key = false;
+	} else if (cmd && !strcmp(cmd, "recovery")) {
+#ifdef CONFIG_MTK_RTC
+		rtc_mark_recovery();
+#endif
+		bypass_pwr_key = true;
+	} else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot"))) {
+#ifdef CONFIG_MTK_RTC
+		rtc_mark_fast();
+#endif
+		bypass_pwr_key = true;
+	} else {
+		bypass_pwr_key = true;
+	}
+
+	if (bypass_pwr_key) {
+		non_rst2 |= WDT_NONRST2_BYPASS_PWR_KEY;
+		reg |= (WDT_MODE_AUTO_START | WDT_MODE_EXRST_EN);
+	} else {
+		reg |= WDT_MODE_EXRST_EN;
+	}
+
+	writel(non_rst2, wdt_base + WDT_NONRST_REG2);
+	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
+}
+
+static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
+				   unsigned long action, void *data)
+{
+	struct mtk_wdt_dev *mtk_wdt =
+		container_of(nb, struct mtk_wdt_dev, reboot_notifier);
+	void __iomem *wdt_base = mtk_wdt->wdt_base;
+	u32 reg, non_rst2;
+
+	if (action == SYS_RESTART) {
+		mtk_wdt_prepare_reboot(mtk_wdt, (const char *)data);
+	} else if (action == SYS_POWER_OFF || action == SYS_HALT) {
+		/* Clear bypass-power-key bits so charger plug-in enters KPOC cleanly */
+		non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
+		non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
+		writel(non_rst2, wdt_base + WDT_NONRST_REG2);
+
+		reg = readl(wdt_base + WDT_MODE);
+		reg &= ~WDT_MODE_AUTO_START;
+		writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
+	}
+
+	return NOTIFY_DONE;
+}
+
 static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 			   unsigned long action, void *data)
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
-	void __iomem *wdt_base;
-	u32 reg;
+	void __iomem *wdt_base = mtk_wdt->wdt_base;
 
-	wdt_base = mtk_wdt->wdt_base;
-
-	/* Enable reset in order to issue a system reset instead of an IRQ */
-	reg = readl(wdt_base + WDT_MODE);
-	reg &= ~WDT_MODE_IRQ_EN;
-	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
+	mtk_wdt_prepare_reboot(mtk_wdt, (const char *)data);
 
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
@@ -346,6 +424,14 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 	err = devm_watchdog_register_device(dev, &mtk_wdt->wdt_dev);
 	if (unlikely(err))
 		return err;
+
+	mtk_wdt->reboot_notifier.notifier_call = mtk_wdt_reboot_notifier;
+	mtk_wdt->reboot_notifier.priority = 128;
+	err = register_reboot_notifier(&mtk_wdt->reboot_notifier);
+	if (err)
+		dev_warn(dev, "cannot register reboot notifier (err=%d)\n", err);
+	else
+		dev_info(dev, "registered MTK RTC/WDT reboot notifier for PSCI reset\n");
 
 	dev_info(dev, "Watchdog enabled (timeout=%d sec, nowayout=%d)\n",
 		 mtk_wdt->wdt_dev.timeout, nowayout);

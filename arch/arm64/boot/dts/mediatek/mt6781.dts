@@ -1354,6 +1354,7 @@
 		phandle = <0xa1>;
 
 		reboot-mode {
+			status = "disabled";
 			compatible = "syscon-reboot-mode";
 			offset = <0x24>;
 			mask = <0x0f>;
