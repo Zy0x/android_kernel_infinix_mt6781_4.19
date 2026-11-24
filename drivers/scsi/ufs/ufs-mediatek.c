@@ -598,13 +598,25 @@ void ufs_mtk_cfg_unipro_cg(struct ufs_hba *hba, bool enable)
 	}
 }
 
+static bool ufs_mtk_legacy_crypto_smc;
+
 static void ufs_mtk_crypto_enable(struct ufs_hba *hba)
 {
 	struct arm_smccc_res res;
 
-	ufs_mtk_crypto_ctrl(res, 1);
+	if (!ufs_mtk_legacy_crypto_smc) {
+		ufs_mtk_crypto_ctrl(res, 1);
+		if (!res.a0)
+			return;
+		dev_info(hba->dev, "%s: v2 crypto smc err %lu, falling back to HW_FDE_UFS_CTL\n",
+			 __func__, res.a0);
+		ufs_mtk_legacy_crypto_smc = true;
+	}
+
+	arm_smccc_smc(MTK_SIP_KERNEL_HW_FDE_UFS_CTL,
+		      UFS_MTK_SIP_HW_FDE_RESUME, 0, 0, 0, 0, 0, 0, &res);
 	if (res.a0) {
-		dev_info(hba->dev, "%s: crypto enable failed, err: %lu\n",
+		dev_info(hba->dev, "%s: legacy crypto enable failed, err: %lu\n",
 			 __func__, res.a0);
 	}
 }
@@ -1695,6 +1707,9 @@ static int ufs_mtk_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	}
 
 	if (!ufshcd_is_link_active(hba)) {
+		if (ufs_mtk_legacy_crypto_smc && ufshcd_hba_is_crypto_supported(hba))
+			arm_smccc_smc(MTK_SIP_KERNEL_HW_FDE_UFS_CTL,
+				      UFS_MTK_SIP_HW_FDE_SUSPEND, 0, 0, 0, 0, 0, 0, &res);
 		/*
 		 * Make sure no error will be returned to prevent
 		 * ufshcd_suspend() re-enabling regulators while vreg is still
@@ -1735,6 +1750,9 @@ static int ufs_mtk_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 		if (err)
 			goto fail;
 	}
+
+	if (ufs_mtk_legacy_crypto_smc && ufshcd_hba_is_crypto_supported(hba))
+		ufs_mtk_crypto_enable(hba);
 
 	return 0;
 fail:

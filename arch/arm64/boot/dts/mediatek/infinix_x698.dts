@@ -1118,8 +1118,10 @@
 	};
 
 	toprgu@10007000 {
-		compatible = "mediatek,toprgu";
+		compatible = "mediatek,mt6781-wdt\0mediatek,mt6589-wdt\0mediatek,toprgu\0syscon\0simple-mfd";
 		reg = <0x00 0x10007000 0x00 0x1000>;
+		mediatek,rg_dfd_timeout = <0x1ffff>;
+		#reset-cells = <0x01>;
 		phandle = <0xa1>;
 	};
 

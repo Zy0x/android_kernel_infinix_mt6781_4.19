@@ -72,6 +72,10 @@ enum {
 /*
  * SiP commands
  */
+#define MTK_SIP_KERNEL_HW_FDE_UFS_CTL     MTK_SIP_SMC_CMD(0x270)
+#define UFS_MTK_SIP_HW_FDE_SUSPEND        BIT(1)
+#define UFS_MTK_SIP_HW_FDE_RESUME         BIT(2)
+
 #define MTK_SIP_UFS_CONTROL               MTK_SIP_SMC_CMD(0x276)
 #define UFS_MTK_SIP_VA09_PWR_CTRL         BIT(0)
 #define UFS_MTK_SIP_DEVICE_RESET          BIT(1)
