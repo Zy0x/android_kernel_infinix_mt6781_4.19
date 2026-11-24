@@ -88,7 +88,15 @@ static void mtk_dither_config(struct mtk_ddp_comp *comp,
 	DDPINFO("%s: bbp = %u\n", __func__, cfg->bpc);
 	DDPINFO("%s: width = %u height = %u\n", __func__, cfg->w, cfg->h);
 
-	/* skip redundant config */
+	if (cfg->bpc == 0) {
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DISP_DITHER_EN, 0, ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DISP_REG_DITHER_CFG, 0x1, 0x3);
+		return;
+	}
+
+	/* Skip redundant config once valid bpc has been configured */
 	if (priv->pwr_sta != 0)
 		return;
 

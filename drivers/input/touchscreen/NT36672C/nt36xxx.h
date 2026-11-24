@@ -183,6 +183,8 @@ void nvt_boot_ready(void);
 void nvt_bld_crc_enable(void);
 void nvt_fw_crc_enable(void);
 int32_t nvt_update_firmware(char *firmware_name);
+void nvt_irq_enable(bool enable);
+extern uint8_t bTouchIsAwake;
 int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state);
 int32_t nvt_get_fw_info(void);
 int32_t nvt_clear_fw_status(void);

@@ -8,6 +8,8 @@
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_plane_helper.h>
 #include <linux/mailbox_controller.h>
+#include <linux/math64.h>
+#include <linux/math64.h>
 
 #include "mtk_drm_crtc.h"
 #include "mtk_drm_ddp_comp.h"
@@ -151,6 +153,7 @@ static struct mtk_drm_property mtk_plane_property[PLANE_PROP_MAX] = {
 static void mtk_plane_reset(struct drm_plane *plane)
 {
 	struct mtk_plane_state *state;
+	unsigned int plane_index;
 
 	if (plane->state) {
 		__drm_atomic_helper_plane_destroy_state(plane->state);
@@ -167,6 +170,17 @@ static void mtk_plane_reset(struct drm_plane *plane)
 	state->prop_val[PLANE_PROP_PLANE_ALPHA] = 0xFF;
 	state->base.plane = plane;
 	state->pending.format = DRM_FORMAT_RGB565;
+
+	plane_index = to_crtc_plane_index(plane->index);
+	if (plane_index < 2) {
+		state->comp_state.comp_id = DDP_COMPONENT_OVL0_2L;
+		state->comp_state.lye_id = plane_index;
+		state->comp_state.ext_lye_id = 0;
+	} else if (plane_index < 6) {
+		state->comp_state.comp_id = DDP_COMPONENT_OVL0;
+		state->comp_state.lye_id = plane_index - 2;
+		state->comp_state.ext_lye_id = 0;
+	}
 }
 
 static struct drm_plane_state *
@@ -294,6 +308,24 @@ static int mtk_plane_atomic_check(struct drm_plane *plane,
 	if (!state->crtc)
 		return 0;
 
+	{
+		struct mtk_plane_state *mtk_state = to_mtk_plane_state(state);
+
+		if (mtk_state->comp_state.comp_id == 0) {
+			unsigned int plane_index = to_crtc_plane_index(plane->index);
+
+			if (plane_index < 2) {
+				mtk_state->comp_state.comp_id = DDP_COMPONENT_OVL0_2L;
+				mtk_state->comp_state.lye_id = plane_index;
+				mtk_state->comp_state.ext_lye_id = 0;
+			} else if (plane_index < 6) {
+				mtk_state->comp_state.comp_id = DDP_COMPONENT_OVL0;
+				mtk_state->comp_state.lye_id = plane_index - 2;
+				mtk_state->comp_state.ext_lye_id = 0;
+			}
+		}
+	}
+
 	crtc_state = drm_atomic_get_crtc_state(state->state, state->crtc);
 	if (IS_ERR(crtc_state))
 		return PTR_ERR(crtc_state);
@@ -365,7 +397,7 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 	struct drm_crtc *crtc = plane->state->crtc;
 	struct mtk_crtc_state *crtc_state;
 	struct drm_framebuffer *fb = plane->state->fb;
-	int src_w, src_h, dst_x, dst_y, dst_w, dst_h, i;
+	int src_w, src_h, dst_x, dst_y, dst_w, dst_h, src_x, src_y, i;
 	struct mtk_drm_crtc *mtk_crtc;
 	unsigned int plane_index = to_crtc_plane_index(plane->index);
 	static int cnt;
@@ -398,18 +430,59 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 		dst_h = src_h;
 	}
 
-	state->pending.enable = plane->state->visible;
+	src_x = (int)(plane->state->src.x1 >> 16);
+	src_y = (int)(plane->state->src.y1 >> 16);
+
+	if (dst_x < 0) {
+		int clip_x = -dst_x;
+
+		src_x += clip_x;
+		if (dst_w > clip_x)
+			dst_w -= clip_x;
+		else
+			dst_w = 0;
+		dst_x = 0;
+	}
+	if (dst_y < 0) {
+		int clip_y = -dst_y;
+
+		src_y += clip_y;
+		if (dst_h > clip_y)
+			dst_h -= clip_y;
+		else
+			dst_h = 0;
+		dst_y = 0;
+	}
+
+	if (crtc_state && crtc_state->base.adjusted_mode.hdisplay > 0) {
+		int max_w = crtc_state->base.adjusted_mode.hdisplay;
+
+		if (dst_x + dst_w > max_w)
+			dst_w = (max_w > dst_x) ? (max_w - dst_x) : 0;
+	}
+	if (crtc_state && crtc_state->base.adjusted_mode.vdisplay > 0) {
+		int max_h = crtc_state->base.adjusted_mode.vdisplay;
+
+		if (dst_y + dst_h > max_h)
+			dst_h = (max_h > dst_y) ? (max_h - dst_y) : 0;
+	}
+
+	if (dst_w <= 0 || dst_h <= 0)
+		state->pending.enable = false;
+	else
+		state->pending.enable = plane->state->visible;
+
 	state->pending.pitch = fb->pitches[0];
 	state->pending.format = fb->format->format;
 	state->pending.modifier = fb->modifier;
 	state->pending.addr = mtk_fb_get_dma(fb);
 	state->pending.size = mtk_fb_get_size(fb);
-	state->pending.src_x = (plane->state->src.x1 >> 16);
-	state->pending.src_y = (plane->state->src.y1 >> 16);
-	state->pending.dst_x = dst_x;
-	state->pending.dst_y = dst_y;
-	state->pending.width = dst_w;
-	state->pending.height = dst_h;
+	state->pending.src_x = (unsigned int)max_t(int, 0, src_x);
+	state->pending.src_y = (unsigned int)max_t(int, 0, src_y);
+	state->pending.dst_x = (unsigned int)max_t(int, 0, dst_x);
+	state->pending.dst_y = (unsigned int)max_t(int, 0, dst_y);
+	state->pending.width = (unsigned int)max_t(int, 0, dst_w);
+	state->pending.height = (unsigned int)max_t(int, 0, dst_h);
 	if (mtk_drm_fb_is_secure(fb)) {
 		state->pending.is_sec = true;
 		state->pending.sec_id = mtk_fb_get_sec_id(fb);
@@ -471,16 +544,56 @@ static void mtk_plane_atomic_disable(struct drm_plane *plane,
 				     struct drm_plane_state *old_state)
 {
 	struct mtk_plane_state *state = to_mtk_plane_state(plane->state);
+	struct drm_crtc *crtc = old_state ? old_state->crtc : NULL;
 
 	state->pending.enable = false;
-	wmb(); /* Make sure the above parameter is set before update */
+	state->pending.config = true;
 	state->pending.dirty = true;
 
+	if (old_state) {
+		struct mtk_plane_state *old_mtk_state = to_mtk_plane_state(old_state);
+		bool slot_reused = false;
+
+		if (crtc && old_mtk_state->comp_state.comp_id != 0) {
+			struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+			unsigned int j;
+
+			if (mtk_crtc->planes) {
+				for (j = 0; j < mtk_crtc->layer_nr; j++) {
+					struct drm_plane *other = &mtk_crtc->planes[j].base;
+					struct mtk_plane_state *other_state;
+
+					if (other == plane || !other->state)
+						continue;
+					other_state = to_mtk_plane_state(other->state);
+					if (other_state->base.crtc == crtc &&
+					    other_state->base.visible &&
+					    other_state->comp_state.comp_id ==
+						    old_mtk_state->comp_state.comp_id &&
+					    other_state->comp_state.lye_id ==
+						    old_mtk_state->comp_state.lye_id &&
+					    other_state->comp_state.ext_lye_id ==
+						    old_mtk_state->comp_state.ext_lye_id) {
+						slot_reused = true;
+						break;
+					}
+				}
+			}
+		}
+
+		if (slot_reused)
+			memset(&state->comp_state, 0, sizeof(state->comp_state));
+		else
+			state->comp_state = old_mtk_state->comp_state;
+	}
+
+	wmb(); /* Make sure the above parameters are set before update */
+
 #ifdef MTK_DRM_ADVANCE
-	if (!state->crtc) {
-		DDPPR_ERR("%s, empty crtc state\n", __func__);
+	if (!crtc) {
+		DDPPR_ERR("%s, empty crtc state in old_state\n", __func__);
 	} else {
-		mtk_drm_crtc_plane_update(state->crtc, plane, state);
+		mtk_drm_crtc_plane_update(crtc, plane, state);
 	}
 #endif
 }

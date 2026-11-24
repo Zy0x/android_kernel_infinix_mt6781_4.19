@@ -491,6 +491,12 @@ mtk_drm_crtc_duplicate_state(struct drm_crtc *crtc)
 		state->rsz_dst_roi = old_state->rsz_dst_roi;
 		state->prop_val[CRTC_PROP_DOZE_ACTIVE] =
 			old_state->prop_val[CRTC_PROP_DOZE_ACTIVE];
+		state->prop_val[CRTC_PROP_DISP_MODE_IDX] =
+			old_state->prop_val[CRTC_PROP_DISP_MODE_IDX];
+		state->prop_val[CRTC_PROP_HBM_ENABLE] =
+			old_state->prop_val[CRTC_PROP_HBM_ENABLE];
+		state->prop_val[CRTC_PROP_HDR_ENABLE] =
+			old_state->prop_val[CRTC_PROP_HDR_ENABLE];
 	}
 
 	return &state->base;
@@ -1507,21 +1513,14 @@ mtk_crtc_get_plane_comp(struct drm_crtc *crtc,
 	int i, j;
 
 	if (plane_state->comp_state.comp_id == 0)
-		return mtk_crtc_get_comp(crtc, 0, 0);
+		return NULL;
 
-	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i,
-				       j)
-		if (comp->id == plane_state->comp_state.comp_id) {
-			DDPINFO("%s i:%d, ovl_comp_id:%d\n",
-				__func__, i,
-				plane_state->comp_state.comp_id);
-			DDPINFO("lye_id:%d, ext_lye_id:%d\n",
-				plane_state->comp_state.lye_id,
-				plane_state->comp_state.ext_lye_id);
+	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
+		if (comp->id == plane_state->comp_state.comp_id)
 			return comp;
-		}
+	}
 
-	return comp;
+	return NULL;
 }
 
 static int mtk_crtc_get_dc_fb_size(struct drm_crtc *crtc)
@@ -2100,8 +2099,8 @@ static void mtk_crtc_get_plane_comp_state(struct drm_crtc *crtc,
 
 		plane_state = to_mtk_plane_state(plane->state);
 		comp_state = &(plane_state->comp_state);
-		/* TODO: check plane_state by pending.enable */
-		if (plane_state->base.visible) {
+		/* Turn off both currently visible and previously enabled planes before updating lyeblob */
+		if (plane_state->base.visible || plane_state->pending.enable) {
 			for_each_comp_in_cur_crtc_path(
 				comp, mtk_crtc, j,
 				k) {
@@ -2167,7 +2166,11 @@ static unsigned int overlap_to_bw(struct drm_crtc *crtc,
 	unsigned int overlap_num)
 {
 	unsigned int bw_base = mtk_drm_primary_frame_bw(crtc);
-	unsigned int bw = bw_base * overlap_num / 2;
+	unsigned int fps = (crtc && crtc->state) ?
+		drm_mode_vrefresh(&crtc->state->adjusted_mode) : 0;
+	unsigned int bw = (fps > 0 && fps < 90) ?
+		(bw_base * overlap_num * 80 / 200) :
+		((bw_base * overlap_num) / 2);
 
 	return bw;
 }
@@ -2205,7 +2208,7 @@ static void mtk_crtc_update_hrt_state(struct drm_crtc *crtc,
 }
 
 #if defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833) || \
-	defined(CONFIG_MACH_MT6877)
+	defined(CONFIG_MACH_MT6877) || defined(CONFIG_MACH_MT6781)
 static void mtk_crtc_update_hrt_state_ex(struct drm_crtc *crtc,
 				      struct mtk_drm_lyeblob_ids *lyeblob_ids,
 				      struct cmdq_pkt *cmdq_handle)
@@ -2219,15 +2222,17 @@ static void mtk_crtc_update_hrt_state_ex(struct drm_crtc *crtc,
 	unsigned int  ovl0_2l_no_compress_num =
 		HRT_GET_NO_COMPRESS_FLAG(lyeblob_ids->hrt_num);
 	unsigned int max_fps = mtk_crtc->max_fps;
+	unsigned int cur_fps = (crtc->state && crtc->state->adjusted_mode.vrefresh) ?
+		drm_mode_vrefresh(&crtc->state->adjusted_mode) : max_fps;
 
 	DDPINFO("%s bw=%d, last_hrt_req=%d\n",
 			__func__, bw, mtk_crtc->qos_ctx->last_hrt_req);
 
-	DDPINFO("%s CRTC%u bw:%d, no_compress_num:%d max_fps:%d\n",
-		__func__, crtc_idx, bw, ovl0_2l_no_compress_num, max_fps);
+	DDPINFO("%s CRTC%u bw:%d, no_compress_num:%d max_fps:%d cur_fps:%d\n",
+		__func__, crtc_idx, bw, ovl0_2l_no_compress_num, max_fps, cur_fps);
 
-	/* Workaround for 120hz SMI larb BW limitation */
-	if (crtc_idx == 0 && max_fps == 120) {
+	/* Workaround for 120hz SMI larb BW limitation (active >=120Hz only) */
+	if (crtc_idx == 0 && cur_fps >= 120) {
 		if (ovl0_2l_no_compress_num == 1 &&
 			bw < 2944) {
 			bw = 2944;
@@ -2459,6 +2464,10 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 	unsigned int pan_disp_frame_weight = 4;
 	struct drm_device *dev = crtc->dev;
 
+	if (index == 0)
+		mtk_crtc_disp_mode_switch_begin(crtc, old_crtc_state,
+						crtc_state, cmdq_handle);
+
 	mutex_lock(&mtk_drm->lyeblob_list_mutex);
 	prop_lye_idx = crtc_state->prop_val[CRTC_PROP_LYE_IDX];
 	/*set_hrt_bw for pan display ,set 4 for two RGB layer*/
@@ -2467,14 +2476,6 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 			__func__,
 			old_mtk_state->prop_val[CRTC_PROP_DISP_MODE_IDX],
 			crtc_state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
-		/*
-		 * prop_lye_idx is 0 when suspend. Update display mode to avoid
-		 * the dsi params not sync with the mode of new crtc state.
-		 * And switch fps immediately when suspend or resume
-		 */
-		mtk_crtc_disp_mode_switch_begin(crtc,
-			old_crtc_state, crtc_state,
-			cmdq_handle);
 		mtk_crtc_update_hrt_state(crtc, pan_disp_frame_weight,
 			cmdq_handle);
 	}
@@ -2484,13 +2485,9 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 			DDPMSG("lyeblob lost ID:%d\n", prop_lye_idx);
 			break;
 		} else if (lyeblob_ids->lye_idx == prop_lye_idx) {
-			if (index == 0)
-				mtk_crtc_disp_mode_switch_begin(crtc,
-					old_crtc_state, crtc_state,
-					cmdq_handle);
 			if (index == 0) {
 #if defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833) || \
-	defined(CONFIG_MACH_MT6877)
+	defined(CONFIG_MACH_MT6877) || defined(CONFIG_MACH_MT6781)
 				mtk_crtc_update_hrt_state_ex(
 					crtc, lyeblob_ids,
 					cmdq_handle);
@@ -3415,31 +3412,51 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc)
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
 		struct drm_plane *plane = &mtk_crtc->planes[i].base;
 		struct mtk_plane_state *plane_state;
+		struct mtk_ddp_comp *p_comp;
+		unsigned int layer_idx;
 
 		plane_state = to_mtk_plane_state(plane->state);
 		if ((plane_state->pending.config) == false)
 			continue;
 
-		mtk_ddp_comp_layer_config(comp, i, plane_state, cmdq_handle);
+		p_comp = mtk_crtc_get_plane_comp(crtc, plane_state);
+		if (!p_comp)
+			continue;
 
-		last_fence = *(unsigned int *)(cmdq_buf->va_base +
-					       DISP_SLOT_CUR_CONFIG_FENCE(i));
-		cur_fence =
-			plane_state->pending.prop_val[PLANE_PROP_NEXT_BUFF_IDX];
+		layer_idx = plane_state->comp_state.lye_id;
 
-		if (cur_fence != -1 && cur_fence > last_fence)
+		if (plane_state->pending.enable) {
+			mtk_ddp_comp_layer_config(p_comp, layer_idx, plane_state, cmdq_handle);
+
+			last_fence = *(unsigned int *)(cmdq_buf->va_base +
+						       DISP_SLOT_CUR_CONFIG_FENCE(i));
+			cur_fence =
+				plane_state->pending.prop_val[PLANE_PROP_NEXT_BUFF_IDX];
+
+			if (cur_fence != -1 && cur_fence > last_fence)
+				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+					       cmdq_buf->pa_base +
+						       DISP_SLOT_CUR_CONFIG_FENCE(i),
+					       cur_fence, ~0);
+
+			sub = 1;
 			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
 				       cmdq_buf->pa_base +
-					       DISP_SLOT_CUR_CONFIG_FENCE(i),
-				       cur_fence, ~0);
+					       DISP_SLOT_SUBTRACTOR_WHEN_FREE(i),
+				       sub, ~0);
 
-		sub = 1;
-		cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-			       cmdq_buf->pa_base +
-				       DISP_SLOT_SUBTRACTOR_WHEN_FREE(i),
-			       sub, ~0);
-
-		plane_state->pending.config = false;
+			plane_state->pending.config = false;
+		} else {
+			mtk_ddp_comp_layer_off(p_comp, layer_idx,
+					       plane_state->comp_state.ext_lye_id,
+					       cmdq_handle);
+			sub = 0;
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+				       cmdq_buf->pa_base +
+					       DISP_SLOT_SUBTRACTOR_WHEN_FREE(i),
+				       sub, ~0);
+			plane_state->pending.config = false;
+		}
 	}
 
 	mtk_crtc->pending_planes = false;
@@ -5747,26 +5764,22 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 						  cmdq_handle);
 		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
+			if (comp) {
+				unsigned int layer_idx = plane_state->comp_state.lye_id;
 
-			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
-						  cmdq_handle);
+				mtk_ddp_comp_layer_config(comp, layer_idx, plane_state,
+							  cmdq_handle);
+			}
 		}
 #ifdef CONFIG_MTK_DISPLAY_CMDQ
 		mtk_wb_atomic_commit(mtk_crtc, v, h, state->cmdq_handle);
 #else
 		mtk_wb_atomic_commit(mtk_crtc);
 #endif
-	} else if (state->prop_val[CRTC_PROP_USER_SCEN] &
-		USER_SCEN_BLANK) {
-	/* plane disable at mtk_crtc_get_plane_comp_state() actually */
-	/* following statement is for disable all layers during suspend */
-
+	} else {
 		if (mtk_crtc->is_dual_pipe) {
 			struct mtk_plane_state plane_state_l;
 			struct mtk_plane_state plane_state_r;
-
-			if ((plane_state->comp_state.comp_id == 0) && comp)
-				plane_state->comp_state.comp_id = comp->id;
 
 			mtk_drm_layer_dispatch_to_dual_pipe(plane_state,
 				&plane_state_l, &plane_state_r,
@@ -5774,21 +5787,25 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 
 			if (priv)
 				comp = priv->ddp_comp[plane_state_r.comp_state.comp_id];
-			mtk_ddp_comp_layer_config(comp, plane_index,
-						&plane_state_r, cmdq_handle);
-			DDPINFO("%s+D comp_id:%d, comp_id:%d\n",
-				__func__, comp->id,
-				plane_state_r.comp_state.comp_id);
+			if (comp)
+				mtk_ddp_comp_layer_off(comp, plane_index,
+						       plane_state_r.comp_state.ext_lye_id,
+						       cmdq_handle);
 
 			comp = mtk_crtc_get_plane_comp(crtc, &plane_state_l);
-
-			mtk_ddp_comp_layer_config(comp, plane_index, &plane_state_l,
-						  cmdq_handle);
-		}  else {
+			if (comp)
+				mtk_ddp_comp_layer_off(comp, plane_index,
+						       plane_state_l.comp_state.ext_lye_id,
+						       cmdq_handle);
+		} else {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
+			if (comp) {
+				unsigned int layer_idx = plane_state->comp_state.lye_id;
 
-			mtk_ddp_comp_layer_config(comp, plane_index, plane_state,
-						  cmdq_handle);
+				mtk_ddp_comp_layer_off(comp, layer_idx,
+						       plane_state->comp_state.ext_lye_id,
+						       cmdq_handle);
+			}
 		}
 	}
 	last_fence = *(unsigned int *)(cmdq_buf->va_base +

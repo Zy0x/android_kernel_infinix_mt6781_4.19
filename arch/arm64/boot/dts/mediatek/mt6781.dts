@@ -1178,15 +1178,23 @@
 			phandle = <0x5f>;
 
 			pins_cmd {
-				drive-strength = [03];
+				pinmux = <0x5601>;
+				input-enable;
+				bias-pull-up;
+				drive-strength = <0x03>;
 			};
 
 			pins_dat {
-				drive-strength = [03];
+				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
+				input-enable;
+				bias-pull-up;
+				drive-strength = <0x03>;
 			};
 
 			pins_clk {
-				drive-strength = [03];
+				pinmux = <0x5501>;
+				bias-pull-down;
+				drive-strength = <0x03>;
 			};
 		};
 
@@ -1194,15 +1202,23 @@
 			phandle = <0x60>;
 
 			pins_cmd {
-				drive-strength = [03];
+				pinmux = <0x5601>;
+				input-enable;
+				bias-pull-up;
+				drive-strength = <0x03>;
 			};
 
 			pins_dat {
-				drive-strength = [03];
+				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
+				input-enable;
+				bias-pull-up;
+				drive-strength = <0x03>;
 			};
 
 			pins_clk {
-				drive-strength = [03];
+				pinmux = <0x5501>;
+				bias-pull-down;
+				drive-strength = <0x03>;
 			};
 		};
 
@@ -1602,7 +1618,6 @@
 				};
 
 				ldo_vrf12 {
-					compatible = "regulator-fixed";
 					regulator-name = "vrf12";
 					regulator-min-microvolt = <0x124f80>;
 					regulator-max-microvolt = <0x124f80>;
@@ -1611,7 +1626,6 @@
 				};
 
 				ldo_vio18 {
-					compatible = "regulator-fixed";
 					regulator-name = "vio18";
 					regulator-min-microvolt = <0x1b7740>;
 					regulator-max-microvolt = <0x1b7740>;
@@ -1628,7 +1642,6 @@
 				};
 
 				ldo_vcn18 {
-					compatible = "regulator-fixed";
 					regulator-name = "vcn18";
 					regulator-min-microvolt = <0x1b7740>;
 					regulator-max-microvolt = <0x1b7740>;
@@ -1637,7 +1650,6 @@
 				};
 
 				ldo_vfe28 {
-					compatible = "regulator-fixed";
 					regulator-name = "vfe28";
 					regulator-min-microvolt = <0x2ab980>;
 					regulator-max-microvolt = <0x2ab980>;
@@ -1654,7 +1666,6 @@
 				};
 
 				ldo_vcn28 {
-					compatible = "regulator-fixed";
 					regulator-name = "vcn28";
 					regulator-min-microvolt = <0x2ab980>;
 					regulator-max-microvolt = <0x2ab980>;
@@ -1687,7 +1698,6 @@
 				};
 
 				ldo_vxo22 {
-					compatible = "regulator-fixed";
 					regulator-name = "vxo22";
 					regulator-min-microvolt = <0x2191c0>;
 					regulator-max-microvolt = <0x2191c0>;
@@ -1704,7 +1714,6 @@
 				};
 
 				ldo_vaux18 {
-					compatible = "regulator-fixed";
 					regulator-name = "vaux18";
 					regulator-min-microvolt = <0x1b7740>;
 					regulator-max-microvolt = <0x1b7740>;
@@ -1721,7 +1730,6 @@
 				};
 
 				ldo_vbif28 {
-					compatible = "regulator-fixed";
 					regulator-name = "vbif28";
 					regulator-min-microvolt = <0x2ab980>;
 					regulator-max-microvolt = <0x2ab980>;
@@ -1746,7 +1754,6 @@
 				};
 
 				ldo_vio28 {
-					compatible = "regulator-fixed";
 					regulator-name = "vio28";
 					regulator-min-microvolt = <0x2ab980>;
 					regulator-max-microvolt = <0x2ab980>;
@@ -1755,7 +1762,6 @@
 				};
 
 				ldo_va12 {
-					compatible = "regulator-fixed";
 					regulator-name = "va12";
 					regulator-min-microvolt = <0x124f80>;
 					regulator-max-microvolt = <0x124f80>;
@@ -1764,7 +1770,6 @@
 				};
 
 				ldo_vrf18 {
-					compatible = "regulator-fixed";
 					regulator-name = "vrf18";
 					regulator-min-microvolt = <0x1b7740>;
 					regulator-max-microvolt = <0x1b7740>;
@@ -1797,7 +1802,6 @@
 				};
 
 				ldo_vaud28 {
-					compatible = "regulator-fixed";
 					regulator-name = "vaud28";
 					regulator-min-microvolt = <0x2ab980>;
 					regulator-max-microvolt = <0x2ab980>;
@@ -1814,7 +1818,6 @@
 				};
 
 				ldo_va09 {
-					compatible = "regulator-fixed";
 					regulator-name = "va09";
 					regulator-min-microvolt = <0xdbba0>;
 					regulator-max-microvolt = <0xdbba0>;

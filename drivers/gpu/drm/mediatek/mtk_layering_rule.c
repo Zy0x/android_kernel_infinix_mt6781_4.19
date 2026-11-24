@@ -312,6 +312,78 @@ static void filter_by_fbdc(struct drm_mtk_layering_info *disp_info)
 		}
 }
 
+static inline bool mtk_bounds_is_yuv_fmt(uint32_t format)
+{
+	if (mtk_is_yuv(format))
+		return true;
+
+	switch (format) {
+	case DRM_FORMAT_YUYV:
+	case DRM_FORMAT_YVYU:
+	case DRM_FORMAT_UYVY:
+	case DRM_FORMAT_VYUY:
+	case DRM_FORMAT_AYUV:
+	case DRM_FORMAT_NV12:
+	case DRM_FORMAT_NV21:
+	case DRM_FORMAT_NV16:
+	case DRM_FORMAT_NV61:
+	case DRM_FORMAT_NV24:
+	case DRM_FORMAT_NV42:
+	case DRM_FORMAT_YUV410:
+	case DRM_FORMAT_YVU410:
+	case DRM_FORMAT_YUV411:
+	case DRM_FORMAT_YVU411:
+	case DRM_FORMAT_YUV420:
+	case DRM_FORMAT_YVU420:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void filter_by_bounds(struct drm_device *dev,
+			     struct drm_mtk_layering_info *disp_info)
+{
+	unsigned int i, j;
+	struct drm_mtk_layer_config *c;
+
+	for (i = 0; (int)i < disp_info->layer_num[HRT_PRIMARY]; i++) {
+		if (mtk_is_gles_layer(disp_info, HRT_PRIMARY, i))
+			continue;
+
+		c = &disp_info->input_config[HRT_PRIMARY][i];
+
+		if ((int32_t)c->dst_offset_x < 0 || (int32_t)c->dst_offset_y < 0 ||
+		    c->dst_offset_x >= 0x80000000 || c->dst_offset_y >= 0x80000000 ||
+		    c->dst_offset_x > 4095 || c->dst_offset_y > 4095) {
+			mtk_rollback_layer_to_GPU(disp_info, HRT_PRIMARY, i);
+			continue;
+		}
+
+		if (c->src_offset_x > 0 && c->src_offset_y > 0 &&
+		    c->src_fmt != DISP_FORMAT_DIM &&
+		    !mtk_bounds_is_yuv_fmt(c->src_fmt)) {
+			mtk_rollback_layer_to_GPU(disp_info, HRT_PRIMARY, i);
+			continue;
+		}
+	}
+
+	for (i = HRT_SECONDARY; i < HRT_TYPE_NUM; i++) {
+		for (j = 0; (int)j < disp_info->layer_num[i]; j++) {
+			if (mtk_is_gles_layer(disp_info, i, j))
+				continue;
+
+			c = &disp_info->input_config[i][j];
+
+			if ((int32_t)c->dst_offset_x < 0 || (int32_t)c->dst_offset_y < 0 ||
+			    c->dst_offset_x >= 0x80000000 || c->dst_offset_y >= 0x80000000 ||
+			    c->dst_offset_x > 4095 || c->dst_offset_y > 4095) {
+				mtk_rollback_layer_to_GPU(disp_info, i, j);
+			}
+		}
+	}
+}
+
 static bool filter_by_hw_limitation(struct drm_device *dev,
 				    struct drm_mtk_layering_info *disp_info)
 {
@@ -320,6 +392,8 @@ static bool filter_by_hw_limitation(struct drm_device *dev,
 	filter_by_wcg(dev, disp_info);
 
 	filter_by_yuv_layers(disp_info);
+
+	filter_by_bounds(dev, disp_info);
 
 	/* Is this nessasary? */
 	filter_2nd_display(disp_info);

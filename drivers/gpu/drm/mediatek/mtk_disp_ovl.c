@@ -1233,21 +1233,32 @@ static int mtk_ovl_yuv_matrix_convert(enum mtk_drm_dataspace plane_ds)
 	case MTK_DRM_DATASPACE_STANDARD_BT709:
 	case MTK_DRM_DATASPACE_STANDARD_DCI_P3:
 	case MTK_DRM_DATASPACE_STANDARD_BT2020:
-		ret = OVL_CON_MTX_BT709_TO_RGB;
+		ret = ((plane_ds & MTK_DRM_DATASPACE_RANGE_MASK) ==
+			MTK_DRM_DATASPACE_RANGE_FULL)
+			       ? OVL_CON_MTX_JPEG_TO_RGB
+			       : OVL_CON_MTX_BT709_TO_RGB;
 		break;
 
 	case 0:
 		switch (plane_ds & 0xffff) {
 		case MTK_DRM_DATASPACE_JFIF:
+			ret = OVL_CON_MTX_JPEG_TO_RGB;
+			break;
 		case MTK_DRM_DATASPACE_BT601_625:
 		case MTK_DRM_DATASPACE_BT601_525:
-			ret = OVL_CON_MTX_BT601_TO_RGB;
+			ret = ((plane_ds & MTK_DRM_DATASPACE_RANGE_MASK) ==
+				MTK_DRM_DATASPACE_RANGE_FULL)
+				       ? OVL_CON_MTX_JPEG_TO_RGB
+				       : OVL_CON_MTX_BT601_TO_RGB;
 			break;
 
 		case MTK_DRM_DATASPACE_SRGB_LINEAR:
 		case MTK_DRM_DATASPACE_SRGB:
 		case MTK_DRM_DATASPACE_BT709:
-			ret = OVL_CON_MTX_BT709_TO_RGB;
+			ret = ((plane_ds & MTK_DRM_DATASPACE_RANGE_MASK) ==
+				MTK_DRM_DATASPACE_RANGE_FULL)
+				       ? OVL_CON_MTX_JPEG_TO_RGB
+				       : OVL_CON_MTX_BT709_TO_RGB;
 			break;
 		}
 	}
@@ -1255,7 +1266,7 @@ static int mtk_ovl_yuv_matrix_convert(enum mtk_drm_dataspace plane_ds)
 	if (ret)
 		return ret;
 
-	return OVL_CON_MTX_BT601_TO_RGB;
+	return OVL_CON_MTX_BT709_TO_RGB;
 }
 
 /* config addr, pitch, src_size */
@@ -1531,6 +1542,57 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	unsigned int value = 0, mask = 0, fmt_ex = 0;
 	unsigned long long temp_bw;
 	unsigned int dim_color;
+	int dst_x = (int)pending->dst_x;
+	int dst_y = (int)pending->dst_y;
+
+	/* Safe clipping for negative surfaceInsets (drop-shadows, bottom sheets, keyboard) */
+	if (dst_x < 0 || pending->dst_x >= 0x80000000U) {
+		unsigned int clip_x = (unsigned int)(0x100000000ULL - (u64)pending->dst_x);
+
+		pending->src_x += clip_x;
+		if (pending->width > clip_x)
+			pending->width -= clip_x;
+		else
+			pending->width = 0;
+		dst_x = 0;
+		pending->dst_x = 0;
+	}
+	if (dst_y < 0 || pending->dst_y >= 0x80000000U) {
+		unsigned int clip_y = (unsigned int)(0x100000000ULL - (u64)pending->dst_y);
+
+		pending->src_y += clip_y;
+		if (pending->height > clip_y)
+			pending->height -= clip_y;
+		else
+			pending->height = 0;
+		dst_y = 0;
+		pending->dst_y = 0;
+	}
+
+	if (dst_x > 4095) {
+		dst_x = 4095;
+		pending->dst_x = 4095;
+	}
+	if (dst_y > 4095) {
+		dst_y = 4095;
+		pending->dst_y = 4095;
+	}
+
+	if (pending->width == 0 || pending->height == 0)
+		pending->enable = false;
+
+	if (state->comp_state.comp_id) {
+		lye_idx = state->comp_state.lye_id;
+		ext_lye_idx = state->comp_state.ext_lye_id;
+	} else
+		lye_idx = idx;
+
+	DDPINFO("%s+ idx:%d, enable:%d, fmt:0x%x\n", __func__, idx,
+		pending->enable, pending->format);
+	if (!pending->enable) {
+		mtk_ovl_layer_off(comp, lye_idx, ext_lye_idx, handle);
+		return;
+	}
 
 	/* handle dim layer for compression flag & color dim*/
 	if (fmt == DRM_FORMAT_C8) {
@@ -1559,16 +1621,6 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	if (drm_crtc_index(&comp->mtk_crtc->base) == 0)
 		rotate = 1;
 #endif
-
-	if (state->comp_state.comp_id) {
-		lye_idx = state->comp_state.lye_id;
-		ext_lye_idx = state->comp_state.ext_lye_id;
-	} else
-		lye_idx = idx;
-	DDPINFO("%s+ idx:%d, enable:%d, fmt:0x%x\n", __func__, idx,
-		pending->enable, pending->format);
-	if (!pending->enable)
-		mtk_ovl_layer_off(comp, lye_idx, ext_lye_idx, handle);
 
 	mtk_ovl_color_manage(comp, idx, state, handle);
 
@@ -1599,15 +1651,19 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 
 	if (rotate) {
 		unsigned int bg_w = 0, bg_h = 0;
+		unsigned int off_x, off_y;
 
 		_get_bg_roi(comp, &bg_h, &bg_w);
-		offset = ((bg_h - pending->height - pending->dst_y) << 16) +
-			 (bg_w - pending->width - pending->dst_x);
-		DDPINFO("bg(%d,%d) (%d,%d,%dx%d)\n", bg_w, bg_h, pending->dst_x,
-			pending->dst_y, pending->width, pending->height);
+		off_x = (bg_w > pending->width + (unsigned int)dst_x) ?
+			(bg_w - pending->width - (unsigned int)dst_x) : 0;
+		off_y = (bg_h > pending->height + (unsigned int)dst_y) ?
+			(bg_h - pending->height - (unsigned int)dst_y) : 0;
+		offset = ((off_y & 0x0FFF) << 16) | (off_x & 0x0FFF);
+		DDPINFO("bg(%d,%d) (%d,%d,%dx%d)\n", bg_w, bg_h, dst_x,
+			dst_y, pending->width, pending->height);
 		con |= (CON_HORI_FLIP + CON_VERTICAL_FLIP);
 	} else {
-		offset = (pending->dst_y << 16) | pending->dst_x;
+		offset = ((dst_y & 0x0FFF) << 16) | (dst_x & 0x0FFF);
 	}
 
 	if (fmt == DRM_FORMAT_ABGR2101010)
@@ -1759,6 +1815,13 @@ static bool compr_l_config_PVRIC_V3_1(struct mtk_ddp_comp *comp,
 #ifdef CONFIG_MTK_SVP_ON_MTEE_SUPPORT
 	unsigned int domain_val = 0, domain_mask = 0;
 #endif
+
+	if (!pending->addr && !state->pending.is_sec) {
+		compress = 0;
+		pending->prop_val[PLANE_PROP_COMPRESS] = 0;
+	}
+	if (vpitch == 0)
+		vpitch = ALIGN_TO(pending->height, 16);
 
 #ifdef CONFIG_MTK_LCM_PHYSICAL_ROTATION_HW
 	if (drm_crtc_index(&comp->mtk_crtc->base) == 0)
@@ -2120,6 +2183,13 @@ static bool compr_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 		src_w, src_h,
 		fmt, Bpp,
 		compress);
+
+	if (!pending->addr && !state->pending.is_sec) {
+		compress = 0;
+		pending->prop_val[PLANE_PROP_COMPRESS] = 0;
+	}
+	if (vpitch == 0)
+		vpitch = ALIGN_TO(pending->height, 16);
 
 #ifdef CONFIG_MTK_LCM_PHYSICAL_ROTATION_HW
 	if (drm_crtc_index(&comp->mtk_crtc->base) == 0)
