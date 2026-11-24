@@ -1282,6 +1282,16 @@ static int ufs_mtk_init(struct ufs_hba *hba)
 
 	ufs_mtk_parse_dt(host);
 
+	/* Rename UFS host device to "bootdevice" for Android fstab compatibility */
+	if (strcmp(dev_name(dev), "bootdevice") != 0) {
+		struct platform_device *pdev = to_platform_device(dev);
+
+		if (!device_rename(dev, "bootdevice")) {
+			pdev->name = dev->kobj.name;
+			dev_info(dev, "ufs device renamed to bootdevice\n");
+		}
+	}
+
 	/* Enable runtime autosuspend */
 	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
 

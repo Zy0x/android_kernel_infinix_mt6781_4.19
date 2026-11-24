@@ -500,10 +500,21 @@
 	};
 
 	infracfg_ao@10001000 {
-		compatible = "mediatek,infracfg_ao\0syscon";
+		compatible = "mediatek,common-infracfg_ao\0mediatek,infracfg_ao\0syscon\0simple-mfd";
 		reg = <0x00 0x10001000 0x00 0x1000>;
 		#clock-cells = <0x01>;
 		phandle = <0x30>;
+
+		reset-controller {
+			compatible = "ti,syscon-reset";
+			#reset-cells = <0x01>;
+			ti,reset-bits = <
+				0x130 15 0x134 15 0 0 0x1c
+				0x140  7 0x144  7 0 0 0x1c
+				0x150 21 0x154 21 0 0 0x1c
+			>;
+			phandle = <0x202>;
+		};
 	};
 
 	dcm@10001000 {
@@ -2911,14 +2922,18 @@
 	};
 
 	ufshci@11270000 {
-		compatible = "mediatek,ufshci";
+		compatible = "mediatek,mt8183-ufshci";
 		reg = <0x00 0x11270000 0x00 0x2300>;
 		interrupts = <0x00 0x121 0x04>;
+		phys = <0x201>;
 		clocks = <0x30 0x4f 0x30 0x3e 0x30 0x40 0x30 0x75>;
 		clock-names = "ufs0-clock\0ufs0-unipro-clk\0ufs0-mp-clk\0ufs0-aes-clk";
 		freq-table-hz = <0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
 		vcc-supply = <0x5e>;
 		vcc-fixed-regulator;
+		resets = <0x202 0x00 0x202 0x01 0x202 0x02>;
+		reset-names = "hci_rst\0unipro_rst\0crypto_rst";
+		mediatek,refclk_ctrl = <0x01>;
 		lanes-per-direction = <0x01>;
 		mediatek,auto-hibern8-timer = <0x0a>;
 		mediatek,spm-level = <0x03>;
@@ -2954,8 +2969,10 @@
 	};
 
 	ufs_mphy@11cc0000 {
-		compatible = "mediatek,ufs_mphy";
+		compatible = "mediatek,mt8183-ufsphy\0mediatek,ufs_mphy";
 		reg = <0x00 0x11cc0000 0x00 0xc000>;
+		#phy-cells = <0x00>;
+		phandle = <0x201>;
 	};
 
 	msdc0_top@11cd0000 {
