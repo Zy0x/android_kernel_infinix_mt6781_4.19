@@ -2847,8 +2847,11 @@ static int msdc_drv_probe(struct platform_device *pdev)
 		mmc->host_function = -1;
 	}
 
+	/* Keep external MicroSD powered continuously while awake (4.14 d3fa068e9 parity)
+	 * to eliminate 283ms Vdd=0 cold power-on + 32-tap SDR104 re-tune stalls.
+	 */
 	if (mmc->host_function == MSDC_SD)
-		mmc->caps |= MMC_CAP_AGGRESSIVE_PM;
+		mmc->caps &= ~MMC_CAP_AGGRESSIVE_PM;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	host->base = devm_ioremap_resource(&pdev->dev, res);

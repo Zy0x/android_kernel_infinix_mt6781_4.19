@@ -58,6 +58,10 @@ sub find_initcalls {
 		my ($function, $level) = $symbol =~
 			/^(.*)((early|rootfs|con|security|[0-9])s?)$/;
 
+		if (!defined($function) || !defined($level)) {
+			next;
+		}
+
 		die "$0: duplicate initcall counter value in object $object: $_"
 			if exists($initcalls->{$counter});
 
