@@ -23,7 +23,7 @@
 //MT6781_TODO disable bringup  enable POWER CTL & DVFS
 #define MT_GPUFREQ_DVFS_ENABLE          1
 #define MT_GPUFREQ_CUST_CONFIG          0
-#define MT_GPUFREQ_CUST_INIT_OPP        (g_opp_table_segment_1[16].gpufreq_khz)
+#define MT_GPUFREQ_CUST_INIT_OPP        (g_opp_table_segment_1[24].gpufreq_khz)
 
 /**************************************************
  * DVFS Setting
@@ -295,6 +295,9 @@ struct gpudvfs_limit limit_table[] = {
 	{KIR_POLICY,		"POLICY",	GPUFREQ_LIMIT_PRIO_4,
 		LIMIT_IDX_DEFAULT, LIMIT_ENABLE,
 		LIMIT_IDX_DEFAULT, LIMIT_ENABLE},
+	{KIR_LYNX_OC,		"LYNX_OC",	GPUFREQ_LIMIT_PRIO_8,
+		LIMIT_IDX_DEFAULT, LIMIT_ENABLE,
+		LIMIT_IDX_DEFAULT, LIMIT_ENABLE},
 };
 
 /**************************************************
@@ -338,16 +341,24 @@ struct opp_table_info *g_opp_table;
  * PTPOD definition
  **************************************************/
 unsigned int g_ptpod_opp_idx_table_segment[] = {
-	0, 16, 19, 22,
-	25, 28, 30, 32,
-	34, 36, 38, 40,
-	42, 44, 46, 48
+	8, 24, 27, 30,
+	33, 36, 38, 40,
+	42, 44, 46, 48,
+	50, 52, 54, 56
 };
 
 /**************************************************
  * GPU OPP table definition
  **************************************************/
 struct opp_table_info g_opp_table_segment_0[] = {
+	GPUOP(1004200, 86250,  96250, POSDIV_POWER_2, 0),
+	GPUOP(1002000, 86250,  96250, POSDIV_POWER_2, 0),
+	GPUOP(994000,  85625,  95625, POSDIV_POWER_2, 0),
+	GPUOP(986000,  85625,  95625, POSDIV_POWER_2, 0),
+	GPUOP(978000,  85000,  95000, POSDIV_POWER_2, 0),
+	GPUOP(970000,  85000,  95000, POSDIV_POWER_2, 0),
+	GPUOP(963000,  84375,  94375, POSDIV_POWER_2, 0),
+	GPUOP(956000,  84375,  94375, POSDIV_POWER_2, 0),
 	GPUOP(950000, 90000, 100000, POSDIV_POWER_4, 625), /* 0 sign off */
 	GPUOP(940000, 89375, 99375,  POSDIV_POWER_4, 625), /* 1 */
 	GPUOP(930000, 88750, 98750,  POSDIV_POWER_4, 625), /* 2 */
@@ -401,6 +412,14 @@ struct opp_table_info g_opp_table_segment_0[] = {
 
 /*voltage + 50mv*/
 struct opp_table_info g_opp_table_segment_1[] = {
+	GPUOP(1004200, 86250,  96250, POSDIV_POWER_2, 0),
+	GPUOP(1002000, 86250,  96250, POSDIV_POWER_2, 0),
+	GPUOP(994000,  85625,  95625, POSDIV_POWER_2, 0),
+	GPUOP(986000,  85625,  95625, POSDIV_POWER_2, 0),
+	GPUOP(978000,  85000,  95000, POSDIV_POWER_2, 0),
+	GPUOP(970000,  85000,  95000, POSDIV_POWER_2, 0),
+	GPUOP(963000,  84375,  94375, POSDIV_POWER_2, 0),
+	GPUOP(956000,  84375,  94375, POSDIV_POWER_2, 0),
 	GPUOP(950000, 95000, 100000, POSDIV_POWER_4, 625), /* 0 sign off */
 	GPUOP(940000, 94375, 99375,  POSDIV_POWER_4, 625), /* 1 */
 	GPUOP(930000, 93750, 98750,  POSDIV_POWER_4, 625), /* 2 */

@@ -1216,14 +1216,16 @@ static void eem_calculate_aging_margin(struct eem_det *det,
 
 
 	num_bank_freq = det->num_freq_tbl;
+	if (num_bank_freq <= 0)
+		return;
 
 	offset = start_oft - end_oft;
-	for (i = 0; i < det->num_freq_tbl; i++) {
+	for (i = 0; i < num_bank_freq; i++) {
 		if (i == 0)
 			det->volt_aging[i] = start_oft;
 		else
 			det->volt_aging[i] = start_oft -
-			((offset * i) / det->num_freq_tbl);
+			((offset * i) / num_bank_freq);
 	}
 
 }
@@ -1375,6 +1377,8 @@ static void get_volt_table_in_thread(struct eem_det *det)
 
 	ndet = (det->loo_role == HIGH_BANK) ?
 		id_to_eem_det(det->loo_couple) : det;
+	if (ndet == NULL)
+		return;
 #endif
 	eem_debug("@@! In %s\n", __func__);
 	read_volt_from_VOP(det);
@@ -1638,9 +1642,9 @@ static void get_volt_table_in_thread(struct eem_det *det)
 			ndet->volt_tbl_pmic[i] = min(
 			(unsigned int)(clamp(
 			ndet->ops->eem_2_pmic(ndet,
-			(ndet->volt_tbl[i] + ndet->volt_offset +
+			max(0, ((int)ndet->volt_tbl[i] + ndet->volt_offset +
 			low_temp_offset + ndet->volt_aging[i]) +
-			rm_dvtfix_offset),
+			rm_dvtfix_offset)),
 			ndet->ops->eem_2_pmic(ndet, ndet->VMIN),
 			ndet->ops->eem_2_pmic(ndet, ndet->VMAX))),
 			ndet->volt_tbl_orig[i] + ndet->volt_clamp);
@@ -1650,9 +1654,9 @@ static void get_volt_table_in_thread(struct eem_det *det)
 			ndet->volt_tbl_pmic[i] = min(
 			(unsigned int)(clamp(
 				ndet->ops->eem_2_pmic(ndet,
-				(ndet->volt_tbl[i] + ndet->volt_offset +
+				max(0, ((int)ndet->volt_tbl[i] + ndet->volt_offset +
 				low_temp_offset + ndet->volt_aging[i]) +
-				rm_dvtfix_offset),
+				rm_dvtfix_offset)),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMIN),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMAX))),
 				ndet->volt_tbl_orig[i] + ndet->volt_clamp);
@@ -1675,9 +1679,9 @@ static void get_volt_table_in_thread(struct eem_det *det)
 			ndet->volt_tbl_pmic[i] = min(
 			(unsigned int)(clamp(
 				ndet->ops->eem_2_pmic(ndet,
-				(ndet->volt_tbl[i] + ndet->volt_offset +
+				max(0, ((int)ndet->volt_tbl[i] + ndet->volt_offset +
 				low_temp_offset + ndet->volt_aging[i]) +
-				rm_dvtfix_offset),
+				rm_dvtfix_offset)),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMIN),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMAX))),
 				ndet->volt_tbl_orig[i] + ndet->volt_clamp);
@@ -1699,9 +1703,9 @@ static void get_volt_table_in_thread(struct eem_det *det)
 				ndet->volt_tbl_pmic[i] = min(
 				(unsigned int)(clamp(
 				ndet->ops->eem_2_pmic(ndet,
-				(ndet->volt_tbl[i] + ndet->volt_offset +
+				max(0, ((int)ndet->volt_tbl[i] + ndet->volt_offset +
 				ndet->volt_aging[i]) +
-				rm_dvtfix_offset),
+				rm_dvtfix_offset)),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMIN),
 				ndet->ops->eem_2_pmic(ndet, VMAX_VAL_GPU)) +
 				low_temp_offset - extra_aging),
@@ -1713,9 +1717,9 @@ static void get_volt_table_in_thread(struct eem_det *det)
 			ndet->volt_tbl_pmic[i] = min(
 			(unsigned int)(clamp(
 				ndet->ops->eem_2_pmic(ndet,
-				(ndet->volt_tbl[i] + ndet->volt_offset +
+				max(0, ((int)ndet->volt_tbl[i] + ndet->volt_offset +
 				low_temp_offset + ndet->volt_aging[i]) +
-				rm_dvtfix_offset),
+				rm_dvtfix_offset)),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMIN),
 				ndet->ops->eem_2_pmic(ndet, ndet->VMAX))),
 				ndet->volt_tbl_orig[i] + ndet->volt_clamp);
@@ -2324,6 +2328,33 @@ static void eem_init_det(struct eem_det *det, struct eem_devinfo *devinfo)
 	/* get DVFS frequency table */
 	if (det->ops->get_freq_table)
 		det->ops->get_freq_table(det);
+
+	/* Empirical Sol-Kernel R1.104 tapered silicon UV curves (active when sol_perf=1) */
+	{
+		extern int sol_perf_mode;
+		if (!sol_perf_mode) {
+			det->high_temp_off = EXTRA_TEMP_OFF_L;
+		} else switch (det_id) {
+		case EEM_DET_L:
+		case EEM_DET_B:
+#if ENABLE_LOO_B
+		case EEM_DET_B_HI:
+#endif
+			eem_calculate_aging_margin(det, -9, -1);
+			break;
+		case EEM_DET_GPU:
+#if ENABLE_LOO_G
+		case EEM_DET_GPU_HI:
+#endif
+			eem_calculate_aging_margin(det, -1, 0);
+			break;
+		case EEM_DET_CCI:
+			eem_calculate_aging_margin(det, -17, -1);
+			break;
+		default:
+			break;
+		}
+	}
 
 #if ENABLE_LOO_B
 	if ((big_2line) &&

@@ -164,6 +164,7 @@ static void __mt_update_gpufreqs_power_table(void);
 #endif
 
 static void __mt_gpufreq_setup_opp_power_table(int num);
+static void __mt_gpufreq_calculate_power(unsigned int idx, unsigned int freq, unsigned int volt, unsigned int temp);
 static void mt_gpufreq_cal_sb_opp_index(void);
 
 static unsigned int __calculate_vgpu_settletime(bool mode, int deltaV);
@@ -237,10 +238,26 @@ static int g_opp_sb_idx_up[NUM_OF_OPP_IDX] = { 0 };
 static int g_opp_sb_idx_down[NUM_OF_OPP_IDX] = { 0 };
 
 static DEFINE_MUTEX(mt_gpufreq_lock);
+int sol_perf_mode = 1;
+EXPORT_SYMBOL(sol_perf_mode);
+static int __init sol_perf_setup(char *str)
+{
+	int val = 1;
+	if (str && kstrtoint(str, 0, &val) == 0)
+		sol_perf_mode = (val != 0) ? 1 : 0;
+	return 1;
+}
+__setup("sol_perf=", sol_perf_setup);
+
+bool g_lynx_thermal_silencer;
+EXPORT_SYMBOL(g_lynx_thermal_silencer);
+static unsigned int g_lynx_oc_max_khz = 1004200;
 static DEFINE_MUTEX(mt_gpufreq_power_lock);
 static DEFINE_MUTEX(mt_gpufreq_limit_table_lock);
 
 static void __iomem *g_apmixed_base;
+static void __iomem *g_fhctl_base;
+static u32 g_fhctl4_saved_cfg = 0x5;
 static void __iomem *g_topckgen_base;
 static void __iomem *g_mfg_base;
 static void __iomem *g_infracfg_base;
@@ -1061,6 +1078,23 @@ void mt_gpufreq_restore_default_volt(void)
 	}
 
 	mt_gpufreq_cal_sb_opp_index();
+
+	/* Keep g_power_table synchronized after EEM/PTPOD updates */
+	if (g_power_table) {
+		int j;
+#ifdef CONFIG_THERMAL
+		int temp = get_immediate_gpu_wrap() / 1000;
+#else
+		int temp = 40;
+#endif
+		if (temp < -20 || temp > 125)
+			temp = 65;
+		for (j = 0; j < g_max_opp_idx_num; j++) {
+			g_power_table[j].gpufreq_vgpu = g_opp_table[j].gpufreq_vgpu;
+			__mt_gpufreq_calculate_power(j, g_power_table[j].gpufreq_khz,
+						     g_power_table[j].gpufreq_vgpu, temp);
+		}
+	}
 
 	/* update volt if powered */
 	if (g_buck_on && !g_fixed_freq_volt_state) {
@@ -2117,6 +2151,7 @@ static ssize_t mt_gpufreq_fixed_freq_volt_proc_write(
 	int ret = -EFAULT;
 	unsigned int fixed_freq = 0;
 	unsigned int fixed_volt = 0;
+	int restore_idx = -1;
 
 	len = (count < (sizeof(buf) - 1)) ? count : (sizeof(buf) - 1);
 
@@ -2167,9 +2202,11 @@ static ssize_t mt_gpufreq_fixed_freq_volt_proc_write(
 				__mt_gpufreq_set_fixed_freq(fixed_freq);
 				__mt_gpufreq_set_fixed_vgpu(fixed_volt);
 			}
+			g_cur_opp_idx = g_segment_min_opp_idx;
 			g_fixed_freq = 0;
 			g_fixed_vgpu = 0;
 			g_fixed_freq_volt_state = false;
+			restore_idx = mt_gpufreq_limit_idx_by_condition(g_segment_max_opp_idx);
 		} else {
 			g_cur_opp_freq = __mt_gpufreq_get_cur_freq();
 			fixed_volt = VOLT_NORMALIZATION(fixed_volt);
@@ -2183,6 +2220,8 @@ static ssize_t mt_gpufreq_fixed_freq_volt_proc_write(
 			g_fixed_freq_volt_state = true;
 		}
 		mutex_unlock(&mt_gpufreq_lock);
+		if (restore_idx >= 0)
+			mt_gpufreq_target((unsigned int)restore_idx, KIR_PROC);
 	}
 
 out:
@@ -2444,7 +2483,9 @@ static enum g_posdiv_power_enum __mt_gpufreq_get_posdiv_power(unsigned int freq)
 	 * only use posdiv 4 or 8
 	 * sub-clksrc is MAINPLL_D5(218.4MHz), please make sure don't overclock
 	 */
-	if (freq < POSDIV_4_MIN_FREQ)
+	if (freq > POSDIV_4_MAX_FREQ)
+		posdiv_power = POSDIV_POWER_2;
+	else if (freq < POSDIV_4_MIN_FREQ)
 		posdiv_power = POSDIV_POWER_8;
 
 	return posdiv_power;
@@ -2484,7 +2525,7 @@ static unsigned int __mt_gpufreq_calculate_dds(
 
 	/* only use posdiv 4 or 8 */
 	if ((freq_khz >= POSDIV_8_MIN_FREQ) &&
-		(freq_khz <= POSDIV_4_MAX_FREQ)) {
+		(freq_khz <= POSDIV_2_MAX_FREQ)) {
 		dds = (((freq_khz / TO_MHZ_HEAD *
 				(1 << posdiv_power)) << DDS_SHIFT) /
 				MFGPLL_FIN + ROUNDING_VALUE) / TO_MHZ_TAIL;
@@ -2527,13 +2568,21 @@ static void __mt_gpufreq_clock_switch(unsigned int freq_new)
 	/* force parking if FHCTL not ready */
 	parking = true;
 #else
-	if (posdiv_power != real_posdiv_power)
+	if (posdiv_power != real_posdiv_power || freq_new > 1002000 ||
+	    g_cur_opp_freq > 1002000)
 		parking = true;
 	else
 		parking = false;
 #endif
 
 	if (parking) {
+		if (g_fhctl_base) {
+			unsigned int fh_hp = DRV_Reg32(g_fhctl_base + 0x0000);
+			if (fh_hp & (1U << 4)) {
+				DRV_WriteReg32(g_fhctl_base + 0x0000, fh_hp & ~(1U << 4));
+				wmb();
+			}
+		}
 		/* mfgpll_ck to mainpll_d5(218.4MHz) */
 		__mt_gpufreq_switch_to_clksrc(CLOCK_SUB);
 		/*
@@ -2541,6 +2590,8 @@ static void __mt_gpufreq_clock_switch(unsigned int freq_new)
 		 * MFGPLL_CON1[26:24] = MFGPLL_POSDIV
 		 * MFGPLL_CON1[21:0]  = MFGPLL_SDM_PCW (dds)
 		 */
+		DRV_WriteReg32(MFGPLL_CON1, pll & ~0x80000000U);
+		udelay(1);
 		DRV_WriteReg32(MFGPLL_CON1, pll);
 		udelay(20);
 		/* mainpll_d5(218.4MHz) to mfgpll_ck */
@@ -2573,18 +2624,34 @@ static void __mt_gpufreq_clock_switch(unsigned int freq_new)
 static void __mt_gpufreq_volt_switch_without_vsram_gpu(
 		unsigned int vgpu_old, unsigned int vgpu_new)
 {
-	unsigned int vsram_gpu_new, vsram_gpu_old;
+	unsigned int cur_vgpu = vgpu_old;
+	unsigned int cur_vsram = __mt_gpufreq_get_vsram_gpu_by_vgpu(cur_vgpu);
 
 	vgpu_new = VOLT_NORMALIZATION(vgpu_new);
+	if (cur_vsram > VSRAM_GPU_MAX_VOLT)
+		cur_vsram = VSRAM_GPU_MAX_VOLT;
 
-	vsram_gpu_new = __mt_gpufreq_get_vsram_gpu_by_vgpu(vgpu_new);
-	vsram_gpu_old = __mt_gpufreq_get_vsram_gpu_by_vgpu(vgpu_old);
+	/* Step VGPU/VSRAM in <=100 mV hops so |VSRAM - VGPU| never violates BUCK_DIFF_MAX (250 mV). */
+	while (cur_vgpu != vgpu_new) {
+		unsigned int next_vgpu;
+		unsigned int next_vsram;
 
-	__mt_gpufreq_volt_switch(
-			vgpu_old,
-			vgpu_new,
-			vsram_gpu_old,
-			vsram_gpu_new);
+		if (vgpu_new > cur_vgpu) {
+			next_vgpu = cur_vgpu + FIXED_VSRAM_VOLT_DIFF;
+			if (next_vgpu > vgpu_new)
+				next_vgpu = vgpu_new;
+		} else {
+			next_vgpu = (cur_vgpu > vgpu_new + FIXED_VSRAM_VOLT_DIFF) ?
+				(cur_vgpu - FIXED_VSRAM_VOLT_DIFF) : vgpu_new;
+		}
+		next_vsram = __mt_gpufreq_get_vsram_gpu_by_vgpu(next_vgpu);
+		if (next_vsram > VSRAM_GPU_MAX_VOLT)
+			next_vsram = VSRAM_GPU_MAX_VOLT;
+
+		__mt_gpufreq_volt_switch(cur_vgpu, next_vgpu, cur_vsram, next_vsram);
+		cur_vgpu = next_vgpu;
+		cur_vsram = next_vsram;
+	}
 }
 
 /*
@@ -3262,6 +3329,12 @@ static int __mt_gpufreq_init_clk(struct platform_device *pdev)
 		return -ENOENT;
 	}
 
+	g_fhctl_base = __mt_gpufreq_of_ioremap("mediatek,fhctl", 0);
+	if (!g_fhctl_base)
+		g_fhctl_base = ioremap(0x1000ce00, 0x200);
+	if (g_fhctl_base)
+		g_fhctl4_saved_cfg = DRV_Reg32(g_fhctl_base + 0x0088);
+
 	g_mfg_base = __mt_gpufreq_of_ioremap("mediatek,mfgcfg", 0);
 	if (!g_mfg_base) {
 		gpufreq_pr_info("@%s: ioremap failed at mfgcfg\n", __func__);
@@ -3529,6 +3602,61 @@ static void __mt_gpufreq_dump_bringup_status(void)
 /*
  * gpufreq driver probe
  */
+void mt_gpufreq_lynx_release_limits(void)
+{
+	if (!g_probe_done)
+		return;
+	mt_gpufreq_update_limit_idx(KIR_THERMAL, LIMIT_IDX_DEFAULT, LIMIT_IDX_DEFAULT);
+	mt_gpufreq_update_limit_idx(KIR_BATT_OC, LIMIT_IDX_DEFAULT, LIMIT_IDX_DEFAULT);
+	mt_gpufreq_update_limit_idx(KIR_BATT_LOW, LIMIT_IDX_DEFAULT, LIMIT_IDX_DEFAULT);
+	mt_gpufreq_update_limit_idx(KIR_BATT_PERCENT, LIMIT_IDX_DEFAULT, LIMIT_IDX_DEFAULT);
+	mt_gpufreq_update_limit_idx(KIR_PBM, LIMIT_IDX_DEFAULT, LIMIT_IDX_DEFAULT);
+}
+EXPORT_SYMBOL(mt_gpufreq_lynx_release_limits);
+
+static int __mt_gpufreq_get_stock_max_idx(void)
+{
+	int i;
+	if (!g_opp_table || g_max_opp_idx_num <= 0)
+		return 0;
+	for (i = 0; i < g_max_opp_idx_num; i++) {
+		if (g_opp_table[i].gpufreq_khz <= 950000)
+			return i;
+	}
+	return 0;
+}
+
+int mt_gpufreq_lynx_set_oc_khz(unsigned int max_khz)
+{
+	int i, target_idx;
+	if (!g_probe_done || !g_opp_table || g_max_opp_idx_num <= 0)
+		return -EAGAIN;
+	if (max_khz == 0)
+		max_khz = 950000;
+	if (!sol_perf_mode && max_khz > 950000)
+		max_khz = 950000;
+	target_idx = g_max_opp_idx_num - 1;
+	for (i = 0; i < g_max_opp_idx_num; i++) {
+		if (g_opp_table[i].gpufreq_khz <= max_khz) {
+			target_idx = i;
+			break;
+		}
+	}
+	g_lynx_oc_max_khz = g_opp_table[target_idx].gpufreq_khz;
+	mt_gpufreq_update_limit_idx(KIR_LYNX_OC, target_idx, LIMIT_IDX_DEFAULT);
+	if (!g_fixed_freq_volt_state && g_cur_opp_idx < target_idx)
+		mt_gpufreq_target(target_idx, KIR_LYNX_OC);
+	gpufreq_pr_info("@%s: req=%u applied=%u idx=%d\n", __func__, max_khz, g_lynx_oc_max_khz, target_idx);
+	return 0;
+}
+EXPORT_SYMBOL(mt_gpufreq_lynx_set_oc_khz);
+
+unsigned int mt_gpufreq_lynx_get_oc_khz(void)
+{
+	return g_lynx_oc_max_khz;
+}
+EXPORT_SYMBOL(mt_gpufreq_lynx_get_oc_khz);
+
 static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 {
 	struct device_node *node;
@@ -3578,6 +3706,15 @@ static int __mt_gpufreq_pdrv_probe(struct platform_device *pdev)
 	// for debug only. simulate gpu dfd trigger state
 	//__mt_gpufreq_gpu_dfd_trigger_simulate();
 #endif
+
+	{
+		int init_idx = sol_perf_mode ? 0 : __mt_gpufreq_get_stock_max_idx();
+		mt_gpufreq_update_limit_idx(KIR_LYNX_OC, init_idx, LIMIT_IDX_DEFAULT);
+		g_lynx_oc_max_khz = (g_opp_table && g_max_opp_idx_num > init_idx) ?
+			g_opp_table[init_idx].gpufreq_khz : 950000;
+		gpufreq_pr_info("@%s: sol_perf_mode=%d max_khz=%u (idx=%d)\n",
+				__func__, sol_perf_mode, g_lynx_oc_max_khz, init_idx);
+	}
 
 	g_probe_done = true;
 	gpufreq_pr_info("@%s: driver init is finished\n", __func__);
