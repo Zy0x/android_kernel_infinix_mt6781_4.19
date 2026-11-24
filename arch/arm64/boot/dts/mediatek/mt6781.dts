@@ -1179,14 +1179,27 @@
 
 			pins_cmd {
 				pinmux = <0x5601>;
+				input-enable;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
 			};
 
 			pins_dat {
 				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
+				input-enable;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
 			};
 
 			pins_clk {
 				pinmux = <0x5501>;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
+			};
+
+			pins_insert {
+				pinmux = <0x0900>;
+				bias-pull-up;
 			};
 		};
 
@@ -1195,14 +1208,22 @@
 
 			pins_cmd {
 				pinmux = <0x5601>;
+				input-enable;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
 			};
 
 			pins_dat {
 				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
+				input-enable;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
 			};
 
 			pins_clk {
 				pinmux = <0x5501>;
+				bias-pull-up = <0x66>;
+				drive-strength = <0x03>;
 			};
 		};
 
@@ -3121,6 +3142,9 @@
 		compatible = "mediatek,mt6781-mmc";
 		reg = <0x00 0x11240000 0x00 0x10000 0x00 0x11c90000 0x00 0x10000>;
 		interrupts = <0x00 0x65 0x04>;
+		host-index = <0x01>;
+		host-function = <0x01>;
+		cd-debounce-delay-ms = <0x7d0>;
 		bus-width = <0x04>;
 		max-frequency = <0xbebc200>;
 		cap-sd-highspeed;
