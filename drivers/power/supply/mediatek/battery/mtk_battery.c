@@ -552,10 +552,8 @@ int get_charger_pump_temp(void)
 	charger_dev = power_supply_get_by_name("sc8551-standalone");
 	if (!charger_dev){
 		charger_dev = power_supply_get_by_name("ln8000-standalone");
-		if (!charger_dev){
-			pr_info("%s:get ln8000-standalone fail\n",__func__);
-			return 0;
-		}
+		if (!charger_dev)
+			return battery_get_bat_temperature() * 10;
 	}
 	ret = power_supply_get_property(charger_dev,POWER_SUPPLY_PROP_SC_DIE_TEMPERATURE, &val);
 	return val.intval;

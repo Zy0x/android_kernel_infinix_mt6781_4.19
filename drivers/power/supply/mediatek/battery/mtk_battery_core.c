@@ -117,34 +117,22 @@ bool gauge_get_current(int *bat_current)
 int gauge_get_average_current(bool *valid)
 {
 	int iavg = 0;
-	int ret = 0;
-#if 0	
 	int ver = gauge_get_hw_version();
 
-	if (is_fg_disabled())
+	if (is_fg_disabled()) {
 		iavg = 0;
-	else {
+		if (valid)
+			*valid = false;
+	} else {
 		if (ver >= GAUGE_HW_V1000 &&
-			ver < GAUGE_HW_V2000)
+			ver < GAUGE_HW_V2000) {
 			iavg = gm.sw_iavg;
-		else
+			if (valid)
+				*valid = true;
+		} else {
 			gauge_dev_get_average_current(gm.gdev, &iavg, valid);
+		}
 	}
-#endif
-
-	struct power_supply *bms = NULL;
-	union power_supply_propval val = {0,};
-	bms = power_supply_get_by_name("bms");
-	if (!bms) {
-  		pr_err("%s %d: get power supply failed!\n", __func__, __LINE__);
-		return -1;
-	}
-	ret = power_supply_get_property(bms,
-			POWER_SUPPLY_PROP_BQ_AVERAGE_CURRENT, &val);
-	if (ret)
-		pr_err("Failed to read average current \n");
-	else
-		iavg = val.intval;
 
 	return iavg;
 }

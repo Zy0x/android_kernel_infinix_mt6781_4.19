@@ -40,6 +40,7 @@
 #include <mt-plat/mtk_boot.h>
 #include <mt-plat/v1/charger_type.h>
 #include <mt-plat/v1/mtk_charger.h>
+#include <mt-plat/v1/charger_class.h>
 #include <pmic.h>
 #include <tcpm.h>
 
@@ -216,19 +217,14 @@ static int mt_charger_online(struct mt_charger *mtk_chg)
 
 int get_constant_current_max(void)
 {
-	int ret = 0;
-	union power_supply_propval propval;
-	struct power_supply *bms = NULL;
-	bms = power_supply_get_by_name("bms");
-	if (!bms) {
-		pr_err("%s: get power supply failed\n", __func__);
-		return -EINVAL;
-	}
-	ret = power_supply_get_property(bms,POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX, &propval);
-	if (ret < 0)
-  		pr_err("%s: psy type failed, ret = %d\n", __func__, ret);
-	
-	return propval.intval;
+	struct charger_device *chg_dev;
+	u32 ichg = 3000000;
+
+	chg_dev = get_charger_by_name("primary_chg");
+	if (chg_dev && charger_dev_get_charging_current(chg_dev, &ichg) == 0 && ichg > 0)
+		return (int)ichg;
+
+	return 3000000;
 }
 
 int mt_charge_get_cp_ibus(void)
