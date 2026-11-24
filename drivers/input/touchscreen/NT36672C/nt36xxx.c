@@ -442,11 +442,12 @@ void nvt_bootloader_reset(void)
 	//---reset cmds to SWRST_N8_ADDR---
 	nvt_write_addr(SWRST_N8_ADDR, 0x69);
 
-	mdelay(5);		//wait tBRST2FR after Bootload RST
+	mdelay(10);		//wait tBRST2FR after Bootload RST (HZ=1000 safe)
 
 	if (SPI_RD_FAST_ADDR) {
 		/* disable SPI_RD_FAST */
 		nvt_write_addr(SPI_RD_FAST_ADDR, 0x00);
+		mdelay(2);
 	}
 }
 
@@ -1399,9 +1400,11 @@ static int8_t nvt_ts_check_chip_ver_trim(void)
 	int32_t found_nvt_chip = 0;
 	int32_t ret = -1;
 
-	//---Check for 5 times---
-	for (retry = 5; retry > 0; retry--) {
+	//---Check for 15 times (HZ=1000 safe cold-boot margin)---
+	for (retry = 15; retry > 0; retry--) {
 
+		if (retry < 15)
+			nvt_sw_reset_idle();
 		nvt_bootloader_reset();
 
 		//---set xdata index to 0x1F600---
@@ -1449,7 +1452,7 @@ static int8_t nvt_ts_check_chip_ver_trim(void)
 			}
 		}
 
-		msleep(10);
+		msleep(25);
 	}
 
 out:
@@ -1609,8 +1612,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	gpio_set_value(ts->reset_gpio, 1);
 #endif
 
-	// need 10ms delay after POR(power on reset)
-	msleep(10);
+	// need >=25ms delay after POR(power on reset) at HZ=1000
+	msleep(25);
 
 	//---check chip version trim---
 	ret = nvt_ts_check_chip_ver_trim();
@@ -2158,6 +2161,10 @@ static int32_t nvt_ts_resume(struct device *dev)
 	mutex_lock(&ts->lock);
 
 	NVT_LOG("start\n");
+
+#if WAKEUP_GESTURE
+	disable_irq_wake(ts->client->irq);
+#endif
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
 #if NVT_TOUCH_SUPPORT_HW_RST
