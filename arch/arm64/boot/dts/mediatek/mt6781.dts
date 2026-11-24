@@ -3134,7 +3134,7 @@
 		pinctrl-names = "default\0state_uhs";
 		pinctrl-0 = <0x5f>;
 		pinctrl-1 = <0x60>;
-		cd-gpios = <0x22 0x09 0x01>;
+		cd-gpios = <0x22 0x09 0x00>;
 		status = "okay";
 		vmmc-supply = <0x65>;
 		vqmmc-supply = <0x66>;

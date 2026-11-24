@@ -3555,6 +3555,75 @@ static void aw8622x_long_vibrate_work_routine(struct work_struct *work)
 	mutex_unlock(&aw8622x->lock);
 }
 
+static ssize_t aw8622x_led_duration_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_duration_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_duration_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_duration_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static ssize_t aw8622x_led_activate_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_activate_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_activate_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_activate_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static ssize_t aw8622x_led_state_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_state_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_state_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_state_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static struct device_attribute dev_attr_led_duration = __ATTR(duration, 0664,
+	aw8622x_led_duration_show, aw8622x_led_duration_store);
+static struct device_attribute dev_attr_led_activate = __ATTR(activate, 0664,
+	aw8622x_led_activate_show, aw8622x_led_activate_store);
+static struct device_attribute dev_attr_led_state = __ATTR(state, 0664,
+	aw8622x_led_state_show, aw8622x_led_state_store);
+
+static struct attribute *aw8622x_led_vibrator_attributes[] = {
+	&dev_attr_led_duration.attr,
+	&dev_attr_led_activate.attr,
+	&dev_attr_led_state.attr,
+	NULL
+};
+
+static struct attribute_group aw8622x_led_vibrator_attr_group = {
+	.attrs = aw8622x_led_vibrator_attributes
+};
+
 int aw8622x_vibrator_init(struct aw8622x *aw8622x)
 {
 	int ret = 0;
@@ -3563,7 +3632,7 @@ int aw8622x_vibrator_init(struct aw8622x *aw8622x)
 
 #ifdef TIMED_OUTPUT
 	aw_dev_err(aw8622x->dev, "%s: TIMED_OUT FRAMEWORK!\n", __func__);
-	aw8622x->vib_dev.name = "awinic_vibrator";
+	aw8622x->vib_dev.name = "vibrator";
 	aw8622x->vib_dev.get_time = aw8622x_vibrator_get_time;
 	aw8622x->vib_dev.enable = aw8622x_vibrator_enable;
 
@@ -3582,7 +3651,7 @@ int aw8622x_vibrator_init(struct aw8622x *aw8622x)
 #else
 	aw_dev_err(aw8622x->dev, "%s: loaded in leds_cdev framework!\n",
 		    __func__);
-	aw8622x->vib_dev.name = "awinic_vibrator";
+	aw8622x->vib_dev.name = "vibrator";
 	aw8622x->vib_dev.brightness_get = aw8622x_haptic_brightness_get;
 	aw8622x->vib_dev.brightness_set = aw8622x_haptic_brightness_set;
 
@@ -3600,8 +3669,15 @@ int aw8622x_vibrator_init(struct aw8622x *aw8622x)
 		return ret;
 	}
 
+	ret = sysfs_create_group(&aw8622x->vib_dev.dev->kobj,
+				 &aw8622x_led_vibrator_attr_group);
+	if (ret < 0) {
+		aw_dev_err(aw8622x->dev, "%s error creating led vibrator sysfs attrs\n",
+			   __func__);
+		return ret;
+	}
 	ret = sysfs_create_link(&aw8622x->vib_dev.dev->kobj,
-					&aw8622x->i2c->dev.kobj, "vibrator");
+					&aw8622x->i2c->dev.kobj, "awinic_haptic");
 	if (ret < 0) {
 		aw_dev_err(aw8622x->dev, "%s error creating class sysfs link attr files\n",
 			   __func__);
