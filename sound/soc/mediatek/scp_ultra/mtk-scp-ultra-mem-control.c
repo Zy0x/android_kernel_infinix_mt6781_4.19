@@ -23,9 +23,16 @@
 int mtk_scp_ultra_reserved_dram_init(void)
 {
 	struct mtk_base_scp_ultra *scp_ultra = get_scp_ultra_base();
-	struct audio_ultra_dram *ultra_resv_mem = &scp_ultra->ultra_reserve_dram;
-	struct audio_ultra_dram *dump_resv_mem =
-		&scp_ultra->ultra_dump.dump_resv_mem;
+	struct audio_ultra_dram *ultra_resv_mem;
+	struct audio_ultra_dram *dump_resv_mem;
+
+	if (!scp_ultra) {
+		pr_err("%s(), scp_ultra is NULL, skipping\n", __func__);
+		return -ENODEV;
+	}
+
+	ultra_resv_mem = &scp_ultra->ultra_reserve_dram;
+	dump_resv_mem = &scp_ultra->ultra_dump.dump_resv_mem;
 
 	ultra_resv_mem->phy_addr =
 		scp_get_reserve_mem_phys(ULTRA_MEM_ID);
