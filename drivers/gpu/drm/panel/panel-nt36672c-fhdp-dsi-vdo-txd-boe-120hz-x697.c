@@ -597,7 +597,7 @@ static struct mtk_panel_params ext_params_120hz = {
 	.dyn_fps = {
 		.vact_timing_fps = 120,
 	},
-	.esd_check_enable = 1,
+	.esd_check_enable = 0,
 	.lcm_esd_check_table[0] = {
 		.cmd = 0x0A,
 		.count = 1,
@@ -656,7 +656,7 @@ static struct mtk_panel_params ext_params_90hz = {
 	.dyn_fps = {
 		.vact_timing_fps = 90,
 	},
-	.esd_check_enable = 1,
+	.esd_check_enable = 0,
 	.lcm_esd_check_table[0] = {
 		.cmd = 0x0A,
 		.count = 1,
@@ -715,7 +715,7 @@ static struct mtk_panel_params ext_params_60hz = {
 	.dyn_fps = {
 		.vact_timing_fps = 60,
 	},
-	.esd_check_enable = 1,
+	.esd_check_enable = 0,
 	.lcm_esd_check_table[0] = {
 		.cmd = 0x0A,
 		.count = 1,

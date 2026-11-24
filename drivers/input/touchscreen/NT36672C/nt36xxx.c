@@ -990,9 +990,13 @@ static int32_t nvt_parse_dt(struct device *dev)
 
 #if NVT_TOUCH_SUPPORT_HW_RST
 	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
+	if (!gpio_is_valid(ts->reset_gpio))
+		ts->reset_gpio = 16;
 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
 #endif
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
+	if (!gpio_is_valid(ts->irq_gpio))
+		ts->irq_gpio = 15;
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
 	ret = of_property_read_u32(np, "novatek,swrst-n8-addr", &SWRST_N8_ADDR);
@@ -1561,30 +1565,30 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_gpio_config_failed;
 	}
 
-	/* get pinctrl handler from of node */
-	nt36672_pinctrl = devm_pinctrl_get(
-		ts->client->controller->dev.parent);
-	if (IS_ERR_OR_NULL(nt36672_pinctrl)) {
-		NVT_ERR("Failed to get pinctrl handler[need confirm]");
+	/* get pinctrl handler with multi-level fallback (non-fatal) */
+	nt36672_pinctrl = devm_pinctrl_get(&ts->client->dev);
+	if (IS_ERR_OR_NULL(nt36672_pinctrl) && ts->client->controller)
+		nt36672_pinctrl = devm_pinctrl_get(&ts->client->controller->dev);
+	if (IS_ERR_OR_NULL(nt36672_pinctrl) && ts->client->controller && ts->client->controller->dev.parent)
+		nt36672_pinctrl = devm_pinctrl_get(ts->client->controller->dev.parent);
+
+	if (!IS_ERR_OR_NULL(nt36672_pinctrl)) {
+		nt36672_spi_mode_default = pinctrl_lookup_state(
+					nt36672_pinctrl, PINCTRL_STATE_SPI_DEFAULT);
+		if (!IS_ERR_OR_NULL(nt36672_spi_mode_default)) {
+			ret = pinctrl_select_state(nt36672_pinctrl,
+						nt36672_spi_mode_default);
+			if (ret < 0)
+				NVT_ERR("Failed to select default pinstate, r:%d\n", ret);
+			else
+				NVT_LOG("Selected default pinstate: %s\n", PINCTRL_STATE_SPI_DEFAULT);
+		} else {
+			NVT_ERR("Pinctrl state %s not found (non-fatal)\n", PINCTRL_STATE_SPI_DEFAULT);
+		}
+	} else {
+		NVT_LOG("Pinctrl handler not available, relying on spi master pins\n");
 		nt36672_pinctrl = NULL;
-		goto err_gpio_config_failed;
 	}
-
-	/* default spi mode */
-	nt36672_spi_mode_default = pinctrl_lookup_state(
-				nt36672_pinctrl, PINCTRL_STATE_SPI_DEFAULT);
-	if (IS_ERR_OR_NULL(nt36672_spi_mode_default)) {
-		ret = PTR_ERR(nt36672_spi_mode_default);
-		NVT_ERR("Failed to get pinctrl state:%s, r:%d",
-				PINCTRL_STATE_SPI_DEFAULT, ret);
-		nt36672_spi_mode_default = NULL;
-		goto err_pinctrl_failed;
-	}
-
-	ret = pinctrl_select_state(nt36672_pinctrl,
-					nt36672_spi_mode_default);
-	if (ret < 0)
-		NVT_ERR("Failed to select default pinstate, r:%d", ret);
 
 	mutex_init(&ts->lock);
 	mutex_init(&ts->xbuf_lock);
@@ -1894,9 +1898,10 @@ err_chipvertrim_failed:
 	mutex_destroy(&ts->lock);
 	nvt_gpio_deconfig(ts);
 err_gpio_config_failed:
-err_pinctrl_failed:
-	pinctrl_put(nt36672_pinctrl);
-	nt36672_pinctrl = NULL;
+	if (nt36672_pinctrl && !IS_ERR(nt36672_pinctrl)) {
+		pinctrl_put(nt36672_pinctrl);
+		nt36672_pinctrl = NULL;
+	}
 err_spi_setup:
 err_ckeck_full_duplex:
 	spi_set_drvdata(client, NULL);
@@ -2303,7 +2308,7 @@ static void __exit nvt_driver_exit(void)
 }
 
 //late_initcall(nvt_driver_init);
-module_init(nvt_driver_init);
+late_initcall(nvt_driver_init);
 module_exit(nvt_driver_exit);
 
 MODULE_DESCRIPTION("Novatek Touchscreen Driver");

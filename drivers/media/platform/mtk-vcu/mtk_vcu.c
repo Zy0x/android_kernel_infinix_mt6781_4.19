@@ -480,16 +480,17 @@ end:
 }
 EXPORT_SYMBOL_GPL(vcu_ipi_send);
 
-static int vcu_ipi_get(struct mtk_vcu *vcu, unsigned long arg)
+static int vcu_ipi_get_len(struct mtk_vcu *vcu, unsigned long arg,
+			   unsigned long copy_len)
 {
 	unsigned int i = 0;
 	int ret;
 	unsigned char *user_data_addr = NULL;
 	struct share_obj share_buff_data;
 
+	memset(&share_buff_data, 0, sizeof(share_buff_data));
 	user_data_addr = (unsigned char *)arg;
-	ret = (long)copy_from_user(&share_buff_data, user_data_addr,
-				   (unsigned long)sizeof(struct share_obj));
+	ret = (long)copy_from_user(&share_buff_data, user_data_addr, copy_len);
 	if (ret != 0) {
 		pr_info("[VCU] %s(%d) Copy data from user failed!\n",
 			__func__, __LINE__);
@@ -511,16 +512,19 @@ static int vcu_ipi_get(struct mtk_vcu *vcu, unsigned long arg)
 			vcu->vcuid, i, ret, __func__);
 		return ret;
 	}
-	ret = copy_to_user(user_data_addr, &vcu->user_obj[i],
-			   (unsigned long)sizeof(struct share_obj));
+	ret = copy_to_user(user_data_addr, &vcu->user_obj[i], copy_len);
 	if (ret != 0) {
 		pr_info("[VCU] %s(%d) Copy data to user failed!\n",
 			__func__, __LINE__);
 		ret = -EINVAL;
 	}
 	atomic_set(&vcu->ipi_got[i], 0);
-
 	return ret;
+}
+
+static int vcu_ipi_get(struct mtk_vcu *vcu, unsigned long arg)
+{
+	return vcu_ipi_get_len(vcu, arg, (unsigned long)sizeof(struct share_obj));
 }
 
 static int vcu_log_get(struct mtk_vcu *vcu, unsigned long arg)
@@ -1858,9 +1862,11 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 	dev = vcu_dev->dev;
 	switch (cmd) {
 	case VCU_SET_OBJECT:
+	case 0x40507600:
+		memset(&share_buff_data, 0, sizeof(share_buff_data));
 		user_data_addr = (unsigned char *)arg;
 		ret = (long)copy_from_user(&share_buff_data, user_data_addr,
-			(unsigned long)sizeof(struct share_obj));
+			(cmd == 0x40507600) ? 80UL : (unsigned long)sizeof(struct share_obj));
 		if (ret != 0L || share_buff_data.id >= (int)IPI_MAX ||
 		    share_buff_data.id < (int)IPI_VCU_INIT) {
 			pr_info("[VCU] %s(%d) Copy data from user failed!\n",
@@ -1869,7 +1875,7 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 		}
 		ret = vcu_ipi_handler(vcu_dev, &share_buff_data);
 		ret = (long)copy_to_user(user_data_addr, &share_buff_data,
-			(unsigned long)sizeof(struct share_obj));
+			(cmd == 0x40507600) ? 80UL : (unsigned long)sizeof(struct share_obj));
 		if (ret != 0L) {
 			pr_info("[VCU] %s(%d) Copy data to user failed!\n",
 			       __func__, __LINE__);
@@ -1878,6 +1884,9 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
 		break;
 	case VCU_GET_OBJECT:
 		ret = vcu_ipi_get(vcu_dev, arg);
+		break;
+	case 0xc050760a:
+		ret = vcu_ipi_get_len(vcu_dev, arg, 80UL);
 		break;
 	case VCU_GET_LOG_OBJECT:
 		ret = vcu_log_get(vcu_dev, arg);
@@ -2077,7 +2086,9 @@ static long mtk_vcu_unlocked_compat_ioctl(struct file *file, unsigned int cmd,
 
 	switch (cmd) {
 	case COMPAT_VCU_SET_OBJECT:
+	case 0x40507600:
 	case VCU_GET_OBJECT:
+	case 0xc050760a:
 	case VCU_GET_LOG_OBJECT:
 	case VCU_GCE_SET_CMD_FLUSH:
 	case VCU_GCE_WAIT_CALLBACK:

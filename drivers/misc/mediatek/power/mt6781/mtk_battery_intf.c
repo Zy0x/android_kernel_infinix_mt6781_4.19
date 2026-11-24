@@ -112,24 +112,11 @@ signed int battery_get_bat_voltage(void)
 
 signed int battery_get_FG_bat_voltage(void)
 {
-	int ret = 0;
-	union power_supply_propval propval;
-	struct power_supply *bms = NULL;
-	/* Get BMS power supply */
-	bms = power_supply_get_by_name("bms");
-	if (!bms) {
-		pr_err("%s: get power supply failed\n", __func__);
-		return -EINVAL;
-	}
-	ret = power_supply_get_property(bms,POWER_SUPPLY_PROP_VOLTAGE_NOW,&propval);
-	if (ret < 0)
-		pr_err("%s: psy type failed, ret = %d\n", __func__, ret);
-
-	return propval.intval;
+	return pmic_get_battery_voltage() * 1000;
 }
 signed int battery_get_bat_current(void)
 {
-#if 0
+#if 1
 	int curr_val;
 	bool is_charging;
 
@@ -162,11 +149,11 @@ signed int battery_get_bat_current_mA(void)
 
 signed int battery_get_soc(void)
 {
-#if 0
+#if 1
 	struct mtk_battery *gm = get_mtk_battery();
 
 	if (gm != NULL)
-		return gm->soc;
+		return (gm->ui_soc >= 0 && gm->ui_soc <= 100) ? gm->ui_soc : gm->soc;
 	else
 		return 50;
 #else
@@ -188,12 +175,11 @@ signed int battery_get_soc(void)
 
 signed int battery_get_bat_temperature(void)
 {
-#if 0
-	/* TODO */
+#if 1
 	if (is_battery_init_done())
 		return force_get_tbat(true);
 	else
-		return -127;
+		return 25;
 #else
 #ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
 	return 25;
