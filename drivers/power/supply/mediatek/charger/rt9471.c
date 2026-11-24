@@ -2288,6 +2288,11 @@ static int rt9471_plug_in(struct charger_device *chg_dev)
 	if (ret < 0)
 		dev_notice(chip->dev, "%s set wdt fail(%d)\n", __func__, ret);
 
+	mutex_lock(&chip->hz_lock);
+	chip->hz_users[RT9471_HZU_PP] = false;
+	__rt9471_enable_hz(chip, false);
+	mutex_unlock(&chip->hz_lock);
+
 	return ret;
 }
 

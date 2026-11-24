@@ -14,3 +14,9 @@ config TRAN_CAMERA_EXT_LDO_REGULATOR
 	default n
 	help
 	  External I2C camera LDO regulator driver for Infinix X698.
+
+config CUSTOM_TRAN_PROJECT
+	bool "Transsion Infinix X698 camera & flashlight hardware profile"
+	default y
+	help
+	  Enable Transsion Infinix X698 camera sensor list, power tables, and flashlight IDs.

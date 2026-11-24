@@ -1788,6 +1788,9 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 	memset(&pinfo->sc.data, 0, sizeof(struct scd_cmd_param_t_1));
 	pinfo->sc.disable_in_this_plug = false;
 	wakeup_sc_algo_cmd(&pinfo->sc.data, SC_EVENT_PLUG_IN, 0);
+	if (info->chg1_consumer != NULL)
+		charger_manager_force_disable_power_path(
+			info->chg1_consumer, MAIN_CHARGER, false);
 	charger_dev_set_input_current(info->chg1_dev,500000);
 	charger_dev_plug_in(info->chg1_dev);
 	return 0;
@@ -4644,7 +4647,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	    boot_mode != KERNEL_POWER_OFF_CHARGING_BOOT &&
 	    boot_mode != LOW_POWER_OFF_CHARGING_BOOT)
 		charger_manager_force_disable_power_path(
-			info->chg1_consumer, MAIN_CHARGER, true);
+			info->chg1_consumer, MAIN_CHARGER, false);
 
 	INIT_DELAYED_WORK(&info->enable_hv_work, mtk_enable_hv_work);
 	info->init_done = true;

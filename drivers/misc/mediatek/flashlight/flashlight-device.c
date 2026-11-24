@@ -5,11 +5,21 @@
 
 #include "flashlight-core.h"
 
-#if defined(mt6781)
+#if defined(mt6781) || defined(CONFIG_MACH_MT6781)
+#ifdef CONFIG_CUSTOM_TRAN_PROJECT
+const struct flashlight_device_id flashlight_id[] = {
+	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
+	{0, 0, 0, "flashlights-ocp81375", 1, 1},
+	{1, 0, 0, "flashlights-ocp81375", 0, 1},
+	{0, 0, 0, "flashlights-aw36515", 1, 1},
+	{1, 0, 0, "flashlights-aw36515", 0, 1},
+};
+#else
 const struct flashlight_device_id flashlight_id[] = {
 	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
 	{0, 0, 0, "flashlights_ocp8132", 0, 1},
 };
+#endif
 #elif  defined(mt6739)
 #if defined(CONFIG_MTK_FLASHLIGHT_LED191)
 	const struct flashlight_device_id flashlight_id[] = {

@@ -80,7 +80,8 @@ obj-$(CONFIG_LEDS_MT6362)		+= leds-mt6362.o
 obj-$(CONFIG_LEDS_LM3692X)		+= leds-lm3692x.o
 obj-$(CONFIG_LEDS_SC27XX_BLTC)		+= leds-sc27xx-bltc.o
 obj-$(CONFIG_LEDS_LM3601X)		+= leds-lm3601x.o
-obj-$(CONFIG_LEDS_MTK_PWM)		+= leds-mtk-pwm.o
+# Disabled duplicate: already compiled via drivers/misc/mediatek/leds/Makefile
+# obj-$(CONFIG_LEDS_MTK_PWM)		+= leds-mtk-pwm.o
 obj-$(CONFIG_LEDS_REGULATOR_VIBRATOR)	+= regulator-vibrator.o
 
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/flashlight \
