@@ -1351,6 +1351,20 @@
 		mediatek,rg_dfd_timeout = <0x1ffff>;
 		#reset-cells = <0x01>;
 		phandle = <0xa1>;
+
+		reboot-mode {
+			compatible = "syscon-reboot-mode";
+			offset = <0x24>;
+			mask = <0x0f>;
+			mode-charger = <0x01>;
+			mode-recovery = <0x02>;
+			mode-bootloader = <0x03>;
+			mode-dm-verity-dev-corrupt = <0x04>;
+			mode-kpoc = <0x05>;
+			mode-ddr-reserve = <0x06>;
+			mode-meta = <0x07>;
+			mode-rpmbpk = <0x08>;
+		};
 	};
 
 	apxgpt@10008000 {
@@ -1960,11 +1974,21 @@
 	};
 
 	sys_timer@10017000 {
-		compatible = "mediatek,sys_timer";
+		compatible = "mediatek,sys_timer\0mediatek,mt6765-timer";
 		reg = <0x00 0x10017000 0x00 0x1000>;
 		reg-names = "sys_timer_base";
 		interrupts = <0x00 0xcf 0x04>;
 		clocks = <0x31>;
+	};
+
+	ccifdriver@10209000 {
+		compatible = "mediatek,ccci_ccif";
+		reg = <0x00 0x10209000 0x00 0x1000 0x00 0x1020a000 0x00 0x1000>;
+		mediatek,sram_size = <0x200>;
+		interrupts = <0x00 0xa4 0x04 0x00 0xa5 0x04>;
+		clocks = <0x30 0x2e 0x30 0x31 0x30 0x26 0x30 0x27 0x30 0x5d 0x30 0x5e 0x30 0x67>;
+		clock-names = "infra-ccif-ap\0infra-ccif-md\0infra-ccif1-ap\0infra-ccif1-md\0infra-ccif2-ap\0infra-ccif2-md\0infra-ccif4-md";
+		phandle = <0x218>;
 	};
 
 	timer {
@@ -3175,13 +3199,27 @@
 		reg = <0x00 0x11c90000 0x00 0x10000>;
 	};
 
-	usb_phy@11ca0000 {
-		compatible = "mediatek,usb_phy";
-		reg = <0x00 0x11ca0000 0x00 0x10000>;
+	usb-phy@11ca0000 {
+		compatible = "mediatek,generic-tphy-v1";
+		reg = <0x00 0x11ca0000 0x00 0x300>;
+		#address-cells = <0x02>;
+		#size-cells = <0x02>;
+		ranges;
+		status = "okay";
+		phandle = <0x214>;
+
+		usb-phy@11ca0300 {
+			reg = <0x00 0x11ca0300 0x00 0x100>;
+			clocks = <0x20>;
+			clock-names = "ref";
+			#phy-cells = <0x01>;
+			status = "okay";
+			phandle = <0x215>;
+		};
 	};
 
 	efusec@11cb0000 {
-		compatible = "mediatek,efusec";
+		compatible = "mediatek,efusec\0mediatek,devinfo";
 		reg = <0x00 0x11cb0000 0x00 0x10000>;
 	};
 
@@ -3226,12 +3264,24 @@
 		compatible = "mediatek,mt6781-usb20";
 		reg = <0x00 0x11200000 0x00 0x10000 0x00 0x11ca0000 0x00 0x10000>;
 		interrupts = <0x00 0x61 0x04>;
+		interrupt-names = "mc";
 		clocks = <0x30 0x08 0x21 0x19 0x21 0x4f>;
 		clock-names = "usb0\0usb0_clk_top_sel\0usb0_clk_univpll5_d2";
 		mode = <0x02>;
 		multipoint = <0x01>;
 		num_eps = <0x10>;
 		pericfg = <0x67>;
+		phys = <0x215 0x03>;
+		dr_mode = "otg";
+		usb-role-switch;
+		phandle = <0x216>;
+	};
+
+	extcon_usb {
+		compatible = "mediatek,extcon-usb";
+		dev-conn = <0x216>;
+		mediatek,bypss-typec-sink = <0x01>;
+		phandle = <0x217>;
 	};
 
 	infra_dbgsystop_cpu0@0e000000 {
@@ -3279,6 +3329,7 @@
 		reg = <0x00 0x13000000 0x00 0x4000>;
 		interrupts = <0x00 0x112 0x04 0x00 0x113 0x04 0x00 0x114 0x04 0x00 0x115 0x04 0x00 0x116 0x04>;
 		interrupt-names = "GPU\0MMU\0JOB\0EVENT\0PWR";
+		ged-supply = <0x213>;
 		phandle = <0xf7>;
 	};
 
@@ -3288,6 +3339,13 @@
 		clock-names = "clk_mux\0clk_main_parent\0clk_sub_parent\0subsys_mfg_cg\0mtcmos_mfg_async\0mtcmos_mfg\0mtcmos_mfg_core0\0mtcmos_mfg_core1";
 		_vgpu-supply = <0x69>;
 		_vsram_gpu-supply = <0x6a>;
+		phandle = <0x212>;
+	};
+
+	ged {
+		compatible = "mediatek,ged";
+		gpufreq-supply = <0x212>;
+		phandle = <0x213>;
 	};
 
 	dfd {
@@ -5404,6 +5462,13 @@
 		msdc1 = "/msdc1@11240000";
 		ufshci = "/ufshci@11270000";
 		mali = "/mali@13000000";
+		gpufreq = "/gpufreq";
+		ged = "/ged";
+		u2phy0 = "/usb-phy@11ca0000";
+		u2port0 = "/usb-phy@11ca0000/usb-phy@11ca0300";
+		usb = "/usb0@11200000";
+		extcon_usb = "/extcon_usb";
+		ccifdriver = "/ccifdriver@10209000";
 		dfd = "/dfd";
 		dfd_cache = "/dfd_cache";
 		mfgcfg = "/mfgcfg@13fbf000";

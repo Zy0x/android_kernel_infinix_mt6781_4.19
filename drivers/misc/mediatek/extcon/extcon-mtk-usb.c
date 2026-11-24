@@ -31,6 +31,7 @@
 #endif
 
 static struct mtk_extcon_info *g_extcon;
+static int g_pending_dr = -1;
 
 static const unsigned int usb_extcon_cable[] = {
 	EXTCON_USB,
@@ -520,7 +521,8 @@ static int mtk_usb_extcon_id_pin_init(struct mtk_extcon_info *extcon)
 static void issue_connection_work(unsigned int dr)
 {
 	if (!g_extcon) {
-		pr_info("g_extcon = NULL\n");
+		pr_info("g_extcon = NULL, deferring dr=%u\n", dr);
+		g_pending_dr = (int)dr;
 		return;
 	}
 
@@ -657,6 +659,33 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	g_extcon = extcon;
 
 	platform_set_drvdata(pdev, extcon);
+
+	if (g_pending_dr >= 0) {
+		unsigned int pending = (unsigned int)g_pending_dr;
+
+		g_pending_dr = -1;
+		dev_info(dev, "replaying deferred usb role=%u\n", pending);
+		mtk_usb_extcon_set_role(extcon, pending);
+	} else {
+		struct power_supply *usb_psy = power_supply_get_by_name("usb");
+
+		if (!IS_ERR_OR_NULL(usb_psy)) {
+			union power_supply_propval pval, tval;
+
+			if (!power_supply_get_property(usb_psy,
+					POWER_SUPPLY_PROP_ONLINE, &pval) &&
+			    pval.intval &&
+			    !power_supply_get_property(usb_psy,
+					POWER_SUPPLY_PROP_TYPE, &tval) &&
+			    (tval.intval == POWER_SUPPLY_TYPE_USB ||
+			     tval.intval == POWER_SUPPLY_TYPE_USB_CDP)) {
+				dev_info(dev, "usb psy already online (type=%d), setting device role\n",
+					 tval.intval);
+				mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_DEVICE);
+			}
+			power_supply_put(usb_psy);
+		}
+	}
 
 	return 0;
 }
