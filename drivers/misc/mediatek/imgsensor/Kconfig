@@ -8,3 +8,9 @@ config MTK_IMGSENSOR
 	  and CUSTOM_KERNEL_SUB_BACKUP_IMGSENSOR
 
 source "drivers/misc/mediatek/imgsensor/src/Kconfig"
+
+config TRAN_CAMERA_EXT_LDO_REGULATOR
+	bool "Transsion external camera LDO regulator (cam_vdd_ext)"
+	default n
+	help
+	  External I2C camera LDO regulator driver for Infinix X698.

@@ -983,21 +983,35 @@ return:
 	n.a.
 *******************************************************/
 #ifdef CONFIG_OF
+static int nvt_match_mtk_pio(struct gpio_chip *chip, void *data)
+{
+	if (!chip || !chip->label)
+		return 0;
+	return !strcmp(chip->label, "pinctrl_paris") ||
+	       !strcmp(chip->label, "mt6781-pinctrl");
+}
+
 static int32_t nvt_parse_dt(struct device *dev)
 {
 	struct device_node *np = dev->of_node;
+	struct gpio_chip *pio_chip = NULL;
+	int gpio_base = 0;
 	int32_t ret = 0;
+
+	pio_chip = gpiochip_find(NULL, nvt_match_mtk_pio);
+	if (pio_chip)
+		gpio_base = pio_chip->base;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
 	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
-	if (!gpio_is_valid(ts->reset_gpio))
-		ts->reset_gpio = 16;
-	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
+	if (!gpio_is_valid(ts->reset_gpio) && pio_chip)
+		ts->reset_gpio = gpio_base + 16;
+	NVT_LOG("novatek,reset-gpio=%d (base=%d)\n", ts->reset_gpio, gpio_base);
 #endif
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
-	if (!gpio_is_valid(ts->irq_gpio))
-		ts->irq_gpio = 15;
-	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+	if (!gpio_is_valid(ts->irq_gpio) && pio_chip)
+		ts->irq_gpio = gpio_base + 15;
+	NVT_LOG("novatek,irq-gpio=%d (base=%d)\n", ts->irq_gpio, gpio_base);
 
 	ret = of_property_read_u32(np, "novatek,swrst-n8-addr", &SWRST_N8_ADDR);
 	if (ret) {
@@ -1045,8 +1059,9 @@ static int nvt_gpio_config(struct nvt_ts_data *ts)
 	if (gpio_is_valid(ts->reset_gpio)) {
 		ret = gpio_request_one(ts->reset_gpio, GPIOF_OUT_INIT_LOW, "NVT-tp-rst");
 		if (ret) {
-			NVT_ERR("Failed to request NVT-tp-rst GPIO\n");
-			goto err_request_reset_gpio;
+			NVT_ERR("Failed to request NVT-tp-rst GPIO %d (ret=%d), continuing\n",
+				ts->reset_gpio, ret);
+			ret = 0;
 		}
 	}
 #endif
@@ -1055,19 +1070,13 @@ static int nvt_gpio_config(struct nvt_ts_data *ts)
 	if (gpio_is_valid(ts->irq_gpio)) {
 		ret = gpio_request_one(ts->irq_gpio, GPIOF_IN, "NVT-int");
 		if (ret) {
-			NVT_ERR("Failed to request NVT-int GPIO\n");
-			goto err_request_irq_gpio;
+			NVT_ERR("Failed to request NVT-int GPIO %d (ret=%d), continuing\n",
+				ts->irq_gpio, ret);
+			ret = 0;
 		}
 	}
 
-	return ret;
-
-err_request_irq_gpio:
-#if NVT_TOUCH_SUPPORT_HW_RST
-	gpio_free(ts->reset_gpio);
-err_request_reset_gpio:
-#endif
-	return ret;
+	return 0;
 }
 
 /*******************************************************
@@ -1611,6 +1620,9 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_chipvertrim_failed;
 	}
 
+	/* Exit ROM bootloader mode into active touch runtime immediately */
+	nvt_boot_ready();
+
 	ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
 	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
 
@@ -1678,8 +1690,17 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_input_register_device_failed;
 	}
 	//---set int-pin & request irq---
-	client->irq = gpio_to_irq(ts->irq_gpio);
-	if (client->irq) {
+	{
+		struct device_node *touch_np = of_find_compatible_node(NULL, NULL, "mediatek,touch");
+		if (touch_np) {
+			client->irq = irq_of_parse_and_map(touch_np, 0);
+			of_node_put(touch_np);
+			NVT_LOG("mapped IRQ from mediatek,touch node: %d\n", client->irq);
+		}
+		if (client->irq <= 0 && gpio_is_valid(ts->irq_gpio))
+			client->irq = gpio_to_irq(ts->irq_gpio);
+	}
+	if (client->irq > 0) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
 		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
@@ -1704,8 +1725,10 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 			of_get_property(lcm_name,
 			"atag,videolfb",
 			(int *)&size);
-		if (!videolfb_tag)
-			NVT_ERR("Invalid lcm name\n");
+		if (!videolfb_tag) {
+			NVT_ERR("Invalid lcm name, defaulting to %s\n", firmware_name);
+			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
+		} else {
 			NVT_LOG("read lcm name : %s\n", videolfb_tag->lcmname);
 
 		#if defined(CONFIG_TOUCH_FW_MP_ONE)
@@ -1743,7 +1766,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 			strncpy(novatek_firmware, firmware_name, sizeof(firmware_name));
 		#endif
 
-		NVT_LOG("nt36672c touch fw name : %s", BOOT_UPDATE_FIRMWARE_NAME);
+		}
+		NVT_LOG("nt36672c touch fw name : %s\n", BOOT_UPDATE_FIRMWARE_NAME);
 	} else
 		NVT_ERR("Can't find node: chose in dts");
 	nvt_fwu_worker = kthread_create_worker(0, "nvt_fwu_worker");

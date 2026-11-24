@@ -35,4 +35,26 @@ config GOODIX_FINGERPRINT
       use goodix fingerprint driver,fingerprint
       driver will support goodix fingerprint
 
+
+config TRAN_FINGERPRINT
+    bool "Transsion Silead Fingerprint (tran_fp)"
+    default n
+    help
+      Transsion Silead GSL6157 capacitive fingerprint sensor driver for Infinix X698.
+
+config TRAN_FP_DRV_MODE_SPI
+    bool "Transsion Fingerprint SPI mode"
+    depends on TRAN_FINGERPRINT
+    default y
+
+config TRAN_FP_POWER_CTRL_REGULATOR
+    bool "Transsion Fingerprint regulator power control"
+    depends on TRAN_FINGERPRINT
+    default y
+
+config TRAN_FP_VENDOR
+    string "Transsion Fingerprint vendor name"
+    depends on TRAN_FINGERPRINT
+    default "silead"
+
 endmenu

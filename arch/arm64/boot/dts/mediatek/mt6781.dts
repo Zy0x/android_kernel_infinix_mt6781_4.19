@@ -2502,6 +2502,7 @@
 		clock-names = "apdma";
 		#dma-cells = <0x01>;
 		dma-bits = <0x22>;
+		dma-requests = <0x04>;
 		phandle = <0x3c>;
 	};
 
@@ -3129,37 +3130,28 @@
 	};
 
 	msdc1@11240000 {
-		compatible = "mediatek,msdc";
-		reg = <0x00 0x11240000 0x00 0x10000>;
+		compatible = "mediatek,mt6781-mmc";
+		reg = <0x00 0x11240000 0x00 0x10000 0x00 0x11c90000 0x00 0x10000>;
 		interrupts = <0x00 0x65 0x04>;
-		index = [01];
-		clk_src = [02];
 		bus-width = <0x04>;
 		max-frequency = <0xbebc200>;
 		cap-sd-highspeed;
-		cap-mmc-highspeed;
 		sd-uhs-sdr12;
 		sd-uhs-sdr25;
 		sd-uhs-sdr50;
 		sd-uhs-sdr104;
 		sd-uhs-ddr50;
-		mmc-ddr-1_8v;
-		mmc-hs200-1_8v;
 		no-sdio;
-		pinctl = <0x5f>;
-		pinctl_sdr104 = <0x60>;
-		pinctl_sdr50 = <0x61>;
-		pinctl_ddr50 = <0x62>;
-		pinctl_hs200 = <0x63>;
-		register_setting = <0x64>;
-		host_function = [01];
-		cd_level = [01];
-		cd-gpios = <0x22 0x09 0x00>;
+		no-mmc;
+		pinctrl-names = "default\0state_uhs";
+		pinctrl-0 = <0x5f>;
+		pinctrl-1 = <0x60>;
+		cd-gpios = <0x22 0x09 0x01>;
 		status = "okay";
 		vmmc-supply = <0x65>;
 		vqmmc-supply = <0x66>;
-		clocks = <0x30 0x77 0x30 0x1e>;
-		clock-names = "msdc1-clock\0msdc1-hclock";
+		clocks = <0x21 0x0f 0x30 0x1e 0x30 0x29>;
+		clock-names = "source\0hclk\0source_cg";
 		phandle = <0xf5>;
 	};
 

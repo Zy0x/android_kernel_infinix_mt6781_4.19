@@ -214,3 +214,15 @@ config MTK_FLASHLIGHT_DLPT
 	  the current of battary dynamicly. It will start by request
 	  and notice user by kernel notifier.
 
+
+config MTK_FLASHLIGHT_AW36515
+	tristate "Mediatek flashlight with driver IC (Awinic AW36515)"
+	depends on MTK_FLASHLIGHT
+	help
+	  Flashlight driver IC AW36515 for Infinix X698.
+
+config MTK_FLASHLIGHT_OCP81375
+	tristate "Mediatek flashlight with driver IC (OCP81375)"
+	depends on MTK_FLASHLIGHT
+	help
+	  Flashlight driver IC OCP81375 for Infinix X698.

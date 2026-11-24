@@ -750,7 +750,10 @@ int bat_create_proc_fs(struct platform_device *pdev)
 }
 void fg_custom_init_from_header(void)
 {
-	int i, j;
+	int i;
+#if MAX_CHARGE_RDC > 0
+	int j;
+#endif
 
 	fgauge_get_profile_id();
 
@@ -911,7 +914,7 @@ void fg_custom_init_from_header(void)
 	fg_cust_data.pseudo1_sel = PSEUDO1_SEL;
 
 	fg_cust_data.d0_sel = D0_SEL;
-	fg_cust_data.dlpt_ui_remap_en = DLPT_UI_REMAP_EN;
+	fg_cust_ext.dlpt_ui_remap_en = DLPT_UI_REMAP_EN;
 
 	fg_cust_data.aging_sel = AGING_SEL;
 	fg_cust_data.bat_par_i = BAT_PAR_I;
@@ -948,16 +951,16 @@ void fg_custom_init_from_header(void)
 	fg_cust_data.ui_full_limit_ith4 = UI_FULL_LIMIT_ITH4;
 	fg_cust_data.ui_full_limit_time = UI_FULL_LIMIT_TIME;
 
-	fg_cust_data.ui_full_limit_fc_soc0 = UI_FULL_LIMIT_FC_SOC0;
-	fg_cust_data.ui_full_limit_fc_ith0 = UI_FULL_LIMIT_FC_ITH0;
-	fg_cust_data.ui_full_limit_fc_soc1 = UI_FULL_LIMIT_FC_SOC1;
-	fg_cust_data.ui_full_limit_fc_ith1 = UI_FULL_LIMIT_FC_ITH1;
-	fg_cust_data.ui_full_limit_fc_soc2 = UI_FULL_LIMIT_FC_SOC2;
-	fg_cust_data.ui_full_limit_fc_ith2 = UI_FULL_LIMIT_FC_ITH2;
-	fg_cust_data.ui_full_limit_fc_soc3 = UI_FULL_LIMIT_FC_SOC3;
-	fg_cust_data.ui_full_limit_fc_ith3 = UI_FULL_LIMIT_FC_ITH3;
-	fg_cust_data.ui_full_limit_fc_soc4 = UI_FULL_LIMIT_FC_SOC4;
-	fg_cust_data.ui_full_limit_fc_ith4 = UI_FULL_LIMIT_FC_ITH4;
+	fg_cust_ext.ui_full_limit_fc_soc0 = UI_FULL_LIMIT_FC_SOC0;
+	fg_cust_ext.ui_full_limit_fc_ith0 = UI_FULL_LIMIT_FC_ITH0;
+	fg_cust_ext.ui_full_limit_fc_soc1 = UI_FULL_LIMIT_FC_SOC1;
+	fg_cust_ext.ui_full_limit_fc_ith1 = UI_FULL_LIMIT_FC_ITH1;
+	fg_cust_ext.ui_full_limit_fc_soc2 = UI_FULL_LIMIT_FC_SOC2;
+	fg_cust_ext.ui_full_limit_fc_ith2 = UI_FULL_LIMIT_FC_ITH2;
+	fg_cust_ext.ui_full_limit_fc_soc3 = UI_FULL_LIMIT_FC_SOC3;
+	fg_cust_ext.ui_full_limit_fc_ith3 = UI_FULL_LIMIT_FC_ITH3;
+	fg_cust_ext.ui_full_limit_fc_soc4 = UI_FULL_LIMIT_FC_SOC4;
+	fg_cust_ext.ui_full_limit_fc_ith4 = UI_FULL_LIMIT_FC_ITH4;
 
 	/* voltage limit for uisoc 1% */
 	fg_cust_data.ui_low_limit_en = UI_LOW_LIMIT_EN;
@@ -1109,9 +1112,11 @@ void fg_custom_init_from_header(void)
 		fg_table_cust_data.fg_profile[i].shutdown_hl_zcv =
 			g_SHUTDOWN_HL_ZCV[i][gm.battery_id];
 
+#if MAX_CHARGE_RDC > 0
 		for (j = 0; j < 100; j++)
 			if (p[j].charge_r.rdc[0] == 0)
 				p[j].charge_r.rdc[0] = p[j].resistance;
+#endif
 
 	}
 
@@ -1172,7 +1177,9 @@ static void fg_custom_parse_table(const struct device_node *np,
 		struct FUELGAUGE_PROFILE_STRUCT *profile_struct, int column)
 {
 	int mah, voltage, resistance, idx, saddles;
+#if MAX_CHARGE_RDC > 0
 	int i = 0, charge_rdc[MAX_CHARGE_RDC];
+#endif
 
 	struct FUELGAUGE_PROFILE_STRUCT *profile_p;
 
@@ -1197,6 +1204,7 @@ static void fg_custom_parse_table(const struct device_node *np,
 		idx++;
 
 
+#if MAX_CHARGE_RDC > 0
 		if (column == 3) {
 			for (i = 0; i < MAX_CHARGE_RDC; i++)
 				charge_rdc[i] = resistance;
@@ -1214,17 +1222,19 @@ static void fg_custom_parse_table(const struct device_node *np,
 					idx++;
 			}
 		}
-
-		bm_debug("%s: mah: %d, voltage: %d, resistance: %d, rdc0:%d rdc:%d %d %d %d\n",
-			__func__, mah, voltage, resistance, charge_rdc[0],
-			charge_rdc[1], charge_rdc[2], charge_rdc[3], charge_rdc[4]);
+#else
+		if (column > 3)
+			idx += (column - 3);
+#endif
 
 		profile_p->mah = mah;
 		profile_p->voltage = voltage;
 		profile_p->resistance = resistance;
 
+#if MAX_CHARGE_RDC > 0
 		for (i = 0; i < MAX_CHARGE_RDC; i++)
 			profile_p->charge_r.rdc[i] = charge_rdc[i];
+#endif
 
 
 		profile_p++;
@@ -1245,8 +1255,10 @@ static void fg_custom_parse_table(const struct device_node *np,
 		profile_p->mah = mah;
 		profile_p->voltage = voltage;
 		profile_p->resistance = resistance;
+#if MAX_CHARGE_RDC > 0
 		for (i = 0; i < MAX_CHARGE_RDC; i++)
 			profile_p->charge_r.rdc[i] = charge_rdc[i];
+#endif
 
 		idx = idx + column;
 	}
@@ -1322,7 +1334,10 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 {
 	struct device_node *np = dev->dev.of_node;
 	unsigned int val;
-	int bat_id, multi_battery, active_table, i, j, ret, column;
+	int bat_id, multi_battery, active_table, i, ret, column;
+#if MAX_CHARGE_RDC > 0
+	int j;
+#endif
 	int r_pseudo100_raw = 0, r_pseudo100_col = 0;
 	char node_name[128];
 
@@ -1616,25 +1631,25 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 
 
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_SOC0",
-		&(fg_cust_data.ui_full_limit_fc_soc0), 1);
+		&(fg_cust_ext.ui_full_limit_fc_soc0), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_ITH0",
-		&(fg_cust_data.ui_full_limit_fc_ith0), 1);
+		&(fg_cust_ext.ui_full_limit_fc_ith0), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_SOC1",
-		&(fg_cust_data.ui_full_limit_fc_soc1), 1);
+		&(fg_cust_ext.ui_full_limit_fc_soc1), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_ITH1",
-		&(fg_cust_data.ui_full_limit_fc_ith1), 1);
+		&(fg_cust_ext.ui_full_limit_fc_ith1), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_SOC2",
-		&(fg_cust_data.ui_full_limit_fc_soc2), 1);
+		&(fg_cust_ext.ui_full_limit_fc_soc2), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_ITH2",
-		&(fg_cust_data.ui_full_limit_fc_ith2), 1);
+		&(fg_cust_ext.ui_full_limit_fc_ith2), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_SOC3",
-		&(fg_cust_data.ui_full_limit_fc_soc3), 1);
+		&(fg_cust_ext.ui_full_limit_fc_soc3), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_ITH3",
-		&(fg_cust_data.ui_full_limit_fc_ith3), 1);
+		&(fg_cust_ext.ui_full_limit_fc_ith3), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_SOC4",
-		&(fg_cust_data.ui_full_limit_fc_soc4), 1);
+		&(fg_cust_ext.ui_full_limit_fc_soc4), 1);
 	fg_read_dts_val(np, "UI_FULL_LIMIT_FC_ITH4",
-		&(fg_cust_data.ui_full_limit_fc_ith4), 1);
+		&(fg_cust_ext.ui_full_limit_fc_ith4), 1);
 
 	/* voltage limit for uisoc 1% */
 	fg_read_dts_val(np, "UI_LOW_LIMIT_EN", &(fg_cust_data.ui_low_limit_en),
@@ -1670,33 +1685,33 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 
 	/* battery health */
 	fg_read_dts_val(np, "AGING_DIFF_MAX_THRESHOLD",
-		&(fg_cust_data.aging_diff_max_threshold), 1);
+		&(fg_cust_ext.aging_diff_max_threshold), 1);
 	fg_read_dts_val(np, "AGING_DIFF_MAX_LEVEL",
-		&(fg_cust_data.aging_diff_max_level), 1);
+		&(fg_cust_ext.aging_diff_max_level), 1);
 	fg_read_dts_val(np, "AGING_FACTOR_T_MIN",
-		&(fg_cust_data.aging_factor_t_min), 1);
+		&(fg_cust_ext.aging_factor_t_min), 1);
 	fg_read_dts_val(np, "CYCLE_DIFF",
-		&(fg_cust_data.cycle_diff), 1);
+		&(fg_cust_ext.cycle_diff), 1);
 	fg_read_dts_val(np, "AGING_COUNT_MIN",
-		&(fg_cust_data.aging_count_min), 1);
+		&(fg_cust_ext.aging_count_min), 1);
 	fg_read_dts_val(np, "DEFAULT_SCORE",
-		&(fg_cust_data.default_score), 1);
+		&(fg_cust_ext.default_score), 1);
 	fg_read_dts_val(np, "DEFAULT_SCORE_QUANTITY",
-		&(fg_cust_data.default_score_quantity), 1);
+		&(fg_cust_ext.default_score_quantity), 1);
 	fg_read_dts_val(np, "FAST_CYCLE_SET",
-		&(fg_cust_data.fast_cycle_set), 1);
+		&(fg_cust_ext.fast_cycle_set), 1);
 	fg_read_dts_val(np, "LEVEL_MAX_CHANGE_BAT",
-		&(fg_cust_data.level_max_change_bat), 1);
+		&(fg_cust_ext.level_max_change_bat), 1);
 	fg_read_dts_val(np, "DIFF_MAX_CHANGE_BAT",
-		&(fg_cust_data.diff_max_change_bat), 1);
+		&(fg_cust_ext.diff_max_change_bat), 1);
 	fg_read_dts_val(np, "AGING_TRACKING_START",
-		&(fg_cust_data.aging_tracking_start), 1);
+		&(fg_cust_ext.aging_tracking_start), 1);
 	fg_read_dts_val(np, "MAX_AGING_DATA",
-		&(fg_cust_data.max_aging_data), 1);
+		&(fg_cust_ext.max_aging_data), 1);
 	fg_read_dts_val(np, "MAX_FAST_DATA",
-		&(fg_cust_data.max_fast_data), 1);
+		&(fg_cust_ext.max_fast_data), 1);
 	fg_read_dts_val(np, "FAST_DATA_THRESHOLD_SCORE",
-		&(fg_cust_data.fast_data_threshold_score), 1);
+		&(fg_cust_ext.fast_data_threshold_score), 1);
 
 	fg_read_dts_val(np, "DISABLE_MTKBATTERY",
 		(int *)&(gm.disable_mtkbattery), 1);
@@ -1777,10 +1792,12 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 		fg_read_dts_val_by_idx(np, "g_SHUTDOWN_HL_ZCV",
 			i*TOTAL_BATTERY_NUMBER+gm.battery_id,
 			&(fg_table_cust_data.fg_profile[i].shutdown_hl_zcv), 1);
+#if MAX_CHARGE_RDC > 0
 		for (j = 0; j < 100; j++) {
 			if (p[j].charge_r.rdc[0] == 0)
 				p[j].charge_r.rdc[0] = p[j].resistance;
-	}
+		}
+#endif
 	}
 
 	if (bat_id >= 0 && bat_id < TOTAL_BATTERY_NUMBER) {
@@ -1857,6 +1874,7 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 	fg_read_dts_val(np, "g_FG_charge_PSEUDO100_col",
 		&(r_pseudo100_col), 1);
 
+#if MAX_CHARGE_RDC > 0
 	/* init for pseudo100 */
 	for (i = 0; i < MAX_TABLE; i++) {
 		for (j = 0; j < MAX_CHARGE_RDC; j++)
@@ -1896,6 +1914,7 @@ void fg_custom_init_from_dts(struct platform_device *dev)
 			fg_table_cust_data.fg_profile[i].r_pseudo100.pseudo[4]
 			);
 	}
+#endif
 
 	/* END of pseudo100 */
 
@@ -3060,6 +3079,8 @@ void fg_daemon_get_data(
 		{
 			char *ptr;
 
+			BUILD_BUG_ON(sizeof(struct fuel_gauge_custom_data) != 664);
+			BUILD_BUG_ON(sizeof(struct fuel_gauge_table_custom_data) != 14820);
 			if (sizeof(struct fuel_gauge_table_custom_data)
 				!= prcv->total_size) {
 				bm_err("size is different %d %d\n",
