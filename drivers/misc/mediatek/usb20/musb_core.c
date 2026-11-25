@@ -1487,35 +1487,36 @@ static void musb_shutdown(struct platform_device *pdev)
 
 	DBG(0, "shut down\n");
 	pr_debug("%s, start to shut down\n", __func__);
-	pm_runtime_get_sync(musb->controller);
 
-	musb_platform_prepare_clk(musb);
-	/* musb_gadget_cleanup(musb); */
+	if (musb->power) {
+		pm_runtime_get_sync(musb->controller);
+		musb_platform_prepare_clk(musb);
+		#ifndef CONFIG_MTK_MUSB_PORT0_LOWPOWER_MODE
+		spin_lock_irqsave(&musb->lock, flags);
+		#endif
+		musb_generic_disable(musb);
+		musb_flush_dma_transcation(musb);
+		/* Clear DEVCTL while USB clock is still enabled (avoid unclocked MMIO hang) */
+		musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
+		musb_platform_disable(musb);
+		pr_notice("%s, musb has already disable\n", __func__);
+		#ifndef CONFIG_MTK_MUSB_PORT0_LOWPOWER_MODE
+		spin_unlock_irqrestore(&musb->lock, flags);
+		#endif
+		musb_platform_unprepare_clk(musb);
+		pm_runtime_put(musb->controller);
+	}
 
-	#ifndef CONFIG_MTK_MUSB_PORT0_LOWPOWER_MODE
-	spin_lock_irqsave(&musb->lock, flags);
-	#endif
-	musb_generic_disable(musb);
-
-	musb_flush_dma_transcation(musb);
-
-	musb_platform_disable(musb);
-	pr_notice("%s, musb has already disable\n", __func__);
-	#ifndef CONFIG_MTK_MUSB_PORT0_LOWPOWER_MODE
-	spin_unlock_irqrestore(&musb->lock, flags);
-	#endif
 	if (musb->is_host) {
 		pr_notice("%s, line %d.\n", __func__, __LINE__);
 		musb_platform_set_vbus(mtk_musb, 0);
-		usb_remove_hcd(musb_to_hcd(musb));
 	}
-	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
-	musb_platform_exit(musb);
-
-	musb_platform_unprepare_clk(musb);
-
-	pm_runtime_put(musb->controller);
-	/* FIXME power down */
+	/*
+	 * Do NOT call musb_platform_exit() during system reboot/shutdown:
+	 * mt_usb_exit() disables shared PMIC rails (vio18/va12/vusb) and calls
+	 * phy_power_off(glue->phy) on already-gated PHY, hanging device_shutdown()
+	 * before mtk_wdt_restart() can execute PMIC_RG_CRST.
+	 */
 }
 
 /*
