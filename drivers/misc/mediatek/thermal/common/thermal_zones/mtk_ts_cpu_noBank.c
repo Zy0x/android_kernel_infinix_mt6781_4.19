@@ -1099,6 +1099,17 @@ static ssize_t tscpu_write_log
 }
 
 #if defined(THERMAL_SSPM_THERMAL_THROTTLE_SWITCH)
+void lynx_sync_sspm_thermal_throttle(bool disable)
+{
+	int target = disable ? 1 : 0;
+
+	if (tscpu_sspm_thermal_throttle == target)
+		return;
+	tscpu_sspm_thermal_throttle = target;
+	lvts_ipi_send_sspm_thermal_thtottle();
+}
+EXPORT_SYMBOL(lynx_sync_sspm_thermal_throttle);
+
 static int tscpu_read_sspm_thermal_throttle(struct seq_file *m, void *v)
 {
 	seq_printf(m, "tscpu_sspm_thermal_throttle:%d\n",

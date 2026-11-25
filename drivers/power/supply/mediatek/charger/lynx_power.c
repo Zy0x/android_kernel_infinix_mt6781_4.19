@@ -49,9 +49,6 @@ void __weak fbt_lynx_sync_silencer(bool silencer)
 EXPORT_SYMBOL(g_lynx_thermal_silencer);
 
 int __weak dcp_get_ta_status(void) { return 0; }
-void __weak mt_ppm_pwrthro_lynx_release(void) { }
-void __weak apthermolmt_lynx_release_limits(void) { }
-void __weak cfp_lynx_sync_silencer(bool silencer) { }
 
 static DEFINE_MUTEX(lynx_proc_mutex);
 static DEFINE_MUTEX(lynx_silencer_mutex);

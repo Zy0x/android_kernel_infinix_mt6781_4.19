@@ -27,6 +27,17 @@
 #include <linux/workqueue.h>
 #include <linux/mutex.h>
 #include <linux/phy/phy.h>
+#include <mt-plat/v1/mtk_battery.h>
+
+#ifdef CONFIG_MTK_CHARGER
+extern void mtk_charger_int_handler(void);
+static void do_otg_chrdet_redetect(struct work_struct *data)
+{
+	if (mt_usb_is_device() && battery_get_vbus() > 3000)
+		mtk_charger_int_handler();
+}
+static DECLARE_DELAYED_WORK(otg_chrdet_redetect_work, do_otg_chrdet_redetect);
+#endif
 
 #ifdef CONFIG_MTK_MUSB_PHY
 #include <usb20_phy.h>
@@ -528,6 +539,9 @@ static void do_host_work(struct work_struct *data)
 		/* clock on -> of: clk_prepare_cnt -2 */
 		usb_prepare_clock(false);
 		usb_prepare_clock(false);
+#ifdef CONFIG_MTK_CHARGER
+		schedule_delayed_work(&otg_chrdet_redetect_work, msecs_to_jiffies(250));
+#endif
 	} else if (usb_clk_state == NO_CHANGE) {
 		/* clock no change : clk_prepare_cnt -1 */
 		usb_prepare_clock(false);

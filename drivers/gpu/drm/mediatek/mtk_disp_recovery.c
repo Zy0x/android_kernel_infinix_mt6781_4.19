@@ -809,3 +809,13 @@ int set_panel_dead_flag(int value) {
 	return atomic_set(&panel_dead, value);
 }
 EXPORT_SYMBOL(set_panel_dead_flag);
+
+static int __init mtk_esd_period_proc_init(void)
+{
+	if (!g_esd_proc_entry) {
+		g_esd_proc_entry = proc_create("mtk_esd_period_ms", 0664,
+						NULL, &mtk_esd_period_fops);
+	}
+	return 0;
+}
+late_initcall(mtk_esd_period_proc_init);

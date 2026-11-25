@@ -46,6 +46,7 @@ static int cfp_curr_loading;
 
 static int **freq_tbl;
 DEFINE_MUTEX(cfp_mlock);
+extern bool g_lynx_thermal_silencer;
 
 static inline void cfp_lock(const char *tag)
 {
@@ -83,7 +84,9 @@ static void set_cfp_ppm(struct ppm_limit_data *desired_freq, int headroom_opp)
 	for_each_perfmgr_clusters(clu_idx) {
 		cfp_freq[clu_idx].min = desired_freq[clu_idx].min;
 
-		if (headroom_opp > 0) {
+		if (g_lynx_thermal_silencer) {
+			cfp_freq[clu_idx].max = -1;
+		} else if (headroom_opp > 0) {
 			cfp_ceiling_opp =
 				MAX(cfp_get_idx_by_freq(clu_idx,
 					desired_freq[clu_idx].max)
@@ -109,6 +112,9 @@ static void set_cfp_ppm(struct ppm_limit_data *desired_freq, int headroom_opp)
 
 static void cfp_lt_callback(int mask_loading, int loading)
 {
+	if (READ_ONCE(g_lynx_thermal_silencer))
+		return;
+
 	cfp_lock(__func__);
 
 	cfp_curr_loading = loading;
@@ -225,7 +231,7 @@ void cpu_ctrl_cfp(struct ppm_limit_data *desired_freq)
 	memcpy(cc_freq, desired_freq,
 		perfmgr_clusters * sizeof(struct ppm_limit_data));
 
-	if (!__cfp_enable) {
+	if (!__cfp_enable || READ_ONCE(g_lynx_thermal_silencer)) {
 		set_cfp_ppm(desired_freq, cfp_curr_headroom_opp);
 		goto out_cpu_ctrl_cfp;
 	}
@@ -490,3 +496,22 @@ void cpu_ctrl_cfp_exit(void)
 
 	kfree(freq_tbl);
 }
+
+void cfp_lynx_sync_silencer(bool silencer)
+{
+	int clu_idx;
+
+	cfp_lock(__func__);
+	if (silencer) {
+		stop_cfp();
+		for_each_perfmgr_clusters(clu_idx) {
+			cfp_freq[clu_idx].min = cc_freq[clu_idx].min;
+			cfp_freq[clu_idx].max = -1;
+		}
+#ifndef CONFIG_FPGA_EARLY_PORTING
+		mt_ppm_userlimit_cpu_freq(perfmgr_clusters, cfp_freq);
+#endif
+	}
+	cfp_unlock(__func__);
+}
+EXPORT_SYMBOL(cfp_lynx_sync_silencer);
