@@ -46,7 +46,7 @@ int reboot_cpu;
 enum reboot_type reboot_type = BOOT_ACPI;
 int reboot_force;
 
-static unsigned int reboot_stage = 1;
+static unsigned int reboot_stage = 0;
 module_param(reboot_stage, uint, 0644);
 
 /*

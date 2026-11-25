@@ -3591,6 +3591,50 @@ EXPORT_SYMBOL_GPL(device_move);
 /**
  * device_shutdown - call ->shutdown() on each device to shutdown.
  */
+static unsigned int shutdown_mask = 0x07;
+module_param(shutdown_mask, uint, 0644);
+
+static bool dev_match_any(const char *a, const char *b, const char *const *keys)
+{
+	int i;
+
+	for (i = 0; keys[i]; i++) {
+		if ((a && strstr(a, keys[i])) || (b && strstr(b, keys[i])))
+			return true;
+	}
+	return false;
+}
+
+static bool should_skip_restart_shutdown(struct device *dev)
+{
+	static const char *const grp_pmic[] = { "mt6358", "mt-pmic", "rtc", "pwrap", NULL };
+	static const char *const grp_chg[]  = { "rt9471", "rt9759", "charger", "battery", "gauge", "chg", NULL };
+	static const char *const grp_disp[] = { "drm", "dsi", "ddp", "disp", "led", "panel", "backlight", NULL };
+	static const char *const grp_stor[] = { "ufs", "bootdevice", "mmc", "scsi", "sd", "block", NULL };
+	static const char *const grp_usb[]  = { "musb", "extcon", "usb", "tphy", "mtu3", NULL };
+	const char *dn = dev_name(dev);
+	const char *dr = dev->driver ? dev->driver->name : NULL;
+	unsigned int grp = 0;
+
+	if (system_state != SYSTEM_RESTART || !shutdown_mask)
+		return false;
+
+	if (dev_match_any(dn, dr, grp_pmic))
+		grp = 0x01;
+	else if (dev_match_any(dn, dr, grp_chg))
+		grp = 0x02;
+	else if (dev_match_any(dn, dr, grp_disp))
+		grp = 0x04;
+	else if (dev_match_any(dn, dr, grp_stor))
+		grp = 0x08;
+	else if (dev_match_any(dn, dr, grp_usb))
+		grp = 0x10;
+	else
+		grp = 0x20;
+
+	return (shutdown_mask & grp) != 0;
+}
+
 void device_shutdown(void)
 {
 	struct device *dev, *parent;
@@ -3633,19 +3677,21 @@ void device_shutdown(void)
 		pm_runtime_get_noresume(dev);
 		pm_runtime_barrier(dev);
 
-		if (dev->class && dev->class->shutdown_pre) {
-			if (initcall_debug)
-				dev_info(dev, "shutdown_pre\n");
-			dev->class->shutdown_pre(dev);
-		}
-		if (dev->bus && dev->bus->shutdown) {
-			if (initcall_debug)
-				dev_info(dev, "shutdown\n");
-			dev->bus->shutdown(dev);
-		} else if (dev->driver && dev->driver->shutdown) {
-			if (initcall_debug)
-				dev_info(dev, "shutdown\n");
-			dev->driver->shutdown(dev);
+		if (!should_skip_restart_shutdown(dev)) {
+			if (dev->class && dev->class->shutdown_pre) {
+				if (initcall_debug)
+					dev_info(dev, "shutdown_pre\n");
+				dev->class->shutdown_pre(dev);
+			}
+			if (dev->bus && dev->bus->shutdown) {
+				if (initcall_debug)
+					dev_info(dev, "shutdown\n");
+				dev->bus->shutdown(dev);
+			} else if (dev->driver && dev->driver->shutdown) {
+				if (initcall_debug)
+					dev_info(dev, "shutdown\n");
+				dev->driver->shutdown(dev);
+			}
 		}
 
 		device_unlock(dev);
