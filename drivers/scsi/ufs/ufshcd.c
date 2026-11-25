@@ -9217,10 +9217,11 @@ int ufshcd_alloc_host(struct device *dev, struct ufs_hba **hba_handle)
 	}
 
 	/*
-	 * Do not use blk-mq at this time because blk-mq does not support
-	 * runtime pm.
+	 * Virtues R1.058: 4.19.325 backports full blk-mq runtime PM (blk_set_pm_only /
+	 * blk_pm_runtime_init); honor CONFIG_SCSI_MQ_DEFAULT=y so UFS 2.2 runs lockless
+	 * multi-queue (mq-deadline) with BLK_WBT_MQ 2ms read latency protection.
 	 */
-	host->use_blk_mq = false;
+	host->use_blk_mq = IS_ENABLED(CONFIG_SCSI_MQ_DEFAULT);
 
 	hba = shost_priv(host);
 	hba->host = host;
