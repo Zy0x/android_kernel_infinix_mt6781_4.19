@@ -115,7 +115,7 @@ enum {
  * Default scheduling tick granuality (can be overridden by platform header)
  */
 #ifndef DEFAULT_JS_SCHEDULING_PERIOD_NS
-#define DEFAULT_JS_SCHEDULING_PERIOD_NS    (16000000u) /* 16ms (Virtues R1.033) */
+#define DEFAULT_JS_SCHEDULING_PERIOD_NS    (100000000u) /* 100ms (Virtues R1.035 zero mid-frame eviction) */
 #endif
 
 /**
@@ -186,7 +186,7 @@ enum {
  * @note the resolution is nanoseconds (ns) here, because that's the format
  * often used by the OS.
  */
-#define DEFAULT_JS_CTX_TIMESLICE_NS (8000000) /* 8ms (Virtues R1.033) */
+#define DEFAULT_JS_CTX_TIMESLICE_NS (50000000) /* 50ms (Virtues R1.035 zero mid-frame eviction) */
 
 /**
  * Maximum frequency (in kHz) that the GPU can be clocked. For some platforms
