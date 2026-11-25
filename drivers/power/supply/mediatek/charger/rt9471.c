@@ -29,6 +29,9 @@
 #include "mtk_charger_intf.h"
 #include "rt9471.h"
 #include "lynx_power.h"
+extern void Charger_Detect_Init(void);
+extern void Charger_Detect_Release(void);
+
 #define RT9471_DRV_VERSION	"1.0.16_MTK"
 
 enum rt9471_stat_idx {
@@ -2934,6 +2937,107 @@ static int rt9471_enable_cable_drop_comp(struct charger_device *chg_dev,
 	return rt9471_enable_pump_express(chip, true);
 }
 
+static int rt9471_ext_enable_bc12(struct rt9471_chip *chip, bool en)
+{
+	dev_info(chip->dev, "%s en = %d\n", __func__, en);
+	return rt9471_i2c_update_bits(chip, RT9471_REG_DPDMDET,
+				      en ? RT9471_BC12_EN_MASK : 0,
+				      RT9471_BC12_EN_MASK);
+}
+
+static int mtk_ext_chgdet(struct charger_device *chg_dev)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
+	int ret = 0, cnt = 35;
+	u8 regval = 0, port_stat = 0, devid = 0;
+	int chg_type = CHARGER_UNKNOWN;
+
+	ret = rt9471_i2c_read_byte(chip, RT9471_REG_INFO, &regval);
+	if (ret < 0)
+		return CHARGER_UNKNOWN;
+
+	devid = (regval & RT9471_DEVID_MASK) >> RT9471_DEVID_SHIFT;
+	if (((devid | 0x04) & 0x0F) != 0x0E) {
+		dev_info(chip->dev, "%s incorrect devid 0x%X\n",
+			 __func__, devid);
+		return CHARGER_UNKNOWN;
+	}
+
+	Charger_Detect_Init();
+
+	ret = rt9471_ext_enable_bc12(chip, false);
+	if (ret < 0)
+		goto out;
+
+	ret = rt9471_ext_enable_bc12(chip, true);
+	if (ret < 0)
+		goto out;
+
+	while (cnt > 0) {
+		msleep(20);
+		ret = rt9471_i2c_read_byte(chip, RT9471_REG_STATUS, &regval);
+		if (ret < 0) {
+			cnt--;
+			continue;
+		}
+		port_stat = (regval & RT9471_PORTSTAT_MASK) >>
+			    RT9471_PORTSTAT_SHIFT;
+		dev_info(chip->dev, "%s port_stat = 0x%X\n",
+			 __func__, port_stat);
+		if (port_stat != RT9471_PORTSTAT_NOINFO)
+			break;
+		cnt--;
+	}
+
+	if (cnt == 0) {
+		dev_info(chip->dev, "%s bc12 failed, checking vbus_gd\n", __func__);
+		if (rt9471_is_vbus_gd(chip)) {
+			dev_info(chip->dev, "%s vbus is good, recognized as STANDARD_CHARGER\n", __func__);
+			chg_type = STANDARD_CHARGER;
+		} else {
+			chg_type = CHARGER_UNKNOWN;
+		}
+		goto out_rel;
+	}
+
+	switch (port_stat) {
+	case RT9471_PORTSTAT_SAMSUNG_10W:
+	case RT9471_PORTSTAT_APPLE_12W:
+	case RT9471_PORTSTAT_DCP:
+		chg_type = STANDARD_CHARGER;
+		break;
+	case RT9471_PORTSTAT_SDP:
+		chg_type = STANDARD_HOST;
+		break;
+	case RT9471_PORTSTAT_CDP:
+	case RT9471_PORTSTAT_APPLE_10W:
+	case RT9471_PORTSTAT_APPLE_5W:
+		if (rt9471_is_vbus_gd(chip)) {
+			dev_info(chip->dev, "%s CDP/Apple with good vbus, treated as STANDARD_CHARGER\n", __func__);
+			chg_type = STANDARD_CHARGER;
+		} else {
+			chg_type = CHARGING_HOST;
+		}
+		break;
+	case RT9471_PORTSTAT_NSDP:
+	default:
+		if (rt9471_is_vbus_gd(chip)) {
+			dev_info(chip->dev, "%s NSDP with good vbus, treated as STANDARD_CHARGER\n", __func__);
+			chg_type = STANDARD_CHARGER;
+		} else {
+			chg_type = NONSTANDARD_CHARGER;
+		}
+		break;
+	}
+
+out_rel:
+	dev_info(chip->dev, "%s chg type = %d\n", __func__, chg_type);
+	if (chg_type != STANDARD_CHARGER)
+		Charger_Detect_Release();
+out:
+	return chg_type;
+}
+
 static struct charger_ops rt9471_chg_ops = {
 	/* cable plug in/out for primary charger */
 	.plug_in = rt9471_plug_in,
@@ -2995,6 +3099,7 @@ static struct charger_ops rt9471_chg_ops = {
 
 	/* charger type detection */
 	.enable_chg_type_det = rt9471_enable_chg_type_det,
+	.get_ext_chgtyp = mtk_ext_chgdet,
 
 	.dump_registers = rt9471_dump_registers,
 

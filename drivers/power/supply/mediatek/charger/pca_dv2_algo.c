@@ -837,10 +837,10 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	 */
 	if (data->state == DV2_ALGO_CC_CV)
 		ircmp = min(data->vbat_ircmp, ircmp);
-	/* Dynamic Turbo IR Headroom: +45mV clamp under 5.7A for 0-89% */
+	/* Dynamic Turbo IR Headroom: +45mV clamp under 5.7A for 0-95%, pure CV at 96-100% */
 	if (g_lynx_hyper_charge) {
 		int uisoc = battery_get_uisoc();
-		if (uisoc > 0 && uisoc < 90)
+		if (uisoc > 0 && uisoc < 96)
 			desc->ircmp_vclamp = 45;
 		else
 			desc->ircmp_vclamp = 0;
@@ -903,18 +903,25 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 	u32 ita = data->ita_lmt;
 
 	mutex_lock(&data->ext_lock);
-	if (data->thermal_throttling >= 0)
-		ita = min_t(u32, ita, data->thermal_throttling);
-	if (data->ita_pwr_lmt > 0)
-		ita = min(ita, data->ita_pwr_lmt);
-	if (data->tried_dual_dvchg) {
-		ita = min(ita, data->ita_lmt - (2 * desc->tta_curlmt[data->tta_level]));
-		ita = min(ita, data->ita_lmt - (2 * desc->tbat_curlmt[data->tbat_level]));
-		ita = min(ita, data->ita_lmt - (2 * desc->tdvchg_curlmt[data->tdvchg_level]));
-	} else {
-		ita = min(ita, data->ita_lmt - desc->tta_curlmt[data->tta_level]);
-		ita = min(ita, data->ita_lmt - desc->tbat_curlmt[data->tbat_level]);
-		ita = min(ita, data->ita_lmt - desc->tdvchg_curlmt[data->tdvchg_level]);
+	{
+		int bat_t = battery_get_bat_temperature();
+		bool unthrottle = g_lynx_hyper_charge && (bat_t < 47);
+
+		if (!unthrottle && data->thermal_throttling >= 0)
+			ita = min_t(u32, ita, data->thermal_throttling);
+		if (data->ita_pwr_lmt > 0)
+			ita = min(ita, data->ita_pwr_lmt);
+		if (!unthrottle) {
+			if (data->tried_dual_dvchg) {
+				ita = min(ita, data->ita_lmt - (2 * desc->tta_curlmt[data->tta_level]));
+				ita = min(ita, data->ita_lmt - (2 * desc->tbat_curlmt[data->tbat_level]));
+				ita = min(ita, data->ita_lmt - (2 * desc->tdvchg_curlmt[data->tdvchg_level]));
+			} else {
+				ita = min(ita, data->ita_lmt - desc->tta_curlmt[data->tta_level]);
+				ita = min(ita, data->ita_lmt - desc->tbat_curlmt[data->tbat_level]);
+				ita = min(ita, data->ita_lmt - desc->tdvchg_curlmt[data->tdvchg_level]);
+			}
+		}
 	}
 	if (g_lynx_hyper_charge) {
 		u32 cur_soc = 0;
@@ -929,24 +936,23 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 		/*
-		 * 3-Phase Turbo Hyper Charge Ladder:
-		 * - 0% - 89%: Full Direct Charge Pump (up to 3000mA ITA / ~5.7A IBAT)
-		 * - 90% - 95%: Fast Step-Down Tapering (2200mA -> 1500mA ITA)
-		 * - 96% - 100%: Precision CV Saturation & Clean AutoCut Hand-off
+		 * 2-Stage Precision Turbo Hyper Charge Ladder (R1.037):
+		 * - 0% - 95%: Full Unthrottled Direct Charge Pump (up to 3000mA ITA / ~5.7A IBAT)
+		 * - 96% - 100%: Protective Tapering & CV Saturation -> Clean EOC AutoCut
 		 */
 		if ((cur_soc >= 100 && (real_soc >= 9800 || battery_get_bat_voltage() >= 4430)) ||
 		    (cur_soc >= 99 && real_soc >= 9800 &&
 		     battery_get_bat_voltage() >= 4430 &&
-		     (battery_get_bat_current() / 10) <= 550))
+		     (battery_get_bat_current() / 10) <= 500))
 			ita = 0U;
+		else if (cur_soc >= 99)
+			ita = min_t(u32, ita, 450U);
 		else if (cur_soc >= 98)
 			ita = min_t(u32, ita, 650U);
+		else if (cur_soc >= 97)
+			ita = min_t(u32, ita, 850U);
 		else if (cur_soc >= 96)
-			ita = min_t(u32, ita, 1000U);
-		else if (cur_soc >= 93)
-			ita = min_t(u32, ita, 1500U);
-		else if (cur_soc >= 90)
-			ita = min_t(u32, ita, 2200U);
+			ita = min_t(u32, ita, 1100U);
 	}
 	PCA_INFO("ita(org,tta,tbat,tdvchg,prlmt,throt)=%d(%d,%d,%d,%d,%d,%d)\n",
 		 ita, data->ita_lmt, desc->tta_curlmt[data->tta_level],
@@ -1734,10 +1740,14 @@ static int __dv2_algo_init_with_ta_cv(struct dv2_algo_info *info)
 	data->zcv = vbat_avg;
 	PCA_INFO("avg(vbat):(%d)\n", vbat_avg);
 
-	if (vbat_avg >= desc->start_vbat_max) {
-		PCA_INFO("finish dv2, vbat(%d) > %d\n", vbat_avg,
-			 desc->start_vbat_max);
-		goto out;
+	{
+		u32 eff_vbat_max = g_lynx_hyper_charge ?
+			max_t(u32, desc->start_vbat_max, 4440U) : desc->start_vbat_max;
+		if (vbat_avg >= eff_vbat_max) {
+			PCA_INFO("finish dv2, vbat(%d) > %d\n", vbat_avg,
+				 eff_vbat_max);
+			goto out;
+		}
 	}
 
 	ret = prop_chgalgo_enable_hz(data->pca_swchg, true);
@@ -3855,11 +3865,15 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 		rdy = false;
 		goto out;
 	}
-	if (soc < desc->start_soc_min || soc > desc->start_soc_max) {
-		PCA_INFO("soc(%d) not in range(%d~%d)\n", soc,
-			 desc->start_soc_min, desc->start_soc_max);
-		rdy = false;
-		goto out;
+	{
+		u32 eff_soc_max = g_lynx_hyper_charge ?
+			max_t(u32, desc->start_soc_max, 95U) : desc->start_soc_max;
+		if (soc < desc->start_soc_min || soc > eff_soc_max) {
+			PCA_INFO("soc(%d) not in range(%d~%d)\n", soc,
+				 desc->start_soc_min, eff_soc_max);
+			rdy = false;
+			goto out;
+		}
 	}
 
 	if (!__dv2_is_ta_rdy(info))

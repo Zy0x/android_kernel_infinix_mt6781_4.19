@@ -160,6 +160,7 @@ struct charger_ops {
 	int (*get_tchg_adc)(struct charger_device *dev, int *tchg_min,
 		int *tchg_max);
 	int (*get_zcv)(struct charger_device *dev, u32 *uV);
+	int (*get_ext_chgtyp)(struct charger_device *dev);
 
 	/* TypeC */
 	int (*enable_usbid)(struct charger_device *dev, bool en);
@@ -266,6 +267,8 @@ extern int charger_dev_set_boost_current_limit(
 	struct charger_device *charger_dev, u32 uA);
 extern int charger_dev_get_zcv(
 	struct charger_device *charger_dev, u32 *uV);
+extern int charger_dev_get_ext_chgtyp(
+	struct charger_device *charger_dev);
 extern int charger_dev_run_aicl(
 	struct charger_device *charger_dev, u32 *uA);
 extern int charger_dev_reset_eoc_state(

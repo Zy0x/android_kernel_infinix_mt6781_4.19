@@ -10,6 +10,7 @@
 
 #include <upmu_common.h>
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_charger_init.h"
 
 static int pe20_set_mivr(struct charger_manager *pinfo, int uV);
@@ -503,7 +504,7 @@ int mtk_pe20_check_charger(struct charger_manager *pinfo)
 	if (!pe20->to_check_chr_type ||
 	    mt_get_charger_type() != STANDARD_CHARGER ||
 	    battery_get_soc() < pinfo->data.ta_start_battery_soc ||
-	    battery_get_soc() >= pinfo->data.ta_stop_battery_soc)
+	    battery_get_soc() >= (g_lynx_hyper_charge ? 96 : pinfo->data.ta_stop_battery_soc))
 		goto out;
 
 	ret = pe20_init_ta(pinfo);

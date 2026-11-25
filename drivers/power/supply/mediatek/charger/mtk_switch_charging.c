@@ -347,18 +347,49 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 		}
 	}
 
-	if (pdata->thermal_charging_current_limit != -1) {
-		if (pdata->thermal_charging_current_limit <
-		    pdata->charging_current_limit)
-			pdata->charging_current_limit =
-					pdata->thermal_charging_current_limit;
-	}
+	{
+		int bat_t = battery_get_bat_temperature();
+		int uisoc = battery_get_uisoc();
+		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 47);
 
-	if (pdata->thermal_input_current_limit != -1) {
-		if (pdata->thermal_input_current_limit <
-		    pdata->input_current_limit)
-			pdata->input_current_limit =
-					pdata->thermal_input_current_limit;
+		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER && uisoc < 96) {
+			/* Hold maximum RT9471 switching charge speed through 0%-95% */
+			if (pdata->input_current_limit < 3000000)
+				pdata->input_current_limit = 3000000;
+			if (pdata->charging_current_limit < 3200000)
+				pdata->charging_current_limit = 3200000;
+		}
+
+		if (!hyper_unthrottle) {
+			if (pdata->thermal_charging_current_limit != -1) {
+				if (pdata->thermal_charging_current_limit <
+				    pdata->charging_current_limit)
+					pdata->charging_current_limit =
+							pdata->thermal_charging_current_limit;
+			}
+
+			if (pdata->thermal_input_current_limit != -1) {
+				if (pdata->thermal_input_current_limit <
+				    pdata->input_current_limit)
+					pdata->input_current_limit =
+							pdata->thermal_input_current_limit;
+			}
+		}
+
+		/* Protective Tapering & CV Finishing at 96%-100% */
+		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96) {
+			u32 taper_ichg = 1800000;
+			if (uisoc >= 100)
+				taper_ichg = 500000;
+			else if (uisoc >= 99)
+				taper_ichg = 650000;
+			else if (uisoc >= 98)
+				taper_ichg = 1000000;
+			else if (uisoc >= 97)
+				taper_ichg = 1400000;
+			if (pdata->charging_current_limit > taper_ichg)
+				pdata->charging_current_limit = taper_ichg;
+		}
 	}
 
 	if (mtk_pe40_get_is_connect(info)) {

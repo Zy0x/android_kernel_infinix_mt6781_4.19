@@ -696,6 +696,16 @@ int charger_dev_get_zcv(struct charger_device *chg_dev, u32 *uV)
 	return -ENOTSUPP;
 }
 EXPORT_SYMBOL(charger_dev_get_zcv);
+int charger_dev_get_ext_chgtyp(struct charger_device *chg_dev)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_ext_chgtyp)
+		return chg_dev->ops->get_ext_chgtyp(chg_dev);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_ext_chgtyp);
+
 
 int charger_dev_run_aicl(struct charger_device *chg_dev, u32 *uA)
 {
