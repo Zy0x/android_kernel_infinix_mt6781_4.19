@@ -630,7 +630,7 @@ static void aw8622x_haptic_upload_lra(struct aw8622x *aw8622x,
 				       0x00);
 		break;
 	case AW8622X_F0_CALI:
-		aw_dev_err(aw8622x->dev, "%s write f0_cali_data to trim_lra = 0x%02X\n",
+		aw_dev_dbg(aw8622x->dev, "%s write f0_cali_data to trim_lra = 0x%02X\n",
 			    __func__, aw8622x->f0_cali_data);
 		aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_TRIMCFG3,
 				       AW8622X_BIT_TRIMCFG3_TRIM_LRA_MASK,
@@ -787,7 +787,7 @@ static void aw8622x_interrupt_clear(struct aw8622x *aw8622x)
 {
 	unsigned char reg_val = 0;
 
-	aw_dev_err(aw8622x->dev, "%s enter\n", __func__);
+	aw_dev_dbg(aw8622x->dev, "%s enter\n", __func__);
 	aw8622x_i2c_read(aw8622x, AW8622X_REG_SYSINT, &reg_val);
 	aw_dev_dbg(aw8622x->dev, "%s: reg SYSINT=0x%02X\n", __func__, reg_val);
 }
@@ -891,7 +891,7 @@ static int aw8622x_haptic_play_go(struct aw8622x *aw8622x, bool flag)
 {
 	unsigned char reg_val = 0;
 
-	aw_dev_err(aw8622x->dev, "%s enter\n", __func__);
+	aw_dev_dbg(aw8622x->dev, "%s enter\n", __func__);
 	if (flag == true) {
 		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG4, 0x01);
 		mdelay(2);
@@ -3505,9 +3505,9 @@ static void aw8622x_long_vibrate_work_routine(struct work_struct *work)
 	struct aw8622x *aw8622x = container_of(work, struct aw8622x,
 					       long_vibrate_work);
 
-	aw_dev_err(aw8622x->dev, "%s enter\n", __func__);
+	aw_dev_dbg(aw8622x->dev, "%s enter\n", __func__);
 
-	printk("%s: state=%d activate_mode = %d duration = %d\n", __func__,
+	aw_dev_dbg(aw8622x->dev, "%s: state=%d activate_mode = %d duration = %d\n", __func__,
 		aw8622x->state, aw8622x->activate_mode, aw8622x->duration);
 
 	mutex_lock(&aw8622x->lock);

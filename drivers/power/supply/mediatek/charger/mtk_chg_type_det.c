@@ -501,7 +501,7 @@ int mt_get_quick_charge_type(struct mt_charger *mtk_chg)
 	if(mtk_chg && (mtk_chg->cti) && (mtk_chg->cti->chg_consumer))
 		info = mtk_chg->cti->chg_consumer->cm;
 
-	pr_info("%s:chg_type=%d,apdo_max=%d\n",__func__, mtk_chg->chg_type,mtk_chg->apdo_max);
+	pr_debug("%s:chg_type=%d,apdo_max=%d\n",__func__, mtk_chg->chg_type,mtk_chg->apdo_max);
 	if (charger_manager_pd_is_online()){
 		if ((mtk_chg->apdo_max >= 20) && (mtk_chg->apdo_max < 27))
 			quick_type = QUICK_CHARGE_FLASH;
@@ -515,7 +515,7 @@ int mt_get_quick_charge_type(struct mt_charger *mtk_chg)
 	} else {
 		while (adapter_cap[i].adap_type != 0) {
 			if (mtk_chg->chg_type == adapter_cap[i].adap_type) {
-				pr_info("%s:adap_type=%d,adap_cap=%d\n", __func__,adapter_cap[i].adap_type,adapter_cap[i].adap_cap);
+				pr_debug("%s:adap_type=%d,adap_cap=%d\n", __func__,adapter_cap[i].adap_type,adapter_cap[i].adap_cap);
 				quick_type = adapter_cap[i].adap_cap;
 			}
 			i++;
@@ -527,7 +527,7 @@ int mt_get_quick_charge_type(struct mt_charger *mtk_chg)
 		}
 	}
 	pre_quick_type = quick_type;
-	pr_info("%s quick_type = %d\n", __func__, quick_type);
+	pr_debug("%s quick_type = %d\n", __func__, quick_type);
 	return quick_type;
 }
 
@@ -569,14 +569,14 @@ static int mt_usb_get_property(struct power_supply *psy,
 		}else{
 			val->intval = mtk_chg->cti->polarity_state;
 		}
-		pr_info("wt_debug info: %s, CC_ORIENTATION :%d\n", __func__, val->intval);
+		pr_debug("wt_debug info: %s, CC_ORIENTATION :%d\n", __func__, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_APDO_MAX:
 		if (charger_manager_pd_is_online())
 			val->intval = mtk_chg->apdo_max;
 		else
 			val->intval = mtk_chg->apdo_max = 0;
-		pr_info("wt_debug info: %s, apdo_max = %d, value = %d\n", __func__, mtk_chg->apdo_max, val->intval);
+		pr_debug("wt_debug info: %s, apdo_max = %d, value = %d\n", __func__, mtk_chg->apdo_max, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_QUICK_CHARGE_TYPE:
 		val->intval = mt_get_quick_charge_type(mtk_chg);
@@ -586,7 +586,7 @@ static int mt_usb_get_property(struct power_supply *psy,
 
 	case POWER_SUPPLY_PROP_REAL_TYPE:
 		if (charger_manager_pd_is_online()) {
-			pr_info("[%s]wt_debug, pre_type = %d\n", __func__, mtk_chg->chg_type);
+			pr_debug("[%s]wt_debug, pre_type = %d\n", __func__, mtk_chg->chg_type);
 			if (mtk_chg->chg_type == STANDARD_HOST || mtk_chg->chg_type == CHARGING_HOST) {
 				is_usb_pd = true;
 			}
@@ -605,7 +605,7 @@ static int mt_usb_get_property(struct power_supply *psy,
 		if (mtk_chg->chg_type == CHARGER_UNKNOWN) {
 			is_usb_pd = false;
 		}
-		pr_info("[%s]wt_debug, real_type = %d\n", __func__, val->intval);
+		pr_debug("[%s]wt_debug, real_type = %d\n", __func__, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_TYPEC_MODE:
 		val->intval = mtk_chg->cti->typec_mode;

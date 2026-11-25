@@ -276,7 +276,7 @@ struct discard_entry {
 };
 
 /* default discard granularity of inner discard thread, unit: block count */
-#define DEFAULT_DISCARD_GRANULARITY		16
+#define DEFAULT_DISCARD_GRANULARITY		512
 
 /* max discard pend list number */
 #define MAX_PLIST_NUM		512

@@ -157,7 +157,7 @@ static int mtk_get_battery_capacity(void)
 		POWER_SUPPLY_PROP_CAPACITY, &pval);
 	if (ret)
 		return -1;
-	pr_err("wt_debug %s: bat_cap is %d\n", __func__, pval.intval);
+	pr_debug("wt_debug %s: bat_cap is %d\n", __func__, pval.intval);
 	return pval.intval;
 }
 
