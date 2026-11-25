@@ -26,6 +26,8 @@
 #include <linux/reset-controller.h>
 #include <linux/types.h>
 #include <linux/watchdog.h>
+#include <linux/arm-smccc.h>
+#include <uapi/linux/psci.h>
 extern int pmic_pre_wdt_reset(void);
 extern unsigned int pmic_config_interface_nolock(unsigned int RegNum,
 						 unsigned int val,
@@ -33,10 +35,19 @@ extern unsigned int pmic_config_interface_nolock(unsigned int RegNum,
 						 unsigned int SHIFT);
 extern void pwrap_disable(void);
 extern void rtc_mark_bypass_pwrkey(bool en);
+extern int mtk_dbgtop_dram_reserved(int enable);
+extern int mtk_dbgtop_dfd_count_en(int value);
 #define MT6358_RG_CRST_ADDR	0x0a08
 #define MT6358_RG_CRST_MASK	0x1
 #define MT6358_RG_CRST_SHIFT	8
+#define MT6358_RG_WRST_SHIFT	9
 #define WDT_MODE_DDR_RESERVE	(1 << 7)
+#define WDT_NONRST2_STAGE_OFS	29
+#define RGU_STAGE_MASK		0x7U
+#define RGU_STAGE_KERNEL	0x3U
+static unsigned int rst_mode;
+module_param(rst_mode, uint, 0644);
+MODULE_PARM_DESC(rst_mode, "0=RGU SWRST, 1=PMIC RG_CRST, 2=PSCI, 3=PMIC RG_WRST");
 
 #ifdef CONFIG_MTK_RTC
 #include "../misc/mediatek/include/mt-plat/mtk_rtc.h"
@@ -208,21 +219,64 @@ static void mtk_wdt_parse_dt(struct device_node *np,
 	}
 }
 
+static void mtk_wdt_mark_stage(void __iomem *wdt_base, u32 stage)
+{
+	u32 reg = readl(wdt_base + WDT_NONRST_REG2);
+
+	reg = (reg & ~(RGU_STAGE_MASK << WDT_NONRST2_STAGE_OFS)) |
+	      ((stage & RGU_STAGE_MASK) << WDT_NONRST2_STAGE_OFS);
+	writel(reg, wdt_base + WDT_NONRST_REG2);
+}
+
+static ssize_t wdt_regs_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
+	void __iomem *b = mtk_wdt->wdt_base;
+
+	return scnprintf(buf, PAGE_SIZE,
+		"WDT_MODE=0x%08x\nWDT_LENGTH=0x%08x\nWDT_STATUS=0x%08x\n"
+		"WDT_NONRST_REG=0x%08x\nWDT_NONRST_REG2=0x%08x\n"
+		"WDT_LATCH_CTL2=0x%08x\nrst_mode=%u\n",
+		readl(b + WDT_MODE), readl(b + WDT_LENGTH),
+		readl(b + WDT_STATUS), readl(b + WDT_NONRST_REG),
+		readl(b + WDT_NONRST_REG2), readl(b + WDT_LATCH_CTL2),
+		rst_mode);
+}
+static DEVICE_ATTR_RO(wdt_regs);
+
 static void mtk_wdt_init(struct device_node *np,
 			struct watchdog_device *wdt_dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
-	void __iomem *wdt_base;
+	void __iomem *wdt_base = mtk_wdt->wdt_base;
+	u32 reg, non_rst2;
 
-	wdt_base = mtk_wdt->wdt_base;
+	pr_info("[mtk-wdt] boot regs BEFORE init: MODE=0x%x STATUS=0x%x NONRST=0x%x NONRST2=0x%x LATCH2=0x%x\n",
+		readl(wdt_base + WDT_MODE), readl(wdt_base + WDT_STATUS),
+		readl(wdt_base + WDT_NONRST_REG), readl(wdt_base + WDT_NONRST_REG2),
+		readl(wdt_base + WDT_LATCH_CTL2));
 
 	if (np)
 		mtk_wdt_parse_dt(np, wdt_dev);
+
+	/* Match 4.14 mtk_wdt_v2 probe: mark RGU_STAGE_KERNEL + EXT_POL=LOW + BYPASS_PWR_KEY */
+	mtk_wdt_mark_stage(wdt_base, RGU_STAGE_KERNEL);
+	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
+	writel(non_rst2 | WDT_NONRST2_BYPASS_PWR_KEY, wdt_base + WDT_NONRST_REG2);
+
+	reg = readl(wdt_base + WDT_MODE);
+	reg &= ~WDT_MODE_EXT_POL_HIGH;
+	reg |= (WDT_MODE_EXRST_EN | WDT_MODE_AUTO_START);
+	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 
 	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
 		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
 		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
 	}
+
+	pr_info("[mtk-wdt] boot regs AFTER init: MODE=0x%x NONRST2=0x%x\n",
+		readl(wdt_base + WDT_MODE), readl(wdt_base + WDT_NONRST_REG2));
 }
 
 static bool mtk_wdt_cmd_bypass_pwr_key(const char *cmd)
@@ -253,34 +307,30 @@ static void mtk_wdt_mark_rtc_reason(const char *cmd)
 #endif
 }
 
-/* Pure MMIO register setup — safe to call both with IRQs on and in atomic restart */
+/* Pure MMIO register setup — exact 4.14 mtk_wdt_v2 sequence */
 static void mtk_wdt_hw_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *cmd)
 {
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
 	u32 reg, non_rst2;
 	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
 
+	/* Kick watchdog counter first (matches 4.14 wdt_arch_reset) */
+	writel(WDT_RST_RELOAD, wdt_base + WDT_RST);
+
 	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
-	non_rst2 &= ~(WDT_NONRST2_BYPASS_PWR_KEY | 0x0FU);
-	if (cmd && !strcmp(cmd, "charger"))
-		non_rst2 |= 0x01U;
-	else if (cmd && !strcmp(cmd, "recovery"))
-		non_rst2 |= 0x02U;
-	else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot")))
-		non_rst2 |= 0x03U;
-	else if (cmd && !strcmp(cmd, "kpoc"))
-		non_rst2 |= 0x05U;
+	non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
 
 	reg = readl(wdt_base + WDT_MODE);
-	/* Match 4.14 mtk_wdt_v2: keep EXT_POL, clear IRQ/DUAL/DDR_RESERVE */
-	reg &= ~(WDT_MODE_DUAL_EN | WDT_MODE_IRQ_EN | WDT_MODE_DDR_RESERVE);
+	/* Exact 4.14 mtk_wdt_v2: EXT_POL=LOW(0), EN=1, EXRST_EN=1, clear IRQ/DUAL/DDR_RESERVE */
+	reg &= ~(WDT_MODE_DUAL_EN | WDT_MODE_IRQ_EN |
+		 WDT_MODE_DDR_RESERVE | WDT_MODE_EXT_POL_HIGH);
 
 	if (bypass_pwr_key) {
 		non_rst2 |= WDT_NONRST2_BYPASS_PWR_KEY;
-		reg |= (WDT_MODE_AUTO_START | WDT_MODE_EXRST_EN);
+		reg |= (WDT_MODE_AUTO_START | WDT_MODE_EXRST_EN | WDT_MODE_EN);
 	} else {
 		reg &= ~WDT_MODE_AUTO_START;
-		reg |= WDT_MODE_EXRST_EN;
+		reg |= (WDT_MODE_EXRST_EN | WDT_MODE_EN);
 	}
 
 	writel(non_rst2, wdt_base + WDT_NONRST_REG2);
@@ -288,6 +338,12 @@ static void mtk_wdt_hw_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *c
 	       wdt_base + WDT_NONRST_REG);
 	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 	writel(readl(wdt_base + WDT_STATUS), wdt_base + WDT_NONRST_REG);
+
+	/* Clear DBGTOP DDR reserve & DFD count on normal reboot (matches 4.14) */
+	if (!cmd || strcmp(cmd, "ddr-reserve")) {
+		mtk_dbgtop_dfd_count_en(0);
+		mtk_dbgtop_dram_reserved(0);
+	}
 }
 
 static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
@@ -327,10 +383,31 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
 	const char *cmd = (const char *)data;
+	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
+	struct arm_smccc_res res;
+
 	mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	udelay(100);
 
-	/* Pure RGU Hardware Warm Reset (proven clean on MT6781/X698) */
+	if (rst_mode == 1 && bypass_pwr_key) {
+		/* Exact 4.14 WDT_RST_MODE_PMIC: RG_CRST with 500ms settle */
+		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
+					     MT6358_RG_CRST_MASK,
+					     MT6358_RG_CRST_SHIFT);
+		mdelay(500);
+	} else if (rst_mode == 2) {
+		/* ATF EL3 PSCI_0_2_FN_SYSTEM_RESET */
+		arm_smccc_smc(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0, 0, 0, 0, 0, &res);
+		mdelay(500);
+	} else if (rst_mode == 3 && bypass_pwr_key) {
+		/* MT6358 RG_WRST (PMIC Warm Reset) */
+		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
+					     MT6358_RG_CRST_MASK,
+					     MT6358_RG_WRST_SHIFT);
+		mdelay(500);
+	}
+
+	/* RGU SW Reset */
 	pwrap_disable();
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
@@ -470,6 +547,9 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 		dev_warn(dev, "cannot register reboot notifier (err=%d)\n", err);
 	else
 		dev_info(dev, "registered MTK RTC/WDT reboot notifier for PSCI reset\n");
+
+	if (device_create_file(dev, &dev_attr_wdt_regs))
+		dev_warn(dev, "failed to create wdt_regs sysfs\n");
 
 	dev_info(dev, "Watchdog enabled (timeout=%d sec, nowayout=%d)\n",
 		 mtk_wdt->wdt_dev.timeout, nowayout);
