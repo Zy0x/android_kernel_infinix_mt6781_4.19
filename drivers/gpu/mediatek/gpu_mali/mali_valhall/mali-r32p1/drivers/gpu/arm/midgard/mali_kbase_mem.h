@@ -823,12 +823,12 @@ static inline int kbase_reg_prepare_native(struct kbase_va_region *reg,
 /*
  * Max size for kbdev memory pool (in pages)
  */
-#define KBASE_MEM_POOL_MAX_SIZE_KBDEV (SZ_64M >> PAGE_SHIFT)
+#define KBASE_MEM_POOL_MAX_SIZE_KBDEV (SZ_128M >> PAGE_SHIFT)
 
 /*
  * Max size for kctx memory pool (in pages)
  */
-#define KBASE_MEM_POOL_MAX_SIZE_KCTX  (SZ_64M >> PAGE_SHIFT)
+#define KBASE_MEM_POOL_MAX_SIZE_KCTX  (SZ_128M >> PAGE_SHIFT)
 
 /*
  * The order required for a 2MB page allocation (2^order * 4KB = 2MB)

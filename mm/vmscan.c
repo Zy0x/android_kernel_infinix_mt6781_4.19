@@ -543,7 +543,7 @@ static bool __maybe_unused try_to_inc_max_seq(struct lruvec *lruvec,
 /*
  * From 0 .. 100.  Higher means more swappy.
  */
-int vm_swappiness = 20;
+int vm_swappiness = 10;
 /*
  * The total number of pages which are beyond the high watermark within all
  * zones.

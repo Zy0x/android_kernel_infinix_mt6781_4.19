@@ -26,10 +26,10 @@
 /*
  * See Documentation/block/deadline-iosched.txt
  */
-static const int read_expire = HZ / 25; /* 40ms low-latency read (Virtues R1.032) */
-static const int write_expire = HZ / 4; /* 250ms write deadline (Virtues R1.032) */
-static const int writes_starved = 2;    /* max times reads can starve a write */
-static const int fifo_batch = 8;       /* # of sequential requests treated as one
+static const int read_expire = HZ / 100; /* 10ms ultra-low-latency read (Virtues R1.051) */
+static const int write_expire = 5 * HZ;  /* 5000ms non-preempting write deadline (Virtues R1.051) */
+static const int writes_starved = 16;    /* 16 read batches per write for MicroSD streaming */
+static const int fifo_batch = 32;       /* # of sequential requests treated as one
 				     by the above parameters. For throughput. */
 
 struct deadline_data {
