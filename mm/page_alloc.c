@@ -3738,6 +3738,17 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 	if (!order)
 		return NULL;
 
+	/* Wake background kcompactd and keep high-priority render/game tasks
+	 * (nice <= -10) off blocking sync compaction to prevent 500-1100ms hitches.
+	 */
+	if (ac->preferred_zoneref && ac->preferred_zoneref->zone)
+		wakeup_kcompactd(ac->preferred_zoneref->zone->zone_pgdat,
+				 order, ac->high_zoneidx);
+	if (prio < COMPACT_PRIO_ASYNC &&
+	    order <= PAGE_ALLOC_COSTLY_ORDER &&
+	    task_nice(current) <= -10)
+		prio = COMPACT_PRIO_ASYNC;
+
 	psi_memstall_enter(&pflags);
 	noreclaim_flag = memalloc_noreclaim_save();
 
