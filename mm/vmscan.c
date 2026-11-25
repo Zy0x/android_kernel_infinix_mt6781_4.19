@@ -3102,9 +3102,12 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness, int reclaim_i
 	if (!anon_avail)
 		return 1;
 
-	/* Virtues R1.033: 4.19 lacks anon workingset shadow refaults so
-	 * avg_refaulted[0][0] stays 0; avoid 26,000x bias against file cache. */
+	/* Virtues R1.034: 4.19 lacks anon workingset shadow refaults so
+	 * avg_refaulted[0][0] stays 0; protect active game anon heap by
+	 * preferring abundant file cache whenever file_avail >= anon_avail/4. */
 	if (READ_ONCE(lrugen->avg_refaulted[0][0]) == 0) {
+		if (swappiness < 100 && file_avail >= (anon_avail >> 2))
+			return 1;
 		anon_cost = (u64)(READ_ONCE(lrugen->avg_total[1][0]) + 1) * (200 - swappiness);
 		file_cost = (u64)(READ_ONCE(lrugen->avg_total[0][0]) + 1) * max(swappiness, 1);
 	} else {

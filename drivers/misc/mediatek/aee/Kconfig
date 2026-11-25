@@ -1,8 +1,8 @@
 config MTK_AEE_FEATURE
 	tristate "Enable Android Exception Enhancement"
 	select FIQ_GLUE if !TRUSTONIC_TEE_SUPPORT && !ARM_PSCI && !TRUSTY
-	select TRACER_SNAPSHOT
-	select FTRACE
+	# select TRACER_SNAPSHOT (stripped Virtues R1.034)
+	# select FTRACE (stripped Virtues R1.034)
 	help
 	  AEE (Android Exception Engine) that designed by  Mediatek is an
 	  exception catching and debugging information generation mechanism.

@@ -6,6 +6,7 @@
 #define pr_fmt(fmt) "[eas_ctrl]"fmt
 
 #include <linux/proc_fs.h>
+#include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>

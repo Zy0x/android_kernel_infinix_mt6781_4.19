@@ -2119,11 +2119,18 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	// need >=25ms delay after POR(power on reset) at HZ=1000
 	msleep(25);
 
-	//---check chip version trim---
+	//---check chip version trim (Virtues R1.034: -EPROBE_DEFER on cold-boot LCM/SPI race)---
 	ret = nvt_ts_check_chip_ver_trim();
 	if (ret) {
-		NVT_ERR("chip is not identified\n");
-		ret = -EINVAL;
+		static int nvt_probe_defer_cnt;
+		if (nvt_probe_defer_cnt < 6) {
+			nvt_probe_defer_cnt++;
+			NVT_ERR("chip not ready yet, deferring probe (%d/6)\n", nvt_probe_defer_cnt);
+			ret = -EPROBE_DEFER;
+		} else {
+			NVT_ERR("chip is not identified after retries\n");
+			ret = -EINVAL;
+		}
 		goto err_chipvertrim_failed;
 	}
 
