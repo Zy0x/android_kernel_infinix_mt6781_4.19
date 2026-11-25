@@ -38,7 +38,7 @@ do { if (gDbgLevel >= GPS_LOG_INFO)	\
 		pr_info(PFX "[I]%s: "  fmt, __func__, ##arg);	\
 } while (0)
 
-struct semaphore lna_mtx;
+DEFINE_SEMAPHORE(lna_mtx);
 
 /* #ifdef CONFIG_OF */
 const struct of_device_id gps_lna_of_ids[] = {
@@ -117,6 +117,9 @@ void gps_lna_pin_ctrl(enum gps_data_link_id_enum link_id, bool dsp_is_on, bool f
 		GPS_DL_L1_LNA_DISABLE,
 		GPS_DL_L5_LNA_DISABLE};
 	int ret;
+
+	if (IS_ERR_OR_NULL(g_gps_lna_pinctrl_ptr))
+		return;
 
 	down(&lna_mtx);
 

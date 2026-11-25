@@ -27,6 +27,15 @@
 #include <linux/types.h>
 #include <linux/watchdog.h>
 extern int pmic_pre_wdt_reset(void);
+extern unsigned int pmic_config_interface_nolock(unsigned int RegNum,
+						 unsigned int val,
+						 unsigned int MASK,
+						 unsigned int SHIFT);
+extern void pwrap_disable(void);
+#define MT6358_RG_CRST_ADDR	0x0a08
+#define MT6358_RG_CRST_MASK	0x1
+#define MT6358_RG_CRST_SHIFT	8
+#define WDT_MODE_DDR_RESERVE	(1 << 7)
 
 #ifdef CONFIG_MTK_RTC
 #include "../misc/mediatek/include/mt-plat/mtk_rtc.h"
@@ -215,55 +224,52 @@ static void mtk_wdt_init(struct device_node *np,
 	}
 }
 
-static void mtk_wdt_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *cmd)
+static bool mtk_wdt_cmd_bypass_pwr_key(const char *cmd)
+{
+	if (cmd && (!strcmp(cmd, "charger") || !strcmp(cmd, "kpoc")))
+		return false;
+	return true;
+}
+
+static void mtk_wdt_mark_rtc_reason(const char *cmd)
+{
+#ifdef CONFIG_MTK_RTC
+	if (cmd && !strcmp(cmd, "kpoc"))
+		rtc_mark_kpoc();
+	else if (cmd && !strcmp(cmd, "recovery"))
+		rtc_mark_recovery();
+	else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot")))
+		rtc_mark_fast();
+#endif
+}
+
+/* Pure MMIO register setup — safe to call both with IRQs on and in atomic restart */
+static void mtk_wdt_hw_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *cmd)
 {
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
 	u32 reg, non_rst2;
-	bool bypass_pwr_key = true;
-
-	pr_info("[mtk-wdt] prepare reboot: cmd=%s\n", cmd ? cmd : "NULL");
-
-	pmic_pre_wdt_reset();
-
-	writel(readl(wdt_base + WDT_STATUS), wdt_base + WDT_NONRST_REG);
+	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
 
 	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
 	non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
 
 	reg = readl(wdt_base + WDT_MODE);
-	reg &= ~(WDT_MODE_DUAL_EN | WDT_MODE_IRQ_EN | WDT_MODE_EN |
-		 WDT_MODE_AUTO_START);
-
-	if (cmd && !strcmp(cmd, "charger")) {
-		bypass_pwr_key = false;
-	} else if (cmd && !strcmp(cmd, "kpoc")) {
-#ifdef CONFIG_MTK_RTC
-		rtc_mark_kpoc();
-#endif
-		bypass_pwr_key = false;
-	} else if (cmd && !strcmp(cmd, "recovery")) {
-#ifdef CONFIG_MTK_RTC
-		rtc_mark_recovery();
-#endif
-		bypass_pwr_key = true;
-	} else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot"))) {
-#ifdef CONFIG_MTK_RTC
-		rtc_mark_fast();
-#endif
-		bypass_pwr_key = true;
-	} else {
-		bypass_pwr_key = true;
-	}
+	/* Match 4.14 mtk_wdt_v2: keep EXT_POL, clear IRQ/DUAL/DDR_RESERVE */
+	reg &= ~(WDT_MODE_DUAL_EN | WDT_MODE_IRQ_EN | WDT_MODE_DDR_RESERVE);
 
 	if (bypass_pwr_key) {
 		non_rst2 |= WDT_NONRST2_BYPASS_PWR_KEY;
 		reg |= (WDT_MODE_AUTO_START | WDT_MODE_EXRST_EN);
 	} else {
+		reg &= ~WDT_MODE_AUTO_START;
 		reg |= WDT_MODE_EXRST_EN;
 	}
 
 	writel(non_rst2, wdt_base + WDT_NONRST_REG2);
+	writel(readl(wdt_base + WDT_STATUS) | readl(wdt_base + WDT_NONRST_REG),
+	       wdt_base + WDT_NONRST_REG);
 	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
+	writel(readl(wdt_base + WDT_STATUS), wdt_base + WDT_NONRST_REG);
 }
 
 static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
@@ -275,9 +281,13 @@ static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
 	u32 reg, non_rst2;
 
 	if (action == SYS_RESTART) {
-		mtk_wdt_prepare_reboot(mtk_wdt, (const char *)data);
+		const char *cmd = (const char *)data;
+
+		pr_info("[mtk-wdt] reboot notifier: cmd=%s\n", cmd ? cmd : "NULL");
+		pmic_pre_wdt_reset();
+		mtk_wdt_mark_rtc_reason(cmd);
+		mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	} else if (action == SYS_POWER_OFF || action == SYS_HALT) {
-		/* Clear bypass-power-key bits so charger plug-in enters KPOC cleanly */
 		non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
 		non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
 		writel(non_rst2, wdt_base + WDT_NONRST_REG2);
@@ -295,10 +305,26 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
+	const char *cmd = (const char *)data;
+	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
 
-	mtk_wdt_prepare_reboot(mtk_wdt, (const char *)data);
+	mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	udelay(100);
 
+	/*
+	 * Match Golden Base 4.14 mtk_wdt_v2 (WDT_RST_MODE_PMIC on MT6781/MT6358):
+	 * Trigger PMIC RG_CRST cold-reset with BYPASS_PWR_KEY armed so Preloader/LK
+	 * boots straight back into Android/Fastboot/Recovery even while charging.
+	 */
+	if (bypass_pwr_key) {
+		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
+					     MT6358_RG_CRST_MASK,
+					     MT6358_RG_CRST_SHIFT);
+		mdelay(50);
+	}
+
+	/* Fallback / non-bypass: disable PMIC wrap and trigger RGU SW reset */
+	pwrap_disable();
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
 		mdelay(5);
@@ -425,7 +451,7 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 
 	mtk_wdt_init(pdev->dev.of_node, &mtk_wdt->wdt_dev);
 
-	watchdog_stop_on_reboot(&mtk_wdt->wdt_dev);
+	/* Keep WDT_MODE armed across reboot notifier for MT6358 RG_CRST / RGU reset */
 	err = devm_watchdog_register_device(dev, &mtk_wdt->wdt_dev);
 	if (unlikely(err))
 		return err;
