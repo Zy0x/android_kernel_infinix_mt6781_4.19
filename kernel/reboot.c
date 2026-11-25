@@ -16,6 +16,7 @@
 #include <linux/syscalls.h>
 #include <linux/syscore_ops.h>
 #include <linux/uaccess.h>
+#include <linux/moduleparam.h>
 
 /*
  * this indicates whether you can reboot with ctrl-alt-del: the default is yes
@@ -45,6 +46,9 @@ int reboot_cpu;
 enum reboot_type reboot_type = BOOT_ACPI;
 int reboot_force;
 
+static unsigned int reboot_stage = 1;
+module_param(reboot_stage, uint, 0644);
+
 /*
  * If set, this is used for preparing the system to power off.
  */
@@ -71,7 +75,10 @@ void kernel_restart_prepare(char *cmd)
 	blocking_notifier_call_chain(&reboot_notifier_list, SYS_RESTART, cmd);
 	system_state = SYSTEM_RESTART;
 	usermodehelper_disable();
-	device_shutdown();
+	if (reboot_stage == 0 || reboot_stage == 2)
+		device_shutdown();
+	else
+		pr_emerg("[reboot-trace] skipping device_shutdown (reboot_stage=%u)\n", reboot_stage);
 }
 
 /**
@@ -241,12 +248,16 @@ void migrate_to_reboot_cpu(void)
  */
 void kernel_restart(char *cmd)
 {
-	pr_emerg("[reboot-trace] kernel_restart enter cmd=%s\n", cmd ? cmd : "NULL");
+	pr_emerg("[reboot-trace] kernel_restart enter cmd=%s reboot_stage=%u\n",
+		 cmd ? cmd : "NULL", reboot_stage);
 	kernel_restart_prepare(cmd);
-	pr_emerg("[reboot-trace] prepare+device_shutdown done\n");
+	pr_emerg("[reboot-trace] prepare done\n");
 	migrate_to_reboot_cpu();
-	syscore_shutdown();
-	pr_emerg("[reboot-trace] syscore_shutdown done\n");
+	if (reboot_stage == 0)
+		syscore_shutdown();
+	else
+		pr_emerg("[reboot-trace] skipping syscore_shutdown (reboot_stage=%u)\n", reboot_stage);
+	pr_emerg("[reboot-trace] calling machine_restart\n");
 	if (!cmd)
 		pr_emerg("Restarting system\n");
 	else
