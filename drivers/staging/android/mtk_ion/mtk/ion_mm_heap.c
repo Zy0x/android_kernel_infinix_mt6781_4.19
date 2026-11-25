@@ -90,7 +90,7 @@ static unsigned int order_gfp_flags[] = {
 	(GFP_HIGHUSER | __GFP_ZERO)
 };
 
-static const unsigned int orders[] = { 4, 1, 0 };
+static const unsigned int orders[] = { 8, 4, 0 };
 
 /* static const unsigned int orders[] = {8, 4, 0}; */
 static const int num_orders = ARRAY_SIZE(orders);
