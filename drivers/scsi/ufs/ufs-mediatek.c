@@ -2073,8 +2073,10 @@ void ufshcd_mtk_shutdown(struct platform_device *pdev)
 	 * Using scsi_autopm_get_device() to resume all SCSI devices first
 	 * can prevent it.
 	 */
-	shost_for_each_device(sdev, hba->host)
+	shost_for_each_device(sdev, hba->host) {
+		scsi_autopm_get_device(sdev);
 		scsi_device_quiesce(sdev);
+	}
 
 	ufshcd_shutdown(hba);
 }

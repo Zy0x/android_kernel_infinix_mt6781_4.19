@@ -34,7 +34,7 @@ extern unsigned int pmic_config_interface_nolock(unsigned int RegNum,
 						 unsigned int MASK,
 						 unsigned int SHIFT);
 extern void pwrap_disable(void);
-extern void rtc_mark_bypass_pwrkey(bool en);
+extern int pwrap_pmic_update_bits_direct(u32 adr, u32 mask, u32 val);
 extern int mtk_dbgtop_dram_reserved(int enable);
 extern int mtk_dbgtop_dfd_count_en(int value);
 #define MT6358_RG_CRST_ADDR	0x0a08
@@ -45,7 +45,7 @@ extern int mtk_dbgtop_dfd_count_en(int value);
 #define WDT_NONRST2_STAGE_OFS	29
 #define RGU_STAGE_MASK		0x7U
 #define RGU_STAGE_KERNEL	0x3U
-static unsigned int rst_mode;
+static unsigned int rst_mode = 1;
 module_param(rst_mode, uint, 0644);
 MODULE_PARM_DESC(rst_mode, "0=RGU SWRST, 1=PMIC RG_CRST, 2=PSCI, 3=PMIC RG_WRST");
 
@@ -289,21 +289,13 @@ static bool mtk_wdt_cmd_bypass_pwr_key(const char *cmd)
 static void mtk_wdt_mark_rtc_reason(const char *cmd)
 {
 #ifdef CONFIG_MTK_RTC
-	if (cmd && !strcmp(cmd, "kpoc")) {
-		rtc_mark_bypass_pwrkey(false);
+	/* Match 4.14 wd_api.c: only mark special boot modes; never set RTC_BYPASS_PWR */
+	if (cmd && !strcmp(cmd, "kpoc"))
 		rtc_mark_kpoc();
-	} else if (cmd && !strcmp(cmd, "charger")) {
-		rtc_mark_bypass_pwrkey(false);
-	} else if (cmd && !strcmp(cmd, "recovery")) {
-		rtc_mark_bypass_pwrkey(true);
+	else if (cmd && !strcmp(cmd, "recovery"))
 		rtc_mark_recovery();
-	} else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot"))) {
-		rtc_mark_bypass_pwrkey(true);
+	else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot")))
 		rtc_mark_fast();
-	} else {
-		/* Normal Android reboot: arm RTC_PDN1 bit 6 (Bypass PWRKEY) & clear KPOC */
-		rtc_mark_bypass_pwrkey(true);
-	}
 #endif
 }
 
@@ -357,14 +349,10 @@ static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
 	if (action == SYS_RESTART) {
 		const char *cmd = (const char *)data;
 
-		pr_info("[mtk-wdt] reboot notifier: cmd=%s\n", cmd ? cmd : "NULL");
-		pmic_pre_wdt_reset();
+		pr_emerg("[mtk-wdt] reboot notifier: cmd=%s\n", cmd ? cmd : "NULL");
+		/* Only mark RTC boot mode while IRQs are enabled; defer WDT HW prep to restart */
 		mtk_wdt_mark_rtc_reason(cmd);
-		mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	} else if (action == SYS_POWER_OFF || action == SYS_HALT) {
-#ifdef CONFIG_MTK_RTC
-		rtc_mark_bypass_pwrkey(false);
-#endif
 		non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
 		non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
 		writel(non_rst2, wdt_base + WDT_NONRST_REG2);
@@ -385,29 +373,48 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 	const char *cmd = (const char *)data;
 	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
 	struct arm_smccc_res res;
+	unsigned int ipi_ret = 0;
+	int pwrap_ret = 0;
+	int i;
 
+	pr_emerg("[mtk-wdt] restart: cmd=%s bypass=%d rst_mode=%u\n",
+		 cmd ? cmd : "NULL", bypass_pwr_key ? 1 : 0, rst_mode);
+
+	pmic_pre_wdt_reset();
 	mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	udelay(100);
 
 	if (rst_mode == 1 && bypass_pwr_key) {
-		/* Exact 4.14 WDT_RST_MODE_PMIC: RG_CRST with 500ms settle */
-		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
-					     MT6358_RG_CRST_MASK,
-					     MT6358_RG_CRST_SHIFT);
-		mdelay(500);
+		/* Exact 4.14 WDT_RST_MODE_PMIC: RG_CRST via SSPM IPI + direct PWRAP MMIO fallback */
+		ipi_ret = pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
+						       MT6358_RG_CRST_MASK,
+						       MT6358_RG_CRST_SHIFT);
+		mdelay(200);
+		/* If still alive (e.g. SSPM IPI wedged post-shutdown), write 0x0a08 bit 8 directly via PWRAP */
+		pwrap_ret = pwrap_pmic_update_bits_direct(
+			MT6358_RG_CRST_ADDR,
+			MT6358_RG_CRST_MASK << MT6358_RG_CRST_SHIFT,
+			1U << MT6358_RG_CRST_SHIFT);
+		pr_emerg("[mtk-wdt] RG_CRST ipi_ret=%u pwrap_ret=%d\n",
+			 ipi_ret, pwrap_ret);
+		for (i = 0; i < 20; i++) {
+			mdelay(100);
+			cpu_relax();
+		}
 	} else if (rst_mode == 2) {
 		/* ATF EL3 PSCI_0_2_FN_SYSTEM_RESET */
 		arm_smccc_smc(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0, 0, 0, 0, 0, &res);
 		mdelay(500);
 	} else if (rst_mode == 3 && bypass_pwr_key) {
 		/* MT6358 RG_WRST (PMIC Warm Reset) */
-		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
-					     MT6358_RG_CRST_MASK,
-					     MT6358_RG_WRST_SHIFT);
+		pwrap_pmic_update_bits_direct(
+			MT6358_RG_CRST_ADDR,
+			MT6358_RG_CRST_MASK << MT6358_RG_WRST_SHIFT,
+			1U << MT6358_RG_WRST_SHIFT);
 		mdelay(500);
 	}
 
-	/* RGU SW Reset */
+	/* RGU SW Reset (charger/kpoc or absolute last-resort fallback) */
 	pwrap_disable();
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);

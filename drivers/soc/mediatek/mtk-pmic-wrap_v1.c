@@ -4636,6 +4636,24 @@ static int __init pwrap_soc_init(void)
 	return 0;
 }
 
+int pwrap_pmic_update_bits_direct(u32 adr, u32 mask, u32 val)
+{
+	u32 rdata = 0;
+	int ret;
+
+	if (!wrp || !wrp->slave || !wrp->slave->pwrap_read ||
+	    !wrp->slave->pwrap_write)
+		return -ENODEV;
+
+	ret = wrp->slave->pwrap_read(wrp, adr, &rdata);
+	if (ret)
+		return ret;
+
+	rdata = (rdata & ~mask) | (val & mask);
+	return wrp->slave->pwrap_write(wrp, adr, rdata);
+}
+EXPORT_SYMBOL_GPL(pwrap_pmic_update_bits_direct);
+
 void pwrap_disable(void)
 {
 	dev_dbg(wrp->dev, "pmic wrap disable\n");

@@ -241,9 +241,12 @@ void migrate_to_reboot_cpu(void)
  */
 void kernel_restart(char *cmd)
 {
+	pr_emerg("[reboot-trace] kernel_restart enter cmd=%s\n", cmd ? cmd : "NULL");
 	kernel_restart_prepare(cmd);
+	pr_emerg("[reboot-trace] prepare+device_shutdown done\n");
 	migrate_to_reboot_cpu();
 	syscore_shutdown();
+	pr_emerg("[reboot-trace] syscore_shutdown done\n");
 	if (!cmd)
 		pr_emerg("Restarting system\n");
 	else
