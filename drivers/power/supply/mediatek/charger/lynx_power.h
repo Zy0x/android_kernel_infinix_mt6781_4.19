@@ -56,4 +56,5 @@ extern void cfp_lynx_sync_silencer(bool silencer);
 extern void thrm_aware_lynx_release(void);
 extern void lynx_sync_sspm_thermal_throttle(bool disable);
 
+extern int dcp_get_ta_status(void);
 #endif /* _LYNX_POWER_H_ */

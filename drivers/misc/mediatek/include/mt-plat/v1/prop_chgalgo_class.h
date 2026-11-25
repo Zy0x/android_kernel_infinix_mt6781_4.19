@@ -67,6 +67,7 @@ struct prop_chgalgo_ta_status {
 	bool ocp;
 	bool otp;
 	bool ovp;
+	bool cc_mode;
 };
 
 struct prop_chgalgo_ta_auth_data {
@@ -145,6 +146,8 @@ struct prop_chgalgo_ta_ops {
 	int (*enable_wdt)(struct prop_chgalgo_device *pca, bool en);
 	int (*set_wdt)(struct prop_chgalgo_device *pca, u32 ms);
 	int (*sync_vta)(struct prop_chgalgo_device *pca, u32 vta);
+	int (*get_ta_fw)(struct prop_chgalgo_device *pca, u8 *buf, int len);
+	int (*get_ta_mfinfo)(struct prop_chgalgo_device *pca, u8 *buf, int len);
 };
 
 struct prop_chgalgo_chg_ops {

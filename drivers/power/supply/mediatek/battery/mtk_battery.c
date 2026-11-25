@@ -713,13 +713,13 @@ static int battery_get_property(struct power_supply *psy,
 		val->intval = get_charger_pump_temp();
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		if(!IS_STD_BATTERY )
-			val->intval = charger_get_ichg();
+		if (!IS_STD_BATTERY)
+			val->intval = charger_get_ichg() * 1000;
 		else
-			val->intval = battery_get_bat_current();
+			val->intval = battery_get_bat_current() * 100;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_AVG:
-		val->intval = battery_get_bat_avg_current();
+		val->intval = battery_get_bat_avg_current() * 100;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL:
 		val->intval = 5000000;

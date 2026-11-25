@@ -274,3 +274,24 @@ config CHARGER_LN8000_2
 	  It depends on config MTK_SMART_BATTERY
 	  and config MTK_SWCHR_SUPPORT
 	  Set to Yes if LN8000 is used.
+
+config PROP_TA_CLASS
+	bool "Proprietary Travel Adapter Class Support"
+	default y
+	help
+	  Enable proprietary travel adapter class for Transsion RFC 33W charging.
+
+config RFC_TA
+	bool "Richtek RFC Fast Charge Travel Adapter Driver"
+	depends on PROP_TA_CLASS
+	select CRC8
+	default y
+	help
+	  Enable Richtek RFC 33W fast charge TA I2C driver for Infinix X698.
+
+config PCA_RFC_TA
+	bool "Proprietary Charger Algorithm RFC TA Support"
+	depends on PROP_TA_CLASS && RT_PROP_CHGALGO
+	default y
+	help
+	  Enable RFC adapter control in proprietary charging algorithm (RT9759 DV2).

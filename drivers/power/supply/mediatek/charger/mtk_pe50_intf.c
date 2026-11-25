@@ -5,6 +5,7 @@
 
 #include <mt-plat/v1/prop_chgalgo_class.h>
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_switch_charging.h"
 
 static int __pe50_notifier_call(struct notifier_block *nb, unsigned long event,
@@ -92,7 +93,7 @@ bool mtk_pe50_is_running(struct charger_manager *chgmgr)
 	struct mtk_pe50 *pe50 = &chgmgr->pe5;
 
 	running = prop_chgalgo_is_algo_running(pe50->pca_algo);
-	if (!running)
+	if (!running && !dcp_get_ta_status())
 		charger_enable_vbus_ovp(chgmgr, true);
 	return running;
 }

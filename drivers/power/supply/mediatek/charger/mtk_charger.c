@@ -78,6 +78,13 @@ int thermal_mitigation[] = {
 	500000,0000000,0000000,0000000,
 };
 static struct charger_manager *pinfo;
+
+struct charger_manager *tran_get_pinfo(void)
+{
+	return pinfo;
+}
+EXPORT_SYMBOL(tran_get_pinfo);
+
 static struct list_head consumer_head = LIST_HEAD_INIT(consumer_head);
 static DEFINE_MUTEX(consumer_mutex);
 
@@ -999,6 +1006,12 @@ int charger_enable_vbus_ovp(struct charger_manager *pinfo, bool enable)
 {
 	int ret = 0;
 	u32 sw_ovp = 0;
+
+	if (dcp_get_ta_status()) {
+		pinfo->data.max_charger_voltage = 11000000;
+		chr_err("[%s] dcp ta active, ovp:11000000\n", __func__);
+		return ret;
+	}
 
 	if (enable)
 		sw_ovp = pinfo->data.max_charger_voltage_setting;

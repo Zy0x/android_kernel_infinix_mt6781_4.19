@@ -483,6 +483,7 @@ struct charger_manager {
 	bool force_disable_pp[TOTAL_CHARGER];
 	bool enable_pp[TOTAL_CHARGER];
 	struct mutex pp_lock[TOTAL_CHARGER];
+	bool rfc_dcp_ta;
 };
 
 /* charger related module interface */
@@ -547,3 +548,7 @@ static const struct file_operations mtk_chg_##name##_fops = {		\
 }
 
 #endif /* __MTK_CHARGER_INTF_H__ */
+
+extern struct charger_manager *tran_get_pinfo(void);
+extern int dcp_get_ta_status(void);
+extern void dcp_reset_rfc(void);
