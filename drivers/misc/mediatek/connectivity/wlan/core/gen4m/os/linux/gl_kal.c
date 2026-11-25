@@ -4122,6 +4122,8 @@ int rx_thread(void *data)
 			kalTraceBegin("RX_TO_OS");
 			u4LoopCount =
 			    prGlueInfo->prAdapter->rWifiVar.u4Rx2OsLoopCount;
+			if (u4LoopCount == 0)
+				u4LoopCount = 1;
 
 			while (u4LoopCount--) {
 				while (QUEUE_IS_NOT_EMPTY(

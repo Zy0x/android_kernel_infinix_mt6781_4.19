@@ -64,7 +64,7 @@
 #include "mtk_ppm_api.h"
 #include "mtk_perfobserver.h"
 
-#define GED_VSYNC_MISS_QUANTUM_NS 16666666
+#define GED_VSYNC_MISS_QUANTUM_NS 8333333
 #define TIME_3MS  3000000
 #define TIME_2MS  2000000
 #define TIME_1MS  1000000
@@ -5158,9 +5158,9 @@ int __init fbt_cpu_init(void)
 	short_rescue_ns = DEF_RESCUE_NS_TH;
 	short_min_rescue_p = 0;
 	run_time_percent = 50;
-	deqtime_bound = TIME_3MS;
+	deqtime_bound = TIME_2MS;
 	variance = 40;
-	floor_bound = 3;
+	floor_bound = 2;
 	kmin = 10;
 	floor_opp = 2;
 	loading_th = 0;

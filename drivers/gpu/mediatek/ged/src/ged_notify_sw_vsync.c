@@ -30,19 +30,19 @@
 #endif
 
 #ifdef GED_ENABLE_FB_DVFS
-#define GED_DVFS_FB_TIMER_TIMEOUT 33333333
+#define GED_DVFS_FB_TIMER_TIMEOUT 12000000
 #define GED_DVFS_TIMER_TIMEOUT g_fallback_time_out
 #else
-#define GED_DVFS_TIMER_TIMEOUT 25000000
+#define GED_DVFS_TIMER_TIMEOUT 12000000
 #endif
 
 #ifndef ENABLE_TIMER_BACKUP
 #undef GED_DVFS_TIMER_TIMEOUT
 #ifdef GED_ENABLE_FB_DVFS
-#define GED_DVFS_FB_TIMER_TIMEOUT 33333333
+#define GED_DVFS_FB_TIMER_TIMEOUT 12000000
 #define GED_DVFS_TIMER_TIMEOUT g_fallback_time_out
 #else
-#define GED_DVFS_TIMER_TIMEOUT 25000000
+#define GED_DVFS_TIMER_TIMEOUT 12000000
 #endif
 #endif
 
@@ -136,7 +136,7 @@ static void ged_notify_sw_sync_work_handle(struct work_struct *psWork)
 	}
 }
 
-#define GED_VSYNC_MISS_QUANTUM_NS 16666666
+#define GED_VSYNC_MISS_QUANTUM_NS 8333333
 
 
 

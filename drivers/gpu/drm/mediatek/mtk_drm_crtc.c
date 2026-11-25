@@ -120,9 +120,17 @@ static void mtk_drm_crtc_finish_page_flip(struct mtk_drm_crtc *mtk_crtc)
 	}
 }
 
+#ifdef CONFIG_MTK_FPSGO_V3
+extern void (*fpsgo_notify_vsync_fp)(void);
+#endif
+
 static void mtk_drm_finish_page_flip(struct mtk_drm_crtc *mtk_crtc)
 {
 	drm_crtc_handle_vblank(&mtk_crtc->base);
+#ifdef CONFIG_MTK_FPSGO_V3
+	if (drm_crtc_index(&mtk_crtc->base) == 0 && fpsgo_notify_vsync_fp)
+		fpsgo_notify_vsync_fp();
+#endif
 	if (mtk_crtc->pending_needs_vblank) {
 		mtk_drm_crtc_finish_page_flip(mtk_crtc);
 		mtk_crtc->pending_needs_vblank = false;

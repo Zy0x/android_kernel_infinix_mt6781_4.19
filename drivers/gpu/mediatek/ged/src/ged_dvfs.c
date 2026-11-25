@@ -141,7 +141,7 @@ unsigned int dvfs_step_mode = DEFAULT_DVFS_STEP_MODE;
 static int init;
 #endif
 
-static unsigned int g_ui32TargetPeriod_us = 16666;
+static unsigned int g_ui32TargetPeriod_us = 8333;
 static unsigned int g_ui32BoostValue = 100;
 
 static unsigned int ged_commit_freq;
