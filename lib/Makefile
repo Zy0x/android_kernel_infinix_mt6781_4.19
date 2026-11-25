@@ -25,7 +25,10 @@ ifdef CONFIG_FUNCTION_TRACER
 CFLAGS_REMOVE_string.o = -pg
 endif
 
-CFLAGS_string.o := $(call cc-option, -fno-stack-protector)
+CFLAGS_string.o := $(call cc-option, -fno-stack-protector) -O3
+CFLAGS_find_bit.o += -O3
+CFLAGS_rbtree.o += -O3
+CFLAGS_radix-tree.o += -O3
 endif
 
 lib-y := ctype.o string.o vsprintf.o cmdline.o \

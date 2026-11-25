@@ -138,3 +138,12 @@ config GENERIC_IRQ_MULTI_HANDLER
 	bool
 	help
 	  Allow to specify the low level IRQ handler at run time.
+
+config IRQ_SBALANCE
+	tristate "Simple kernel IRQ balancer for heterogeneous ARM64 SoCs"
+	depends on SMP && GENERIC_IRQ_MIGRATION
+	default y
+	help
+	  Periodically samples per-CPU IRQ activity and offloads heavy
+	  peripheral interrupts away from big performance cores while
+	  strictly protecting touch, display, timer, and TEE interrupts.
