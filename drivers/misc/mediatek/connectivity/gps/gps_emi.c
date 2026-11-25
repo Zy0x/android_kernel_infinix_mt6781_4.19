@@ -138,7 +138,7 @@ phys_addr_t gGpsEmiPhyBase;
 void __iomem *pGpsEmibaseaddr;
 struct gps_emi_dev *devobj;
 
-static struct semaphore fw_dl_mtx;
+static DEFINE_SEMAPHORE(fw_dl_mtx);
 
 void mtk_wcn_consys_gps_memory_reserve(void)
 {

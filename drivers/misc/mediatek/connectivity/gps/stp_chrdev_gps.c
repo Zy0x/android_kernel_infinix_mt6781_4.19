@@ -122,8 +122,10 @@ static unsigned char wake_lock_acquired;   /* default: 0 */
 #endif
 static unsigned char i_buf[STP_GPS_BUFFER_SIZE];	/* input buffer of read() */
 static unsigned char o_buf[STP_GPS_BUFFER_SIZE];	/* output buffer of write() */
-static struct semaphore wr_mtx, rd_mtx, status_mtx;
-struct semaphore fwctl_mtx;
+static DEFINE_SEMAPHORE(wr_mtx);
+static DEFINE_SEMAPHORE(rd_mtx);
+static DEFINE_SEMAPHORE(status_mtx);
+DEFINE_SEMAPHORE(fwctl_mtx);
 
 static DECLARE_WAIT_QUEUE_HEAD(GPS_wq);
 static DECLARE_WAIT_QUEUE_HEAD(GPS_rst_wq);
@@ -1220,6 +1222,11 @@ static int GPS_init(void)
 	/* init_MUTEX(&rd_mtx); */
 	sema_init(&rd_mtx, 1);
 
+#ifdef CONFIG_GPS_CTRL_LNA_SUPPORT
+	/* init_MUTEX(&lna_mtx); */
+	sema_init(&lna_mtx, 1);
+#endif
+
 #ifdef CONFIG_GPSL5_SUPPORT
 	gps2_wake_lock = wakeup_source_register(NULL, "gpswakelock");
 
@@ -1228,8 +1235,6 @@ static int GPS_init(void)
 	sema_init(&wr_mtx2, 1);
 	/* init_MUTEX(&rd_mtx); */
 	sema_init(&rd_mtx2, 1);
-	/* init_MUTEX(&lna_mtx); */
-	sema_init(&lna_mtx, 1);
 #endif
 
 	return 0;

@@ -96,7 +96,9 @@ static unsigned char wake_lock_acquired2;   /* default: 0 */
 #endif
 static unsigned char i_buf2[STP_GPS_BUFFER_SIZE2];	/* input buffer of read() */
 static unsigned char o_buf2[STP_GPS_BUFFER_SIZE2];	/* output buffer of write() */
-struct semaphore wr_mtx2, rd_mtx2, status_mtx2;
+DEFINE_SEMAPHORE(wr_mtx2);
+DEFINE_SEMAPHORE(rd_mtx2);
+DEFINE_SEMAPHORE(status_mtx2);
 static DECLARE_WAIT_QUEUE_HEAD(GPS2_wq);
 static DECLARE_WAIT_QUEUE_HEAD(GPS2_rst_wq);
 static int flag2;
