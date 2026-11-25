@@ -684,6 +684,24 @@ void rtc_mark_fast(void)
 	spin_unlock_irqrestore(&rtc_misc->lock, flags);
 }
 
+void rtc_mark_bypass_pwrkey(bool en)
+{
+	unsigned long flags;
+
+	if (!rtc_misc)
+		return;
+	pr_notice("%s: en=%d\n", __func__, en ? 1 : 0);
+	spin_lock_irqsave(&rtc_misc->lock, flags);
+	if (en) {
+		mtk_rtc_set_spare_register(RTC_KPOC, 0x0);
+		mtk_rtc_set_spare_register(RTC_BYPASS_PWR, 0x1);
+	} else {
+		mtk_rtc_set_spare_register(RTC_BYPASS_PWR, 0x0);
+	}
+	spin_unlock_irqrestore(&rtc_misc->lock, flags);
+}
+EXPORT_SYMBOL(rtc_mark_bypass_pwrkey);
+
 static int pmic_config_interface(unsigned int RegNum, unsigned int val,
 			    unsigned int MASK, unsigned int SHIFT)
 {

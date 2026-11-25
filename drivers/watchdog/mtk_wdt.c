@@ -32,6 +32,7 @@ extern unsigned int pmic_config_interface_nolock(unsigned int RegNum,
 						 unsigned int MASK,
 						 unsigned int SHIFT);
 extern void pwrap_disable(void);
+extern void rtc_mark_bypass_pwrkey(bool en);
 #define MT6358_RG_CRST_ADDR	0x0a08
 #define MT6358_RG_CRST_MASK	0x1
 #define MT6358_RG_CRST_SHIFT	8
@@ -234,12 +235,21 @@ static bool mtk_wdt_cmd_bypass_pwr_key(const char *cmd)
 static void mtk_wdt_mark_rtc_reason(const char *cmd)
 {
 #ifdef CONFIG_MTK_RTC
-	if (cmd && !strcmp(cmd, "kpoc"))
+	if (cmd && !strcmp(cmd, "kpoc")) {
+		rtc_mark_bypass_pwrkey(false);
 		rtc_mark_kpoc();
-	else if (cmd && !strcmp(cmd, "recovery"))
+	} else if (cmd && !strcmp(cmd, "charger")) {
+		rtc_mark_bypass_pwrkey(false);
+	} else if (cmd && !strcmp(cmd, "recovery")) {
+		rtc_mark_bypass_pwrkey(true);
 		rtc_mark_recovery();
-	else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot")))
+	} else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot"))) {
+		rtc_mark_bypass_pwrkey(true);
 		rtc_mark_fast();
+	} else {
+		/* Normal Android reboot: arm RTC_PDN1 bit 6 (Bypass PWRKEY) & clear KPOC */
+		rtc_mark_bypass_pwrkey(true);
+	}
 #endif
 }
 
@@ -251,7 +261,15 @@ static void mtk_wdt_hw_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *c
 	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
 
 	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
-	non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
+	non_rst2 &= ~(WDT_NONRST2_BYPASS_PWR_KEY | 0x0FU);
+	if (cmd && !strcmp(cmd, "charger"))
+		non_rst2 |= 0x01U;
+	else if (cmd && !strcmp(cmd, "recovery"))
+		non_rst2 |= 0x02U;
+	else if (cmd && (!strcmp(cmd, "bootloader") || !strcmp(cmd, "fastboot")))
+		non_rst2 |= 0x03U;
+	else if (cmd && !strcmp(cmd, "kpoc"))
+		non_rst2 |= 0x05U;
 
 	reg = readl(wdt_base + WDT_MODE);
 	/* Match 4.14 mtk_wdt_v2: keep EXT_POL, clear IRQ/DUAL/DDR_RESERVE */
@@ -288,6 +306,9 @@ static int mtk_wdt_reboot_notifier(struct notifier_block *nb,
 		mtk_wdt_mark_rtc_reason(cmd);
 		mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	} else if (action == SYS_POWER_OFF || action == SYS_HALT) {
+#ifdef CONFIG_MTK_RTC
+		rtc_mark_bypass_pwrkey(false);
+#endif
 		non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
 		non_rst2 &= ~WDT_NONRST2_BYPASS_PWR_KEY;
 		writel(non_rst2, wdt_base + WDT_NONRST_REG2);
