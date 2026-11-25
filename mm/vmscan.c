@@ -543,7 +543,7 @@ static bool __maybe_unused try_to_inc_max_seq(struct lruvec *lruvec,
 /*
  * From 0 .. 100.  Higher means more swappy.
  */
-int vm_swappiness = 60;
+int vm_swappiness = 20;
 /*
  * The total number of pages which are beyond the high watermark within all
  * zones.
@@ -3102,10 +3102,17 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness, int reclaim_i
 	if (!anon_avail)
 		return 1;
 
-	anon_cost = (u64)(READ_ONCE(lrugen->avg_refaulted[0][0]) + 1) *
-		    (READ_ONCE(lrugen->avg_total[1][0]) + 1) * (200 - swappiness);
-	file_cost = (u64)(READ_ONCE(lrugen->avg_refaulted[1][0]) + 1) *
-		    (READ_ONCE(lrugen->avg_total[0][0]) + 1) * max(swappiness, 1);
+	/* Virtues R1.033: 4.19 lacks anon workingset shadow refaults so
+	 * avg_refaulted[0][0] stays 0; avoid 26,000x bias against file cache. */
+	if (READ_ONCE(lrugen->avg_refaulted[0][0]) == 0) {
+		anon_cost = (u64)(READ_ONCE(lrugen->avg_total[1][0]) + 1) * (200 - swappiness);
+		file_cost = (u64)(READ_ONCE(lrugen->avg_total[0][0]) + 1) * max(swappiness, 1);
+	} else {
+		anon_cost = (u64)(READ_ONCE(lrugen->avg_refaulted[0][0]) + 1) *
+			    (READ_ONCE(lrugen->avg_total[1][0]) + 1) * (200 - swappiness);
+		file_cost = (u64)(READ_ONCE(lrugen->avg_refaulted[1][0]) + 1) *
+			    (READ_ONCE(lrugen->avg_total[0][0]) + 1) * max(swappiness, 1);
+	}
 
 	return (anon_cost < file_cost) ? 0 : 1;
 }
