@@ -306,24 +306,10 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
 	const char *cmd = (const char *)data;
-	bool bypass_pwr_key = mtk_wdt_cmd_bypass_pwr_key(cmd);
-
 	mtk_wdt_hw_prepare_reboot(mtk_wdt, cmd);
 	udelay(100);
 
-	/*
-	 * Match Golden Base 4.14 mtk_wdt_v2 (WDT_RST_MODE_PMIC on MT6781/MT6358):
-	 * Trigger PMIC RG_CRST cold-reset with BYPASS_PWR_KEY armed so Preloader/LK
-	 * boots straight back into Android/Fastboot/Recovery even while charging.
-	 */
-	if (bypass_pwr_key) {
-		pmic_config_interface_nolock(MT6358_RG_CRST_ADDR, 1,
-					     MT6358_RG_CRST_MASK,
-					     MT6358_RG_CRST_SHIFT);
-		mdelay(50);
-	}
-
-	/* Fallback / non-bypass: disable PMIC wrap and trigger RGU SW reset */
+	/* Pure RGU Hardware Warm Reset (proven clean on MT6781/X698) */
 	pwrap_disable();
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
