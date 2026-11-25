@@ -837,11 +837,11 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	 */
 	if (data->state == DV2_ALGO_CC_CV)
 		ircmp = min(data->vbat_ircmp, ircmp);
-	/* Dynamic Turbo IR Headroom: +45mV clamp under 5.7A for 0-95%, pure CV at 96-100% */
+	/* Dynamic Turbo IR Headroom: +20mV clamp (4470+20=4490mV, safe margin under 4550mV HW OVP) for 0-95%, pure CV at 96-100% */
 	if (g_lynx_hyper_charge) {
 		int uisoc = battery_get_uisoc();
 		if (uisoc > 0 && uisoc < 96)
-			desc->ircmp_vclamp = 45;
+			desc->ircmp_vclamp = 20;
 		else
 			desc->ircmp_vclamp = 0;
 	}
@@ -869,9 +869,9 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 	if (cv == data->vbat_cv)
 		goto out;
 
-	/* VBATOVP ALARM */
+	/* VBATOVP ALARM: RT9759 quantizes down in 25mV steps, +25mV prevents IRQ spam at CV */
 	ret = prop_chgalgo_set_vbatovp_alarm(data->pca_dvchg[DV2_DVCHG_MASTER],
-					     cv);
+					     cv + 25);
 	if (ret < 0) {
 		PCA_ERR("set vbatovp alarm fail(%d)\n", ret);
 		goto out;
@@ -2837,10 +2837,8 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 
 	ret = prop_chgalgo_get_adc(data->pca_swchg, PCA_ADCCHAN_VSYS,
 				   &vsys, &vsys);
-	if (ret < 0) {
-		PCA_ERR("get vsys fail(%d)\n", ret);
-		goto out;
-	}
+	if (ret < 0 || vsys > 5000)
+		vsys = vbat;
 
 	ret = __dv2_get_ta_cap_by_supportive(info, &data->vta_measure,
 					     &data->ita_measure);
