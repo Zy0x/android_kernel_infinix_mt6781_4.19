@@ -26,6 +26,8 @@
 #include <linux/reset-controller.h>
 #include <linux/types.h>
 #include <linux/watchdog.h>
+extern int pmic_pre_wdt_reset(void);
+
 #ifdef CONFIG_MTK_RTC
 #include "../misc/mediatek/include/mt-plat/mtk_rtc.h"
 #endif
@@ -221,6 +223,8 @@ static void mtk_wdt_prepare_reboot(struct mtk_wdt_dev *mtk_wdt, const char *cmd)
 
 	pr_info("[mtk-wdt] prepare reboot: cmd=%s\n", cmd ? cmd : "NULL");
 
+	pmic_pre_wdt_reset();
+
 	writel(readl(wdt_base + WDT_STATUS), wdt_base + WDT_NONRST_REG);
 
 	non_rst2 = readl(wdt_base + WDT_NONRST_REG2);
@@ -293,6 +297,7 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 	void __iomem *wdt_base = mtk_wdt->wdt_base;
 
 	mtk_wdt_prepare_reboot(mtk_wdt, (const char *)data);
+	udelay(100);
 
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
@@ -414,7 +419,7 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 
 	watchdog_init_timeout(&mtk_wdt->wdt_dev, timeout, dev);
 	watchdog_set_nowayout(&mtk_wdt->wdt_dev, nowayout);
-	watchdog_set_restart_priority(&mtk_wdt->wdt_dev, 128);
+	watchdog_set_restart_priority(&mtk_wdt->wdt_dev, 255);
 
 	watchdog_set_drvdata(&mtk_wdt->wdt_dev, mtk_wdt);
 

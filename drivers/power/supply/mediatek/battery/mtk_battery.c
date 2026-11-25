@@ -53,6 +53,7 @@
 
 #include <mt-plat/aee.h>
 #include <mt-plat/v1/charger_type.h>
+#include "../charger/lynx_power.h"
 #include <mt-plat/v1/mtk_charger.h>
 #include <mt-plat/v1/mtk_battery.h>
 #include <mt-plat/mtk_boot.h>
@@ -616,7 +617,20 @@ static int battery_get_property(struct power_supply *psy,
 		container_of(psy->desc, struct battery_data, psd);
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
-		val->intval = data->BAT_STATUS;
+		if (mt_get_charger_type() != CHARGER_UNKNOWN) {
+			if (lynx_is_bypass_effective()) {
+				int cap = battery_get_uisoc();
+				if (cap >= 100 || lynx_is_full_bypass_active())
+					val->intval = POWER_SUPPLY_STATUS_FULL;
+				else
+					val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			} else {
+				val->intval = data->BAT_STATUS;
+			}
+		} else {
+			data->BAT_STATUS = POWER_SUPPLY_STATUS_DISCHARGING;
+			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+		}
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
 		if(data->BAT_batt_temp >= BATTERY_HEALTH_HOT_TEMP)

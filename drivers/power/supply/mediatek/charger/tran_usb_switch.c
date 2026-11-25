@@ -43,6 +43,7 @@ struct tran_usb_switch_data {
 	bool rfc_dcp_ta;
 	int usb_switch_online;
 	int usb_switch_init_flag;
+	struct delayed_work init_check_dwork;
 };
 
 static struct tran_usb_switch_data *g_switch_dev;
@@ -380,6 +381,21 @@ static int tran_usb_switch_parse_dt(struct tran_usb_switch_data *data)
 	return 0;
 }
 
+static void usb_switch_init_check_work(struct work_struct *work)
+{
+	struct tran_usb_switch_data *data =
+		container_of(work, struct tran_usb_switch_data, init_check_dwork.work);
+	struct power_supply *psy;
+
+	if (!data || data->chg_in)
+		return;
+	psy = power_supply_get_by_name("charger");
+	if (!IS_ERR_OR_NULL(psy)) {
+		usb_switch_psy_notifier_cb(&data->nb, PSY_EVENT_PROP_CHANGED, psy);
+		power_supply_put(psy);
+	}
+}
+
 static int tran_usb_switch_probe(struct platform_device *pdev)
 {
 	struct tran_usb_switch_data *data;
@@ -432,6 +448,9 @@ static int tran_usb_switch_probe(struct platform_device *pdev)
 		pr_info("DV2_SWITCH: usb_switch_get_chg_psy pending\n");
 	else
 		power_supply_put(data->chg_psy);
+
+	INIT_DELAYED_WORK(&data->init_check_dwork, usb_switch_init_check_work);
+	schedule_delayed_work(&data->init_check_dwork, msecs_to_jiffies(2500));
 
 	data->usb_switch_init_flag = 1;
 	platform_set_drvdata(pdev, data);

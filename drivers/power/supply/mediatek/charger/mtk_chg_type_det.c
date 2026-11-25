@@ -435,9 +435,7 @@ static int mt_charger_set_property(struct power_supply *psy,
 			&info->wq_detcable, info->debounce_jiffies);
 	#endif
 
-#ifdef CONFIG_MACH_MT6771
 	power_supply_changed(mtk_chg->chg_psy);
-#endif
 	power_supply_changed(mtk_chg->ac_psy);
 	power_supply_changed(mtk_chg->usb_psy);
 
