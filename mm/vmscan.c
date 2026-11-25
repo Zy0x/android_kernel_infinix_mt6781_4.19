@@ -3077,6 +3077,8 @@ static int mglru_get_swappiness(struct mem_cgroup *memcg, struct scan_control *s
 	if (!sc->may_swap || mem_cgroup_get_nr_swap_pages(memcg) <= (totalswap >> 6))
 		return 0;
 #else
+	if (!current_is_kswapd() && swappiness > 10)
+		swappiness = 10;
 	if (!sc->may_swap || mem_cgroup_get_nr_swap_pages(memcg) <= 0)
 		return 0;
 #endif

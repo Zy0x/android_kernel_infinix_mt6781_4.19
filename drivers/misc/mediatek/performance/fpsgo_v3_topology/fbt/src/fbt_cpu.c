@@ -69,7 +69,8 @@
 #define TIME_2MS  2000000
 #define TIME_1MS  1000000
 #define TARGET_UNLIMITED_FPS 240
-#define TARGET_DEFAULT_FPS 60
+#define TARGET_DEFAULT_FPS 120
+extern bool g_lynx_thermal_silencer;
 #define FBTCPU_SEC_DIVIDER 1000000000
 #define NSEC_PER_HUSEC 100000
 #define TIME_MS_TO_NS  1000000ULL
@@ -1414,7 +1415,7 @@ static unsigned int fbt_get_new_base_blc(struct cpu_ctrl_data  *pld,
 
 	for (cluster = 0 ; cluster < cluster_num; cluster++) {
 		pld[cluster].min = -1;
-		if (suppress_ceiling) {
+		if (suppress_ceiling && !READ_ONCE(g_lynx_thermal_silencer)) {
 			int opp =
 				fbt_get_opp_by_normalized_cap(blc_wt, cluster);
 
@@ -2225,7 +2226,7 @@ static void fbt_do_boost(unsigned int blc_wt, int pid,
 
 		pld[cluster].min = -1;
 
-		if (suppress_ceiling) {
+		if (suppress_ceiling && !READ_ONCE(g_lynx_thermal_silencer)) {
 			pld[cluster].max =
 				max(mbhr, cpu_dvfs[cluster].power[mbhr_opp]);
 
@@ -5145,11 +5146,13 @@ void __exit fbt_cpu_exit(void)
 
 int __init fbt_cpu_init(void)
 {
-	bhr = 5;
-	bhr_opp = 1;
+	bhr = 20;
+	bhr_opp = 2;
 	bhr_opp_l = fbt_get_l_min_bhropp();
 	rescue_opp_c = (NR_FREQ_CPU - 1);
-	rescue_opp_f = 5;
+	rescue_opp_f = 8;
+	boost_affinity = 1;
+	rescue_second_enable = 1;
 	rescue_percent = DEF_RESCUE_PERCENT;
 	min_rescue_percent = 10;
 	short_rescue_ns = DEF_RESCUE_NS_TH;
@@ -5170,7 +5173,7 @@ int __init fbt_cpu_init(void)
 	fps_level_range = 10;
 	check_running = 1;
 	uboost_enhance_f = fbt_get_default_uboost();
-	cm_big_cap = 95;
+	cm_big_cap = 80;
 	cm_tdiff = TIME_1MS;
 	rescue_second_time = 2;
 	rescue_second_copp = NR_FREQ_CPU - 1;

@@ -24,6 +24,26 @@
 #include <backend/gpu/mali_kbase_irq_internal.h>
 
 #include <linux/interrupt.h>
+#include <linux/cpumask.h>
+
+static struct cpumask kbase_big_irq_mask;
+
+static void kbase_pin_irq_big_cores(unsigned int irq)
+{
+	struct cpumask target;
+	unsigned int cpu;
+
+	cpumask_clear(&target);
+	for_each_online_cpu(cpu) {
+		if (cpu >= 6)
+			cpumask_set_cpu(cpu, &target);
+	}
+	if (!cpumask_empty(&target)) {
+		cpumask_copy(&kbase_big_irq_mask, &target);
+		irq_set_affinity_hint(irq, &kbase_big_irq_mask);
+		irq_set_affinity(irq, &kbase_big_irq_mask);
+	}
+}
 
 #if !IS_ENABLED(CONFIG_MALI_NO_MALI)
 
@@ -218,8 +238,10 @@ int kbase_set_custom_irq_handler(struct kbase_device *kbdev,
 			   (irq_type <= GPU_IRQ_HANDLER));
 
 	/* Release previous handler */
-	if (kbdev->irqs[irq_type].irq)
+	if (kbdev->irqs[irq_type].irq) {
+		irq_set_affinity_hint(kbdev->irqs[irq_type].irq, NULL);
 		free_irq(kbdev->irqs[irq_type].irq, kbase_tag(kbdev, irq_type));
+	}
 
 	requested_irq_handler = (custom_handler != NULL) ?
 					custom_handler :
@@ -235,6 +257,8 @@ int kbase_set_custom_irq_handler(struct kbase_device *kbdev,
 #if IS_ENABLED(CONFIG_SPARSE_IRQ)
 		dev_err(kbdev->dev, "You have CONFIG_SPARSE_IRQ support enabled - is the interrupt number correct for this configuration?\n");
 #endif /* CONFIG_SPARSE_IRQ */
+	} else {
+		kbase_pin_irq_big_cores(kbdev->irqs[irq_type].irq);
 	}
 
 	return result;
@@ -466,13 +490,16 @@ int kbase_install_interrupts(struct kbase_device *kbdev)
 #endif /* CONFIG_SPARSE_IRQ */
 			goto release;
 		}
+		kbase_pin_irq_big_cores(kbdev->irqs[i].irq);
 	}
 
 	return 0;
 
  release:
-	while (i-- > 0)
+	while (i-- > 0) {
+		irq_set_affinity_hint(kbdev->irqs[i].irq, NULL);
 		free_irq(kbdev->irqs[i].irq, kbase_tag(kbdev, i));
+	}
 
 	return err;
 }
@@ -483,8 +510,10 @@ void kbase_release_interrupts(struct kbase_device *kbdev)
 	u32 i;
 
 	for (i = 0; i < nr; i++) {
-		if (kbdev->irqs[i].irq)
+		if (kbdev->irqs[i].irq) {
+			irq_set_affinity_hint(kbdev->irqs[i].irq, NULL);
 			free_irq(kbdev->irqs[i].irq, kbase_tag(kbdev, i));
+		}
 	}
 }
 

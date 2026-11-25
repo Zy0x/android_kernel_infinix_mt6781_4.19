@@ -100,7 +100,7 @@ enum {
  * -# Power off the entire GPU
  */
 #ifndef DEFAULT_PM_GPU_POWEROFF_TICK_NS
-#define DEFAULT_PM_GPU_POWEROFF_TICK_NS (400000) /* 400us */
+#define DEFAULT_PM_GPU_POWEROFF_TICK_NS (1000000) /* 1000us (Virtues R1.032) */
 #endif
 
 /**
@@ -108,7 +108,7 @@ enum {
  * (can be overridden by platform header).
  */
 #ifndef DEFAULT_PM_POWEROFF_TICK_SHADER
-#define DEFAULT_PM_POWEROFF_TICK_SHADER (2) /* 400-800us */
+#define DEFAULT_PM_POWEROFF_TICK_SHADER (20) /* 20ms stay-hot (Virtues R1.032) */
 #endif
 
 /**
