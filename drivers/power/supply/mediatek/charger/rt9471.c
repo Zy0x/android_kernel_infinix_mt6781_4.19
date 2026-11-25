@@ -3038,6 +3038,18 @@ out:
 	return chg_type;
 }
 
+static int rt9471_chg_enable_hz(struct charger_device *chg_dev, bool en)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
+	int ret;
+
+	dev_info(chip->dev, "%s en = %d\n", __func__, en);
+	mutex_lock(&chip->hz_lock);
+	ret = __rt9471_enable_hz(chip, en);
+	mutex_unlock(&chip->hz_lock);
+	return ret;
+}
+
 static struct charger_ops rt9471_chg_ops = {
 	/* cable plug in/out for primary charger */
 	.plug_in = rt9471_plug_in,
@@ -3111,6 +3123,7 @@ static struct charger_ops rt9471_chg_ops = {
 	.reset_ta = rt9471_reset_ta,
 	.set_pe20_efficiency_table = rt9471_set_pe20_efficiency_table,
 	.enable_cable_drop_comp = rt9471_enable_cable_drop_comp,
+	.enable_hz = rt9471_chg_enable_hz,
 };
 
 static ssize_t shipping_mode_store(struct device *dev,
