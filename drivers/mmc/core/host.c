@@ -146,13 +146,21 @@ int mmc_retune(struct mmc_host *host)
 	}
 
 	err = mmc_execute_tuning(host->card);
-	if (err){
-		err = mmc_hs400_to_hs200(host->card);
-		host->caps2 &= ~(MMC_CAP2_HS400);
-		dev_info(host->parent,"disable hs400\n");
-		return_to_hs400 = false;
-		if (err)
+	if (err) {
+		/* Only run eMMC HS400->HS200 fallback on actual HS400 eMMC cards;
+		 * calling mmc_hs400_to_hs200() on SD cards zeroes clock to 0Hz and
+		 * corrupts timing to MMC_TIMING_MMC_HS200, permanently bricking mmc0!
+		 */
+		if (return_to_hs400 && mmc_card_mmc(host->card)) {
+			err = mmc_hs400_to_hs200(host->card);
+			host->caps2 &= ~(MMC_CAP2_HS400);
+			dev_info(host->parent, "disable hs400\n");
+			return_to_hs400 = false;
+			if (err)
+				goto out;
+		} else {
 			goto out;
+		}
 	}
 
 	if (return_to_hs400)
