@@ -713,7 +713,7 @@ LONG wmt_dev_tm_temp_query(VOID)
 		osal_unlock_unsleepable_lock(&g_temp_query_spinlock);
 
 		if (index == -1) {
-			WMT_INFO_FUNC("[Thermal] current_temp = 0x%x\n", (current_temp & 0xFF));
+			WMT_DBG_FUNC("[Thermal] current_temp = 0x%x\n", (current_temp & 0xFF));
 		} else {
 			WMT_ERR_FUNC("Temperature(0x%x) update failed due to modified idx_temp_table(%d, %d)",
 				(current_temp & 0xFF), idx_temp_table, index);

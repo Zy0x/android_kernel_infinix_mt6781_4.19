@@ -323,14 +323,14 @@ compound_page_dtor * const compound_page_dtors[] = {
  */
 int min_free_kbytes = 1024;
 int user_min_free_kbytes = -1;
-int watermark_scale_factor = 80;
+int watermark_scale_factor = 100;
 
 /*
  * Extra memory for the system to try freeing. Used to temporarily
  * free memory, to make space for new workloads. Anyone can allocate
  * down to the min watermarks controlled by min_free_kbytes above.
  */
-int extra_free_kbytes = 24576;
+int extra_free_kbytes = 32768;
 
 static unsigned long nr_kernel_pages __meminitdata;
 static unsigned long nr_all_pages __meminitdata;
@@ -3746,7 +3746,7 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 				 order, ac->high_zoneidx);
 	if (prio < COMPACT_PRIO_ASYNC &&
 	    order <= PAGE_ALLOC_COSTLY_ORDER &&
-	    task_nice(current) <= -10)
+	    task_nice(current) <= 0)
 		prio = COMPACT_PRIO_ASYNC;
 
 	psi_memstall_enter(&pflags);
