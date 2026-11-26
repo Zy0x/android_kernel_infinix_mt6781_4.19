@@ -1271,9 +1271,10 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		return true;
 	}
 	if (host->caps & MMC_CAP_UHS_SDR50) {
-		pr_warn("%s: SDR50 unstable -> stepping to DDR50 (48 MHz DDR, ~42 MB/s)\n",
+		pr_warn("%s: SDR50 unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
 			mmc_hostname(host));
-		host->caps &= ~MMC_CAP_UHS_SDR50;
+		host->caps &= ~(MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50 |
+				MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
 		return true;
 	}
 	if (host->caps & MMC_CAP_UHS_DDR50) {

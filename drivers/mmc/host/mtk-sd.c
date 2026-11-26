@@ -2250,7 +2250,7 @@ static int msdc_tune_response(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	u32 rise_delay = 0, fall_delay = 0;
-	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0,};
+	struct msdc_delay_phase final_rise_delay, final_fall_delay = { .final_phase = 0xff };
 	struct msdc_delay_phase internal_delay_phase;
 	u8 final_delay, final_maxlen;
 	u32 internal_delay = 0;
@@ -2415,7 +2415,7 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	u32 rise_delay = 0, fall_delay = 0;
-	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0,};
+	struct msdc_delay_phase final_rise_delay, final_fall_delay = { .final_phase = 0xff };
 	u8 final_delay, final_maxlen;
 	int i, ret;
 
@@ -2430,11 +2430,12 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-
-	/* Always scan all 64 taps (rising + falling) for true center eye-lock.
-	 * Keep W_DSPL cleared (rising edge) because CMD19 only tunes READ phase;
-	 * flipping W_DSPL to falling edge causes Write CRC retune storms on SDXC.
+	/* Prefer MTK calibrated RISING edge when it has >=12 taps margin;
+	 * forcing FALLING edge triggers multi-block DMA CRC retune storms on SDXC.
 	 */
+	if (final_rise_delay.maxlen >= 12)
+		goto skip_fall_data;
+
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
 	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
@@ -2445,6 +2446,7 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
+skip_fall_data:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
 	if (final_maxlen == 0) {
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
@@ -2475,7 +2477,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	u32 rise_delay = 0, fall_delay = 0;
-	struct msdc_delay_phase final_rise_delay, final_fall_delay = { 0,};
+	struct msdc_delay_phase final_rise_delay, final_fall_delay = { .final_phase = 0xff };
 	u8 final_delay, final_maxlen;
 	int i, ret;
 
@@ -2493,11 +2495,12 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-
-	/* Always scan all 64 taps (rising + falling) for true center eye-lock.
-	 * Keep W_DSPL cleared (rising edge) so read-only CMD19 never inverts the
-	 * write CRC status sample edge on external SDXC cards.
+	/* Prefer MTK calibrated RISING edge when it has >=12 taps margin;
+	 * forcing FALLING edge triggers multi-block DMA CRC retune storms on SDXC.
 	 */
+	if (final_rise_delay.maxlen >= 12)
+		goto skip_fall_together;
+
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
 	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
@@ -2509,6 +2512,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
+skip_fall_together:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
 	if (final_maxlen == 0) {
 		/* Never write 0xff into PAD_TUNE (breaks DDR50 when CMD19 is unsupported) */
