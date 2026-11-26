@@ -937,6 +937,7 @@ static bool mmc_sd_card_using_v18(struct mmc_card *card)
  * In the case of a resume, "oldcard" will contain the card
  * we're trying to reinitialise.
  */
+static int sd_tier_retries;
 static bool mmc_sd_step_down_tier(struct mmc_host *host);
 
 int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
@@ -1049,6 +1050,15 @@ retry:
 	if (rocr & SD_ROCR_S18A && mmc_host_uhs(host)) {
 		err = mmc_sd_init_uhs_card(card);
 		if (err) {
+			if (sd_tier_retries < 2) {
+				sd_tier_retries++;
+				pr_info("%s: UHS init retry %d/2 at current tier (f_max=%u) after 120ms POR\n",
+					mmc_hostname(host), sd_tier_retries, host->f_max);
+				mmc_power_cycle(host, ocr);
+				if (!oldcard)
+					mmc_remove_card(card);
+				goto retry;
+			}
 			if (mmc_sd_step_down_tier(host)) {
 				mmc_power_cycle(host, ocr);
 				if (!oldcard)
@@ -1250,6 +1260,7 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 
 static bool mmc_sd_step_down_tier(struct mmc_host *host)
 {
+	sd_tier_retries = 0;
 	if (host->caps & MMC_CAP_UHS_SDR104) {
 		if (host->f_max > 185000000) {
 			pr_warn("%s: SDR104 192MHz unstable -> stepping to SDR104 182MHz (mainpll_d3_d2, ~76 MB/s)\n",
@@ -1288,21 +1299,19 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
-	static int tier_retries;
 	static unsigned long last_reset_jiffies;
 
 	if (last_reset_jiffies &&
 	    time_after(jiffies, last_reset_jiffies + 30 * HZ))
-		tier_retries = 0;
+		sd_tier_retries = 0;
 	last_reset_jiffies = jiffies;
 
-	tier_retries++;
-	if (tier_retries >= 3) {
-		tier_retries = 0;
+	sd_tier_retries++;
+	if (sd_tier_retries >= 3) {
 		mmc_sd_step_down_tier(host);
 	} else {
-		pr_info("%s: True 35ms POR recovery attempt %d/2 at current max speed tier (f_max=%u)\n",
-			mmc_hostname(host), tier_retries, host->f_max);
+		pr_info("%s: True 120ms POR recovery attempt %d/2 at current max speed tier (f_max=%u)\n",
+			mmc_hostname(host), sd_tier_retries, host->f_max);
 	}
 	mmc_power_cycle(host, host->card->ocr);
 	return mmc_sd_init_card(host, host->card->ocr, host->card);
