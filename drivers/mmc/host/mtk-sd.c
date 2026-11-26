@@ -2028,6 +2028,31 @@ static int get_delay_len(u32 delay, u32 start_bit)
 	return PAD_DELAY_MAX - start_bit;
 }
 
+static bool msdc_fall_edge_better(struct msdc_delay_phase rise,
+				  struct msdc_delay_phase fall)
+{
+	int rise_clipped, fall_clipped;
+	int rise_dist, fall_dist;
+
+	if (fall.final_phase == 0xff)
+		return false;
+	if (rise.final_phase == 0xff)
+		return true;
+	if (fall.maxlen != rise.maxlen)
+		return fall.maxlen > rise.maxlen;
+
+	/* Tie-break: prefer an eye NOT clipped against tap 0 or tap 31 */
+	rise_clipped = (rise.start == 0) || (rise.start + rise.maxlen >= PAD_DELAY_MAX);
+	fall_clipped = (fall.start == 0) || (fall.start + fall.maxlen >= PAD_DELAY_MAX);
+	if (rise_clipped != fall_clipped)
+		return !fall_clipped;
+
+	/* Secondary tie-break: closer to center tap 15 */
+	rise_dist = abs((int)rise.final_phase - 15);
+	fall_dist = abs((int)fall.final_phase - 15);
+	return fall_dist < rise_dist;
+}
+
 static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
 {
 	int start = 0, len = 0;
@@ -2359,11 +2384,8 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-	/* if rising edge has enough margin, then do not scan falling edge */
-	if (final_rise_delay.maxlen >= 12 ||
-	    (final_rise_delay.start == 0 && final_rise_delay.maxlen >= 4))
-		goto skip_fall;
 
+	/* Always scan all 64 taps (rising + falling) for true center eye-lock */
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
@@ -2374,9 +2396,8 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
-skip_fall:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
-	if (final_maxlen == final_rise_delay.maxlen) {
+	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
@@ -2417,11 +2438,8 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-	/* if rising edge has enough margin, then do not scan falling edge */
-	if (final_rise_delay.maxlen >= 12 ||
-	    (final_rise_delay.start == 0 && final_rise_delay.maxlen >= 4))
-		goto skip_fall;
 
+	/* Always scan all 64 taps (rising + falling) for true center eye-lock */
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
 	sdr_set_bits(host->base + MSDC_IOCON,
 		     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
@@ -2434,18 +2452,21 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
-skip_fall:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
-	if (final_maxlen == final_rise_delay.maxlen) {
+	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
 		sdr_clr_bits(host->base + MSDC_IOCON,
 			     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
+		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u)\n",
+			 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen);
 	} else {
 		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
 		sdr_set_bits(host->base + MSDC_IOCON,
 			     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
+		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u)\n",
+			 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen);
 	}
 
 	msdc_set_cmd_delay(host, final_delay);

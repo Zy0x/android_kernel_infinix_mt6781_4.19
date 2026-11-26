@@ -92,6 +92,10 @@ static const char * const protected_irq_names[] = {
 	".dsi",
 	"mtk-kpd",
 	"mt6358",
+	"externdevice",
+	"msdc",
+	"mmc",
+	"ufshcd",
 	NULL,
 };
 
