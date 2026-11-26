@@ -1295,18 +1295,28 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
 	static unsigned long last_reset_jiffies;
+	int max_retries = 2;
+	unsigned long decay_window = 30 * HZ;
+
+	/* 96 MHz SDR104 (msdcpll_d2/2) is our proven sweet-spot (~45 MB/s): allow
+	 * stronger burst resilience (5 retries / 15s decay) before dropping to 48 MHz.
+	 */
+	if ((host->caps & MMC_CAP_UHS_SDR104) && host->f_max <= 110000000) {
+		max_retries = 5;
+		decay_window = 15 * HZ;
+	}
 
 	if (last_reset_jiffies &&
-	    time_after(jiffies, last_reset_jiffies + 30 * HZ))
+	    time_after(jiffies, last_reset_jiffies + decay_window))
 		sd_tier_retries = 0;
 	last_reset_jiffies = jiffies;
 
 	sd_tier_retries++;
-	if (sd_tier_retries >= 3) {
+	if (sd_tier_retries > max_retries) {
 		mmc_sd_step_down_tier(host);
 	} else {
-		pr_info("%s: True 120ms POR recovery attempt %d/2 at current max speed tier (f_max=%u)\n",
-			mmc_hostname(host), sd_tier_retries, host->f_max);
+		pr_info("%s: True 120ms POR recovery attempt %d/%d at current max speed tier (f_max=%u)\n",
+			mmc_hostname(host), sd_tier_retries, max_retries, host->f_max);
 	}
 	mmc_power_cycle(host, host->card->ocr);
 	return mmc_sd_init_card(host, host->card->ocr, host->card);

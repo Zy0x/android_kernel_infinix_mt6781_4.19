@@ -2091,10 +2091,13 @@ static bool msdc_fall_edge_better(struct msdc_delay_phase rise,
 	if (rise_clipped != fall_clipped)
 		return !fall_clipped;
 
-	/* Secondary tie-break: closer to center tap 15 */
+	/* Secondary tie-break: closer to center tap 15; prefer FALL on exact tie
+	 * (at 96 MHz after POR both edges read 32/32 idle, but FALL stays 22-32
+	 * taps under sustained DMA whereas RISE collapses to 0).
+	 */
 	rise_dist = abs((int)rise.final_phase - 15);
 	fall_dist = abs((int)fall.final_phase - 15);
-	return fall_dist < rise_dist;
+	return fall_dist <= rise_dist;
 }
 
 static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
