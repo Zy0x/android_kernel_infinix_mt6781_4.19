@@ -433,13 +433,13 @@ static void sd_update_bus_speed_mode(struct mmc_card *card)
 	if ((card->host->caps & MMC_CAP_UHS_SDR104) &&
 	    (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR104)) {
 			card->sd_bus_speed = UHS_SDR104_BUS_SPEED;
-	} else if ((card->host->caps & MMC_CAP_UHS_DDR50) &&
-		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_DDR50)) {
-			card->sd_bus_speed = UHS_DDR50_BUS_SPEED;
 	} else if ((card->host->caps & (MMC_CAP_UHS_SDR104 |
 		    MMC_CAP_UHS_SDR50)) && (card->sw_caps.sd3_bus_mode &
 		    SD_MODE_UHS_SDR50)) {
 			card->sd_bus_speed = UHS_SDR50_BUS_SPEED;
+	} else if ((card->host->caps & MMC_CAP_UHS_DDR50) &&
+		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_DDR50)) {
+			card->sd_bus_speed = UHS_DDR50_BUS_SPEED;
 	} else if ((card->host->caps & (MMC_CAP_UHS_SDR104 |
 		    MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_SDR25)) &&
 		   (card->sw_caps.sd3_bus_mode & SD_MODE_UHS_SDR25)) {
@@ -1263,10 +1263,11 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 			host->f_max = 157000000;
 			return true;
 		}
-		pr_warn("%s: SDR104 156MHz unstable -> stepping to SDR50 96MHz (msdcpll_d2, ~43 MB/s)\n",
+		pr_warn("%s: SDR104 156MHz unstable -> stepping to SDR50 96MHz (msdcpll_d2, ~45 MB/s)\n",
 			mmc_hostname(host));
 		host->f_max = 200000000;
 		host->caps &= ~MMC_CAP_UHS_SDR104;
+		host->caps |= MMC_CAP_UHS_SDR50;
 		return true;
 	}
 	if (host->caps & MMC_CAP_UHS_SDR50) {
@@ -1287,6 +1288,12 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
 	static int tier_retries;
+	static unsigned long last_reset_jiffies;
+
+	if (last_reset_jiffies &&
+	    time_after(jiffies, last_reset_jiffies + 30 * HZ))
+		tier_retries = 0;
+	last_reset_jiffies = jiffies;
 
 	tier_retries++;
 	if (tier_retries >= 3) {

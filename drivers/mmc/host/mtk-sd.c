@@ -2431,9 +2431,12 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 
-	/* Always scan all 64 taps (rising + falling) for true center eye-lock */
+	/* Always scan all 64 taps (rising + falling) for true center eye-lock.
+	 * Keep W_DSPL cleared (rising edge) because CMD19 only tunes READ phase;
+	 * flipping W_DSPL to falling edge causes Write CRC retune storms on SDXC.
+	 */
 	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
-	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
 		msdc_set_data_delay(host, i);
 		ret = mmc_send_tuning(mmc, opcode, NULL);
@@ -2443,13 +2446,17 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	final_fall_delay = get_best_delay(host, fall_delay);
 
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
+	if (final_maxlen == 0) {
+		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		msdc_set_data_delay(host, 0);
+		return -EIO;
+	}
 	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
-		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
-		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
 	} else {
 		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
-		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
 	}
 	msdc_set_data_delay(host, final_delay);
@@ -2487,10 +2494,12 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 
-	/* Always scan all 64 taps (rising + falling) for true center eye-lock */
-	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
-	sdr_set_bits(host->base + MSDC_IOCON,
-		     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+	/* Always scan all 64 taps (rising + falling) for true center eye-lock.
+	 * Keep W_DSPL cleared (rising edge) so read-only CMD19 never inverts the
+	 * write CRC status sample edge on external SDXC cards.
+	 */
+	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
+	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
 		msdc_set_cmd_delay(host, i);
 		msdc_set_data_delay(host, i);
@@ -2501,19 +2510,26 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	final_fall_delay = get_best_delay(host, fall_delay);
 
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
-	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
-		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
+	if (final_maxlen == 0) {
+		/* Never write 0xff into PAD_TUNE (breaks DDR50 when CMD19 is unsupported) */
 		sdr_clr_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		msdc_set_cmd_delay(host, 0);
+		msdc_set_data_delay(host, 0);
+		dev_warn(host->dev, "eye-lock rejected narrow window (maxlen=0 < 8); requesting recovery\n");
+		return -EIO;
+	}
+	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
+		sdr_clr_bits(host->base + MSDC_IOCON,
+			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u)\n",
+		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u, w_dspl=0)\n",
 			 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen);
 	} else {
-		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
-		sdr_set_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
+		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u)\n",
+		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u, w_dspl=0)\n",
 			 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen);
 	}
 
