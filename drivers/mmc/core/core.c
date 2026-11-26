@@ -2506,8 +2506,8 @@ void mmc_power_off(struct mmc_host *host)
 void mmc_power_cycle(struct mmc_host *host, u32 ocr)
 {
 	mmc_power_off(host);
-	/* Wait at least 1 ms according to SD spec */
-	mmc_delay(1);
+	/* True 35ms cold POR discharge for MT6358 VMCH/VMC decoupling caps */
+	mmc_delay(35);
 	mmc_power_up(host, ocr);
 }
 

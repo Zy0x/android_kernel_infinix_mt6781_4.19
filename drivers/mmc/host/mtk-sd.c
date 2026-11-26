@@ -2002,6 +2002,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 			regulator_disable(mmc->supply.vqmmc);
 			host->vqmmc_enabled = false;
 		}
+		if (!IS_ERR_OR_NULL(host->pinctrl) && !IS_ERR_OR_NULL(host->pins_default))
+			pinctrl_select_state(host->pinctrl, host->pins_default);
 		break;
 	default:
 		break;
@@ -2075,11 +2077,8 @@ static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
 		start += len ? len : 1;
 	}
 
-	/* True dead-center eye-lock for symmetric thermal drift margin */
-	if (start_final == 0 && len_final < 16)
-		final_phase = (start_final + len_final / 3) % PAD_DELAY_MAX;
-	else
-		final_phase = (start_final + len_final / 2) % PAD_DELAY_MAX;
+	/* Pure dead-center eye-lock across full pass window for symmetric thermal margin */
+	final_phase = (start_final + len_final / 2) % PAD_DELAY_MAX;
 	dev_info(host->dev, "phase: [map:%x] [maxlen:%d] [final:%d]\n",
 		 delay, len_final, final_phase);
 
