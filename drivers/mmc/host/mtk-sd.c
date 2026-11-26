@@ -985,25 +985,18 @@ void msdc_ungate_clock(struct mmc_host *mmc)
 static void msdc_sd_select_src_parent(struct msdc_host *host,
 				      unsigned char timing, u32 hz)
 {
-	const char *parent_name = "msdcpll_d2";
 	struct clk *mux;
 	struct clk *target;
 
 	if (!host->mmc || host->mmc->host_function != MSDC_SD || !host->src_clk)
 		return;
 
-	if (timing == MMC_TIMING_UHS_SDR104) {
-		if (hz >= 190000000)
-			parent_name = "msdcpll_d2";
-		else if (hz >= 180000000)
-			parent_name = "mainpll_d3_d2";
-		else if (hz >= 150000000)
-			parent_name = "mainpll_d7";
-		else
-			parent_name = "msdcpll_d2";
-	}
-
-	target = __clk_lookup(parent_name);
+	/* Always lock MSDC30_1 onto dedicated low-jitter msdcpll_d2 (192 MHz);
+	 * shared mainpll taps (mainpll_d7/axi_sel) degrade SDXC eye margin.
+	 * Dedicated msdcpll_d2 cleanly serves 192 MHz (div=0, 85 MB/s) and
+	 * 96 MHz (div=1, ~45 MB/s) with 25-32 tap eye windows.
+	 */
+	target = __clk_lookup("msdcpll_d2");
 	if (!target)
 		return;
 
@@ -1015,8 +1008,8 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 		if (clk_set_parent(mux, target) == 0) {
 			host->src_clk_freq = clk_get_rate(host->src_clk);
 			dev_info(host->dev,
-				 "msdc_sd: mux msdc30_1_sel -> %s (%u Hz) timing=%u req=%u\n",
-				 parent_name, host->src_clk_freq, timing, hz);
+				 "msdc_sd: mux msdc30_1_sel -> msdcpll_d2 (%u Hz) timing=%u req=%u\n",
+				 host->src_clk_freq, timing, hz);
 		}
 	}
 }
@@ -2430,14 +2423,9 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-	/* Prefer MTK calibrated RISING edge when it has >=12 taps margin;
-	 * forcing FALLING edge triggers multi-block DMA CRC retune storms on SDXC.
-	 */
-	if (final_rise_delay.maxlen >= 12)
-		goto skip_fall_data;
 
-	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
-	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+	/* Always scan all 64 taps (rising + falling) with matched W_DSPL edge */
+	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
 		msdc_set_data_delay(host, i);
 		ret = mmc_send_tuning(mmc, opcode, NULL);
@@ -2446,7 +2434,6 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
-skip_fall_data:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
 	if (final_maxlen == 0) {
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
@@ -2457,8 +2444,7 @@ skip_fall_data:
 		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
 	} else {
-		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
-		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
 	}
 	msdc_set_data_delay(host, final_delay);
@@ -2495,14 +2481,10 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			rise_delay |= (1 << i);
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
-	/* Prefer MTK calibrated RISING edge when it has >=12 taps margin;
-	 * forcing FALLING edge triggers multi-block DMA CRC retune storms on SDXC.
-	 */
-	if (final_rise_delay.maxlen >= 12)
-		goto skip_fall_together;
 
-	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
-	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+	/* Always scan all 64 taps (rising + falling) with matched W_DSPL edge */
+	sdr_set_bits(host->base + MSDC_IOCON,
+		     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
 		msdc_set_cmd_delay(host, i);
 		msdc_set_data_delay(host, i);
@@ -2512,10 +2494,9 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 	final_fall_delay = get_best_delay(host, fall_delay);
 
-skip_fall_together:
 	final_maxlen = max(final_rise_delay.maxlen, final_fall_delay.maxlen);
 	if (final_maxlen == 0) {
-		/* Never write 0xff into PAD_TUNE (breaks DDR50 when CMD19 is unsupported) */
+		/* Never write 0xff into PAD_TUNE */
 		sdr_clr_bits(host->base + MSDC_IOCON,
 			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		msdc_set_cmd_delay(host, 0);
@@ -2527,13 +2508,13 @@ skip_fall_together:
 		sdr_clr_bits(host->base + MSDC_IOCON,
 			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u, w_dspl=0)\n",
+		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u)\n",
 			 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen);
 	} else {
-		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
-		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
+		sdr_set_bits(host->base + MSDC_IOCON,
+			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u, w_dspl=0)\n",
+		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u)\n",
 			 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen);
 	}
 
