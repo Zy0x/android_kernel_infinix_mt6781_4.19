@@ -937,7 +937,9 @@ static bool mmc_sd_card_using_v18(struct mmc_card *card)
  * In the case of a resume, "oldcard" will contain the card
  * we're trying to reinitialise.
  */
-static int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
+static bool mmc_sd_step_down_tier(struct mmc_host *host);
+
+int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
 	struct mmc_card *oldcard)
 {
 	struct mmc_card *card;
@@ -1046,8 +1048,15 @@ retry:
 	/* Initialization sequence for UHS-I cards */
 	if (rocr & SD_ROCR_S18A && mmc_host_uhs(host)) {
 		err = mmc_sd_init_uhs_card(card);
-		if (err)
+		if (err) {
+			if (mmc_sd_step_down_tier(host)) {
+				mmc_power_cycle(host, ocr);
+				if (!oldcard)
+					mmc_remove_card(card);
+				goto retry;
+			}
 			goto free_card;
+		}
 	} else {
 		/*
 		 * Attempt to change to high-speed (if supported)
@@ -1239,6 +1248,42 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 	return 0;
 }
 
+static bool mmc_sd_step_down_tier(struct mmc_host *host)
+{
+	if (host->caps & MMC_CAP_UHS_SDR104) {
+		if (host->f_max > 185000000) {
+			pr_warn("%s: SDR104 192MHz unstable -> stepping to SDR104 182MHz (mainpll_d3_d2, ~76 MB/s)\n",
+				mmc_hostname(host));
+			host->f_max = 183000000;
+			return true;
+		}
+		if (host->f_max > 160000000) {
+			pr_warn("%s: SDR104 182MHz unstable -> stepping to SDR104 156MHz (mainpll_d7, ~66 MB/s)\n",
+				mmc_hostname(host));
+			host->f_max = 157000000;
+			return true;
+		}
+		pr_warn("%s: SDR104 156MHz unstable -> stepping to SDR50 96MHz (msdcpll_d2, ~43 MB/s)\n",
+			mmc_hostname(host));
+		host->f_max = 200000000;
+		host->caps &= ~MMC_CAP_UHS_SDR104;
+		return true;
+	}
+	if (host->caps & MMC_CAP_UHS_SDR50) {
+		pr_warn("%s: SDR50 unstable -> stepping to DDR50 (48 MHz DDR, ~42 MB/s)\n",
+			mmc_hostname(host));
+		host->caps &= ~MMC_CAP_UHS_SDR50;
+		return true;
+	}
+	if (host->caps & MMC_CAP_UHS_DDR50) {
+		pr_warn("%s: DDR50 unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
+			mmc_hostname(host));
+		host->caps &= ~(MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
+		return true;
+	}
+	return false;
+}
+
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
 	static int tier_retries;
@@ -1246,22 +1291,10 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	tier_retries++;
 	if (tier_retries >= 3) {
 		tier_retries = 0;
-		if (host->caps & MMC_CAP_UHS_SDR104) {
-			pr_warn("%s: SDR104 unstable after 3 PORs -> stepping down to SDR50 (100 MHz, ~48 MB/s)\n",
-				mmc_hostname(host));
-			host->caps &= ~MMC_CAP_UHS_SDR104;
-		} else if (host->caps & MMC_CAP_UHS_SDR50) {
-			pr_warn("%s: SDR50 unstable after 3 PORs -> stepping down to DDR50 (50 MHz DDR, ~45 MB/s)\n",
-				mmc_hostname(host));
-			host->caps &= ~MMC_CAP_UHS_SDR50;
-		} else if (host->caps & MMC_CAP_UHS_DDR50) {
-			pr_warn("%s: DDR50 unstable after 3 PORs -> stepping down to 3.3V High-Speed (50 MHz)\n",
-				mmc_hostname(host));
-			host->caps &= ~(MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
-		}
+		mmc_sd_step_down_tier(host);
 	} else {
-		pr_info("%s: True 35ms POR recovery attempt %d/2 at current max speed tier\n",
-			mmc_hostname(host), tier_retries);
+		pr_info("%s: True 35ms POR recovery attempt %d/2 at current max speed tier (f_max=%u)\n",
+			mmc_hostname(host), tier_retries, host->f_max);
 	}
 	mmc_power_cycle(host, host->card->ocr);
 	return mmc_sd_init_card(host, host->card->ocr, host->card);

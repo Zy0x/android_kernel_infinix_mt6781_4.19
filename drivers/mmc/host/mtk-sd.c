@@ -14,6 +14,7 @@
 
 #include <linux/module.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/ioport.h>
@@ -973,6 +974,49 @@ void msdc_ungate_clock(struct mmc_host *mmc)
 		cpu_relax();
 }
 
+/*
+ * Select clean hardware mux parent on MT6781 MSDC30_1 (externdevice) so SDR104
+ * can step smoothly across spec-legal Always-On PLL taps:
+ *   - msdcpll_d2    (192 MHz -> ~82-85 MB/s)
+ *   - mainpll_d3_d2 (182 MHz -> ~76-78 MB/s)
+ *   - mainpll_d7    (156 MHz -> ~66-68 MB/s)
+ * without collapsing straight from 192 MHz to 96 MHz SDR50.
+ */
+static void msdc_sd_select_src_parent(struct msdc_host *host,
+				      unsigned char timing, u32 hz)
+{
+	const char *parent_name = "msdcpll_d2";
+	struct clk *target;
+
+	if (!host->mmc || host->mmc->host_function != MSDC_SD || !host->src_clk)
+		return;
+
+	if (timing == MMC_TIMING_UHS_SDR104) {
+		if (hz >= 190000000)
+			parent_name = "msdcpll_d2";
+		else if (hz >= 180000000)
+			parent_name = "mainpll_d3_d2";
+		else if (hz >= 150000000)
+			parent_name = "mainpll_d7";
+		else
+			parent_name = "msdcpll_d2";
+	}
+
+	target = __clk_lookup(parent_name);
+	if (!target)
+		return;
+
+	if (clk_get_parent(host->src_clk) != target) {
+		if (clk_set_parent(host->src_clk, target) == 0) {
+			msdc_sd_select_src_parent(host, MMC_TIMING_LEGACY, 400000);
+	host->src_clk_freq = clk_get_rate(host->src_clk);
+			dev_info(host->dev,
+				 "msdc_sd: mux src_clk -> %s (%u Hz) timing=%u req=%u\n",
+				 parent_name, host->src_clk_freq, timing, hz);
+		}
+	}
+}
+
 static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 {
 	struct mmc_host *mmc = host->mmc;
@@ -992,6 +1036,7 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 
 	flags = readl(host->base + MSDC_INTEN);
 	sdr_clr_bits(host->base + MSDC_INTEN, flags);
+	msdc_sd_select_src_parent(host, timing, hz);
 	if (host->dev_comp->clk_div_bits == 8)
 		sdr_clr_bits(host->base + MSDC_CFG, MSDC_CFG_HS400_CK_MODE);
 	else
