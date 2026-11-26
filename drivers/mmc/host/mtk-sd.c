@@ -2073,12 +2073,10 @@ static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
 			len_final = len;
 		}
 		start += len ? len : 1;
-		if (len >= 12 && start_final < 4)
-			break;
 	}
 
-	/* The rule is that to find the smallest delay cell */
-	if (start_final == 0)
+	/* True dead-center eye-lock for symmetric thermal drift margin */
+	if (start_final == 0 && len_final < 16)
 		final_phase = (start_final + len_final / 3) % PAD_DELAY_MAX;
 	else
 		final_phase = (start_final + len_final / 2) % PAD_DELAY_MAX;
