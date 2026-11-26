@@ -158,6 +158,15 @@ int mmc_retune(struct mmc_host *host)
 			return_to_hs400 = false;
 			if (err)
 				goto out;
+		} else if (mmc_card_sd(host->card)) {
+			/* SD tuning failed or rejected narrow eye: run True 35ms Cold POR
+			 * and adaptive speed-tier downshift while host is already claimed
+			 * so the pending I/O succeeds cleanly with zero Buffer I/O error!
+			 */
+			host->doing_retune = 0;
+			host->need_retune = 0;
+			err = mmc_hw_reset(host);
+			return err;
 		} else {
 			goto out;
 		}

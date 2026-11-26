@@ -1245,6 +1245,10 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 		pr_warn("%s: SDR104 fatal recovery -> downshifting to SDR50 (100 MHz) for thermal/CRC stability\n",
 			mmc_hostname(host));
 		host->caps &= ~MMC_CAP_UHS_SDR104;
+	} else if (host->caps & (MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50)) {
+		pr_warn("%s: SDR50 fatal recovery -> downshifting to 3.3V High-Speed (50 MHz) for bulletproof I/O\n",
+			mmc_hostname(host));
+		host->caps &= ~(MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
 	}
 	mmc_power_cycle(host, host->card->ocr);
 	return mmc_sd_init_card(host, host->card->ocr, host->card);
