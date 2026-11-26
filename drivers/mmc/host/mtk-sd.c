@@ -2406,7 +2406,9 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	msdc_set_data_delay(host, final_delay);
 
 	dev_dbg(host->dev, "Final data pad delay: %x\n", final_delay);
-	return final_delay == 0xff ? -EIO : 0;
+	if (final_delay == 0xff || final_maxlen < 8)
+		return -EIO;
+	return 0;
 }
 
 /*
@@ -2470,7 +2472,12 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	msdc_set_data_delay(host, final_delay);
 
 	dev_dbg(host->dev, "Final pad delay: %x\n", final_delay);
-	return final_delay == 0xff ? -EIO : 0;
+	if (final_delay == 0xff || final_maxlen < 8) {
+		dev_warn(host->dev, "eye-lock rejected narrow window (maxlen=%u < 8); requesting recovery\n",
+			 final_maxlen);
+		return -EIO;
+	}
+	return 0;
 }
 
 static int msdc_execute_tuning(struct mmc_host *mmc, u32 opcode)
