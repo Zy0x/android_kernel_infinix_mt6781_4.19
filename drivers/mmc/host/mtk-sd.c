@@ -986,6 +986,7 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 				      unsigned char timing, u32 hz)
 {
 	const char *parent_name = "msdcpll_d2";
+	struct clk *mux;
 	struct clk *target;
 
 	if (!host->mmc || host->mmc->host_function != MSDC_SD || !host->src_clk)
@@ -1006,12 +1007,15 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	if (!target)
 		return;
 
-	if (clk_get_parent(host->src_clk) != target) {
-		if (clk_set_parent(host->src_clk, target) == 0) {
-			msdc_sd_select_src_parent(host, MMC_TIMING_LEGACY, 400000);
-	host->src_clk_freq = clk_get_rate(host->src_clk);
+	mux = __clk_lookup("msdc30_1_sel");
+	if (!mux)
+		mux = host->src_clk;
+
+	if (clk_get_parent(mux) != target) {
+		if (clk_set_parent(mux, target) == 0) {
+			host->src_clk_freq = clk_get_rate(host->src_clk);
 			dev_info(host->dev,
-				 "msdc_sd: mux src_clk -> %s (%u Hz) timing=%u req=%u\n",
+				 "msdc_sd: mux msdc30_1_sel -> %s (%u Hz) timing=%u req=%u\n",
 				 parent_name, host->src_clk_freq, timing, hz);
 		}
 	}
