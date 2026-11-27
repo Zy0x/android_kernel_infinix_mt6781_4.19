@@ -938,6 +938,9 @@ static bool mmc_sd_card_using_v18(struct mmc_card *card)
  * we're trying to reinitialise.
  */
 static int sd_tier_retries;
+static u32 sd_saved_uhs_caps;
+static u32 sd_saved_f_max;
+static unsigned long sd_last_stepdown_jiffies;
 static bool mmc_sd_step_down_tier(struct mmc_host *host);
 
 int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
@@ -1050,9 +1053,9 @@ retry:
 	if (rocr & SD_ROCR_S18A && mmc_host_uhs(host)) {
 		err = mmc_sd_init_uhs_card(card);
 		if (err) {
-			if (sd_tier_retries < 2) {
+			if (sd_tier_retries < 3) {
 				sd_tier_retries++;
-				pr_info("%s: UHS init retry %d/2 at current tier (f_max=%u) after 120ms POR\n",
+				pr_info("%s: UHS init retry %d/3 at current tier (f_max=%u) after 120ms POR\n",
 					mmc_hostname(host), sd_tier_retries, host->f_max);
 				mmc_power_cycle(host, ocr);
 				if (!oldcard)
@@ -1207,6 +1210,18 @@ static int _mmc_sd_resume(struct mmc_host *host)
 	if (!mmc_card_suspended(host->card))
 		goto out;
 
+	if (sd_saved_f_max && sd_last_stepdown_jiffies &&
+	    (host->f_max < sd_saved_f_max ||
+	     (host->caps & sd_saved_uhs_caps) != sd_saved_uhs_caps) &&
+	    time_after(jiffies, sd_last_stepdown_jiffies + 180 * HZ)) {
+		pr_info("%s: cooldown elapsed (>180s) -> auto step-up to max UHS tier (f_max=%u)\n",
+			mmc_hostname(host), sd_saved_f_max);
+		host->caps |= sd_saved_uhs_caps;
+		host->f_max = sd_saved_f_max;
+		sd_tier_retries = 0;
+		sd_last_stepdown_jiffies = 0;
+	}
+
 	mmc_power_up(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
 	mmc_card_clr_suspended(host->card);
@@ -1260,12 +1275,21 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 
 static bool mmc_sd_step_down_tier(struct mmc_host *host)
 {
+	if (!sd_saved_f_max) {
+		sd_saved_uhs_caps = host->caps & (MMC_CAP_UHS_SDR104 |
+						  MMC_CAP_UHS_SDR50 |
+						  MMC_CAP_UHS_DDR50 |
+						  MMC_CAP_UHS_SDR25 |
+						  MMC_CAP_UHS_SDR12);
+		sd_saved_f_max = host->f_max;
+	}
 	sd_tier_retries = 0;
 	if (host->caps & MMC_CAP_UHS_SDR104) {
 		if (host->f_max > 110000000) {
 			pr_warn("%s: SDR104 192MHz unstable -> stepping to SDR104 96MHz (msdcpll_d2/2, ~45 MB/s)\n",
 				mmc_hostname(host));
 			host->f_max = 100000000;
+			sd_last_stepdown_jiffies = jiffies;
 			return true;
 		}
 		pr_warn("%s: SDR104 96MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
@@ -1274,6 +1298,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		host->caps &= ~(MMC_CAP_UHS_SDR104 | MMC_CAP_UHS_SDR50 |
 				MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 |
 				MMC_CAP_UHS_SDR12);
+		sd_last_stepdown_jiffies = jiffies;
 		return true;
 	}
 	if (host->caps & MMC_CAP_UHS_SDR50) {
@@ -1281,12 +1306,14 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 			mmc_hostname(host));
 		host->caps &= ~(MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50 |
 				MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
+		sd_last_stepdown_jiffies = jiffies;
 		return true;
 	}
 	if (host->caps & MMC_CAP_UHS_DDR50) {
 		pr_warn("%s: DDR50 unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
 			mmc_hostname(host));
 		host->caps &= ~(MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
+		sd_last_stepdown_jiffies = jiffies;
 		return true;
 	}
 	return false;
@@ -1295,8 +1322,8 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
 	static unsigned long last_reset_jiffies;
-	int max_retries = 2;
-	unsigned long decay_window = 30 * HZ;
+	int max_retries = 3;
+	unsigned long decay_window = 20 * HZ;
 
 	/* 96 MHz SDR104 (msdcpll_d2/2) is our proven sweet-spot (~45 MB/s): allow
 	 * stronger burst resilience (5 retries / 15s decay) before dropping to 48 MHz.
@@ -1333,6 +1360,40 @@ static const struct mmc_bus_ops mmc_sd_ops = {
 	.shutdown = mmc_sd_suspend,
 	.hw_reset = mmc_sd_hw_reset,
 };
+
+int mmc_sd_force_reprobe_max(struct mmc_host *host)
+{
+	int err;
+
+	if (!host)
+		return -EINVAL;
+
+	mmc_claim_host(host);
+	if (!host->card || !mmc_card_sd(host->card) ||
+	    host->bus_ops != &mmc_sd_ops) {
+		mmc_release_host(host);
+		return -ENODEV;
+	}
+
+	if (sd_saved_f_max) {
+		host->caps |= sd_saved_uhs_caps;
+		host->f_max = sd_saved_f_max;
+	}
+	sd_tier_retries = 0;
+	sd_last_stepdown_jiffies = 0;
+
+	pr_info("%s: force reprobe max UHS tier (f_max=%u sdr104=%d) via 120ms POR\n",
+		mmc_hostname(host), host->f_max,
+		!!(host->caps & MMC_CAP_UHS_SDR104));
+
+	mmc_power_cycle(host, host->card->ocr);
+	err = mmc_sd_init_card(host, host->card->ocr, host->card);
+	if (!err)
+		mmc_card_clr_suspended(host->card);
+	mmc_release_host(host);
+	return err;
+}
+EXPORT_SYMBOL_GPL(mmc_sd_force_reprobe_max);
 
 /*
  * Starting point for SD card init.

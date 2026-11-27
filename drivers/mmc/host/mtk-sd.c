@@ -2415,6 +2415,10 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	u8 final_delay, final_maxlen;
 	int i, ret;
 
+	/* Clear stale FIFO/IRQ state before 64-tap scan to prevent false [map:0] drops */
+	msdc_reset_hw(host);
+	udelay(20);
+
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
 	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
@@ -2845,6 +2849,42 @@ static int check_boot_type(struct platform_device *pdev)
 	return ret;
 }
 
+static ssize_t sd_reprobe_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct mmc_host *mmc = dev_get_drvdata(dev);
+	struct msdc_host *host = mmc_priv(mmc);
+
+	return scnprintf(buf, PAGE_SIZE,
+			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d\n",
+			 mmc->actual_clock, host->mclk, mmc->ios.timing, mmc->f_max,
+			 !!(mmc->caps & MMC_CAP_UHS_SDR104));
+}
+
+static ssize_t sd_reprobe_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct mmc_host *mmc = dev_get_drvdata(dev);
+	unsigned long val;
+	int ret;
+
+	ret = kstrtoul(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val != 1)
+		return -EINVAL;
+
+	pm_runtime_get_sync(dev);
+	ret = mmc_sd_force_reprobe_max(mmc);
+	pm_runtime_mark_last_busy(dev);
+	pm_runtime_put_autosuspend(dev);
+	if (ret)
+		return ret;
+	return count;
+}
+static DEVICE_ATTR_RW(sd_reprobe);
+
 static int msdc_drv_probe(struct platform_device *pdev)
 {
 	struct mmc_host *mmc;
@@ -3110,6 +3150,11 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (ret)
 		goto end;
 
+	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		if (device_create_file(&pdev->dev, &dev_attr_sd_reprobe))
+			dev_warn(&pdev->dev, "failed to create sd_reprobe sysfs\n");
+	}
+
 #if IS_ENABLED(CONFIG_RPMB)
 	ret = mmc_rpmb_register(mmc);
 #endif
@@ -3145,6 +3190,9 @@ static int msdc_drv_remove(struct platform_device *pdev)
 	host = mmc_priv(mmc);
 
 	pm_runtime_get_sync(host->dev);
+
+	if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
+		device_remove_file(&pdev->dev, &dev_attr_sd_reprobe);
 
 	platform_set_drvdata(pdev, NULL);
 	mmc_remove_host(host->mmc);
@@ -3243,6 +3291,8 @@ static void msdc_restore_reg(struct msdc_host *host)
 	} else {
 		writel(host->save_para.pad_tune, host->base + tune_reg);
 	}
+	/* Allow delay-line & pad_tune registers to settle after runtime_resume */
+	udelay(10);
 }
 
 static int msdc_runtime_suspend(struct device *dev)
