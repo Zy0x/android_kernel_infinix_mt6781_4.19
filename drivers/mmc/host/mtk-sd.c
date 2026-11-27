@@ -1641,18 +1641,11 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 			dev_dbg(host->dev, "Regulator set error %d (%d)\n",
 				ret, ios->signal_voltage);
 		} else {
-			/* Match stock MT6781 ComboA VOL_1860 (1.86V) on external SD VMC rail */
-			if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180) {
-				if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
-					int vret = regulator_set_voltage(mmc->supply.vqmmc,
-									 1860000, 1900000);
-					if (vret)
-						dev_dbg(host->dev, "VMC 1.86V hint skipped (%d)\n", vret);
-				}
+			/* Apply different pinctrl settings for different signal voltage (VMC 1.80V) */
+			if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180)
 				pinctrl_select_state(host->pinctrl, host->pins_uhs);
-			} else {
+			else
 				pinctrl_select_state(host->pinctrl, host->pins_default);
-			}
 		}
 	}
 	return ret;
