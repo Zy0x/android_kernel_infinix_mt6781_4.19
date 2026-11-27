@@ -265,6 +265,8 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define MSDC_PB2_RESPWAIT         (0x3 << 2)    /* RW */
 #define MSDC_PB2_RESPSTSENSEL     (0x7 << 16)   /* RW */
 #define MSDC_PB2_CRCSTSENSEL      (0x7 << 29)   /* RW */
+#define MSDC_PB2_POPENCNT         (0xf << 20)   /* RW */
+#define MSDC_PB1_MULTI_SYNC       (0x3 << 19)   /* RW */
 
 #define MSDC_PAD_TUNE_DATWRDLY	  (0x1f <<  0)	/* RW */
 #define MSDC_PAD_TUNE_DATRRDLY	  (0x1f <<  8)	/* RW */
@@ -1585,11 +1587,13 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 
 			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
-				dev_dbg(host->dev, "%s: cmd=%d; blocks=%d",
-					__func__, mrq->cmd->opcode,
-					data->blocks);
-				dev_dbg(host->dev, "data_error=%d xf_size=%d\n",
-					(int)data->error, data->bytes_xfered);
+				dev_warn_ratelimited(host->dev,
+					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x\n",
+					mrq->cmd->opcode, data->blocks,
+					(data->flags & MMC_DATA_WRITE) ? "W" : "R",
+					events, (int)data->error,
+					host->mmc->actual_clock,
+					readl(host->base + MSDC_IOCON));
 			}
 		}
 
@@ -1639,11 +1643,20 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 			dev_dbg(host->dev, "Regulator set error %d (%d)\n",
 				ret, ios->signal_voltage);
 		} else {
-			/* Apply different pinctrl settings for different signal voltage */
-			if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180)
+			/* Match stock MT6781 ComboA VOL_1860 (1.86V) on external SD VMC rail
+			 * for clean 192 MHz SDR104 I/O slew rate and wider eye margin.
+			 */
+			if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180) {
+				if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
+					int vret = regulator_set_voltage(mmc->supply.vqmmc,
+									 1860000, 1900000);
+					if (vret)
+						dev_dbg(host->dev, "VMC 1.86V hint skipped (%d)\n", vret);
+				}
 				pinctrl_select_state(host->pinctrl, host->pins_uhs);
-			else
+			} else {
 				pinctrl_select_state(host->pinctrl, host->pins_default);
+			}
 		}
 	}
 	return ret;
@@ -1847,7 +1860,8 @@ static void msdc_init_hw(struct msdc_host *host)
 	else
 		clk_disable_unprepare(clk_get_parent(host->src_clk));
 	writel(0x403c0046, host->base + MSDC_PATCH_BIT);
-	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 1);
+	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL,
+		      (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) ? 0 : 1);
 
 	if (host->src_clk_cg)
 		clk_prepare_enable(host->src_clk_cg);
@@ -1863,6 +1877,13 @@ static void msdc_init_hw(struct msdc_host *host)
 	if (host->dev_comp->stop_clk_fix) {
 		sdr_set_field(host->base + MSDC_PATCH_BIT1,
 			      MSDC_PATCH_BIT1_STOP_DLY, 3);
+		if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+			/* Match stock MT6781 autok_cust.h multi_sync=1 */
+			sdr_set_field(host->base + MSDC_PATCH_BIT1,
+				      MSDC_PB1_MULTI_SYNC, 3);
+			sdr_set_field(host->base + MSDC_PATCH_BIT2,
+				      MSDC_PB2_POPENCNT, 8);
+		}
 		sdr_clr_bits(host->base + SDC_FIFO_CFG,
 			     SDC_FIFO_CFG_WRVALIDSEL);
 		sdr_clr_bits(host->base + SDC_FIFO_CFG,
@@ -1882,6 +1903,13 @@ static void msdc_init_hw(struct msdc_host *host)
 			else
 				sdr_set_bits(host->base + SDC_ADV_CFG0,
 					     SDC_RX_ENHANCE_EN);
+			if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+				/* Match stock MT6781 autok_init_sdr104 (rx_enhance=1) */
+				sdr_set_field(host->base + MSDC_PATCH_BIT2,
+					      MSDC_PB2_CRCSTSENSEL, 0);
+				sdr_set_field(host->base + MSDC_PATCH_BIT2,
+					      MSDC_PB2_RESPSTSENSEL, 0);
+			}
 		} else {
 			sdr_set_field(host->base + MSDC_PATCH_BIT2,
 				      MSDC_PB2_RESPSTSENSEL, 2);
@@ -2415,10 +2443,6 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
 	u8 final_delay, final_maxlen;
 	int i, ret;
 
-	/* Clear stale FIFO/IRQ state before 64-tap scan to prevent false [map:0] drops */
-	msdc_reset_hw(host);
-	udelay(20);
-
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
 	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_DSPL);
@@ -2474,12 +2498,15 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	u8 final_delay, final_maxlen;
 	int i, ret;
 
+	/* Clear stale FIFO/IRQ state before 64-tap scan to prevent false [map:0] drops */
+	msdc_reset_hw(host);
+	udelay(20);
+
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
 
-	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL);
 	sdr_clr_bits(host->base + MSDC_IOCON,
-		     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 	for (i = 0 ; i < PAD_DELAY_MAX; i++) {
 		msdc_set_cmd_delay(host, i);
 		msdc_set_data_delay(host, i);
@@ -2489,9 +2516,9 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 	final_rise_delay = get_best_delay(host, rise_delay);
 
-	/* Always scan all 64 taps (rising + falling) with matched W_DSPL edge */
-	sdr_set_bits(host->base + MSDC_IOCON,
-		     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+	/* Scan falling read edge while keeping W_DSPL=0 (MT6781 stock wdata_edge=0) */
+	sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
+	sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 	for (i = 0; i < PAD_DELAY_MAX; i++) {
 		msdc_set_cmd_delay(host, i);
 		msdc_set_data_delay(host, i);
@@ -2515,13 +2542,13 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		sdr_clr_bits(host->base + MSDC_IOCON,
 			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 		final_delay = final_rise_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u)\n",
+		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u, w_dspl=0)\n",
 			 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen);
 	} else {
-		sdr_set_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		sdr_set_bits(host->base + MSDC_IOCON, MSDC_IOCON_RSPL | MSDC_IOCON_DSPL);
+		sdr_clr_bits(host->base + MSDC_IOCON, MSDC_IOCON_W_DSPL);
 		final_delay = final_fall_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u)\n",
+		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u, w_dspl=0)\n",
 			 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen);
 	}
 
