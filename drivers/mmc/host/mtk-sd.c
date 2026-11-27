@@ -332,7 +332,7 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define MSDC_ASYNC_FLAG (0x1 << 1)
 #define MSDC_MMAP_FLAG (0x1 << 2)
 
-#define MTK_MMC_AUTOSUSPEND_DELAY	60000
+#define MTK_MMC_AUTOSUSPEND_DELAY	3000
 #define CMD_TIMEOUT         (HZ/10 * 5)	/* 100ms x5 */
 #define DAT_TIMEOUT         (HZ    * 5)	/* 1000ms x5 */
 
