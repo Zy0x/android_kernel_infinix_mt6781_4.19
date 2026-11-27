@@ -78,7 +78,12 @@ int mtk_vcodec_init_dec_pm(struct mtk_vcodec_dev *mtkdev)
 	pm = &mtkdev->pm;
 	pm->mtkdev = mtkdev;
 	pm->chip_node = of_find_compatible_node(NULL,
-		NULL, "mediatek,mt6833-vcodec-dec");
+		NULL, "mediatek,mt6781-vcodec-dec");
+	if (!pm->chip_node)
+		pm->chip_node = of_find_compatible_node(NULL,
+			NULL, "mediatek,mt6833-vcodec-dec");
+	if (!pm->chip_node)
+		pm->chip_node = pdev->dev.of_node;
 	node = of_parse_phandle(pdev->dev.of_node, "mediatek,larb", 0);
 	if (!node) {
 		mtk_v4l2_err("of_parse_phandle mediatek,larb fail!");

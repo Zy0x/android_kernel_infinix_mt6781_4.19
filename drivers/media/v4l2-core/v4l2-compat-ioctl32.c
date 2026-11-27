@@ -600,6 +600,7 @@ static int get_v4l2_buffer32(struct v4l2_buffer __user *p64,
 	    put_user(memory, &p64->memory) ||
 	    get_user(length, &p32->length) ||
 	    put_user(length, &p64->length) ||
+	    assign_in_user(&p64->reserved2, &p32->reserved2) ||
 	    get_user(request_fd, &p32->request_fd) ||
 	    put_user(request_fd, &p64->request_fd))
 		return -EFAULT;
