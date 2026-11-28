@@ -395,13 +395,13 @@ hyper_check:
 		 */
 		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96 &&
 		    battery_get_bat_voltage() >= 4320) {
-			u32 taper_ichg = 1800000;
+			u32 taper_ichg = 2200000;
 			if (uisoc >= 99)
-				taper_ichg = 1100000;
-			else if (uisoc >= 98)
-				taper_ichg = 1300000;
-			else if (uisoc >= 97)
 				taper_ichg = 1500000;
+			else if (uisoc >= 98)
+				taper_ichg = 1800000;
+			else if (uisoc >= 97)
+				taper_ichg = 2000000;
 			if (pdata->charging_current_limit > taper_ichg)
 				pdata->charging_current_limit = taper_ichg;
 		}
@@ -495,9 +495,24 @@ static void swchg_select_cv(struct charger_manager *info)
 			return;
 		}
 
-	/* dynamic cv*/
+	/* dynamic cv + R1.097 Safe IR-Compensated CV on RT9471 (10mV steps):
+	 * Compensates ~45mOhm PCB/FET trace drop while IBAT > 350mA so actual cell
+	 * reaches true 4.45V without sagging to 4.42V, stepping cleanly back to
+	 * exact 4450mV once cell hits >= 4448mV or IBAT <= 350mA (zero overvoltage).
+	 */
 	constant_voltage = info->data.battery_cv;
 	mtk_get_dynamic_cv(info, &constant_voltage);
+	if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
+	    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 46 &&
+	    constant_voltage >= 4450000 && constant_voltage < 4470000) {
+		int vbat_mv = battery_get_bat_voltage();
+		int ibat_ma = battery_get_bat_current() / 10;
+
+		if (ibat_ma > 550 && vbat_mv < 4450)
+			constant_voltage = 4470000;
+		else if (ibat_ma > 350 && vbat_mv < 4450)
+			constant_voltage = 4460000;
+	}
 
 	charger_dev_set_constant_voltage(info->chg1_dev, constant_voltage);
 }
@@ -760,8 +775,10 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
 
-		/* Watchdog only arms once cell is genuinely in deep CV tail (vbat >= 4435mV & ibat <= 350mA) */
-		if (uisoc >= 99 && vbat >= 4435 && ibat_ma >= 0 && ibat_ma <= 350) {
+		/* R1.097 Sweet-Spot Deep-Tail Watchdog: arms only once cell is truly saturated
+		 * (vbat >= 4440mV & ibat <= 360mA, ~99.3% real capacity), 180s max tail hold.
+		 */
+		if (uisoc >= 99 && vbat >= 4440 && ibat_ma >= 0 && ibat_ma <= 360) {
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
 		} else {
@@ -769,14 +786,14 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		}
 
 		if (uisoc >= 99 &&
-		    (((vbat >= 4435 && ibat_ma <= 220) ||
-		      (vbat >= 4445 && ibat_ma <= 260)) ||
+		    (((vbat >= 4438 && ibat_ma <= 260) ||
+		      (vbat >= 4445 && ibat_ma <= 300)) ||
 		     (sat_99_start_jiffies &&
-		      time_after(jiffies, sat_99_start_jiffies + 420 * HZ)))) {
+		      time_after(jiffies, sat_99_start_jiffies + 180 * HZ)))) {
 			full_sat_cnt++;
 			chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ibat=%dmA watchdog=%d\n",
 				full_sat_cnt, uisoc, real_soc, vbat, ibat_ma,
-				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 420 * HZ));
+				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 180 * HZ));
 			if (full_sat_cnt >= 3) {
 				chg_done = true;
 				full_sat_cnt = 0;

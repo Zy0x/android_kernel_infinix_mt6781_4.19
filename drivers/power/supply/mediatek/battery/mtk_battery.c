@@ -675,8 +675,8 @@ static int battery_get_property(struct power_supply *psy,
 			val->intval = 100;
 		} else {
 			val->intval = battery_get_soc();
-			/* True 100% Saturation Gate: hold UI at 99% while actively charging
-			 * until cell truly saturates (VBAT >= 4430mV & IBAT <= 260mA) or FULL/CHGDONE.
+			/* True 100% Saturation Gate (R1.097): hold UI honestly at 99% while charging
+			 * until cell truly saturates (VBAT >= 4440mV & IBAT <= 300mA) or FULL/Bypass.
 			 */
 			if (val->intval >= 100 &&
 			    mt_get_charger_type() != CHARGER_UNKNOWN &&
@@ -685,7 +685,7 @@ static int battery_get_property(struct power_supply *psy,
 				int sat_vbat = battery_get_bat_voltage();
 				int sat_ibat_ma = battery_get_bat_current() / 10;
 
-				if (sat_ibat_ma > 260 || sat_vbat < 4430)
+				if (sat_ibat_ma > 300 || sat_vbat < 4440)
 					val->intval = 99;
 			}
 		}

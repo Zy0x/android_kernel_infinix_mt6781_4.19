@@ -953,8 +953,19 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 		 */
 		{
 			int vbat_true = battery_get_bat_voltage();
+			int ibat_ma = battery_get_bat_current() / 10;
 
-			if (cur_soc < 96) {
+			/*
+			 * R1.097 Fast-CV Sweet Spot:
+			 * Let RT9759 precision 4470mV CV loop naturally taper current down to
+			 * ~1.0A IBAT (idvchg_term=500mA ITA) instead of artificially choking
+			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
+			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
+			 */
+			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 1050) ||
+			    (cur_soc >= 99 && vbat_true >= 4450 && ibat_ma <= 1050)) {
+				ita = 0U;
+			} else {
 				u32 safe_ita = (data->vta_setting >= 9850 || vbat_true >= 4420) ? 2500U : 2750U;
 				u32 therm_ita = 2750U;
 
@@ -966,22 +977,6 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					therm_ita = 2400U;
 				safe_ita = min_t(u32, safe_ita, therm_ita);
 				ita = min_t(u32, ita, safe_ita);
-			} else if ((cur_soc >= 100 && vbat_true >= 4425) ||
-				   (cur_soc >= 99 && vbat_true >= 4430 &&
-				    (battery_get_bat_current() / 10) <= 500)) {
-				ita = 0U;
-			} else if (vbat_true >= 4320) {
-				if (cur_soc >= 99)
-					ita = min_t(u32, ita, 550U);
-				else if (cur_soc >= 98)
-					ita = min_t(u32, ita, 750U);
-				else if (cur_soc >= 97)
-					ita = min_t(u32, ita, 950U);
-				else
-					ita = min_t(u32, ita, 1200U);
-			} else {
-				/* Cell still below 4.32V: keep strong 2000mA ITA so it never stalls at 98-99% */
-				ita = min_t(u32, ita, 2000U);
 			}
 		}
 	}
