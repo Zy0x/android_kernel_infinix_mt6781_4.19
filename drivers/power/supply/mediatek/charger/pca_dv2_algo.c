@@ -3110,11 +3110,17 @@ struct dv2_thermal_data {
 static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 				      struct dv2_thermal_data *tdata)
 {
-	if (tdata->temp >= tdata->temp_level_def[DV2_THERMAL_VERY_HOT]) {
+	int eff_very_hot = tdata->temp_level_def[DV2_THERMAL_VERY_HOT];
+
+	if (g_lynx_hyper_charge && strcmp(tdata->name, "tbat") == 0 &&
+	    eff_very_hot < 48)
+		eff_very_hot = 48;
+
+	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
 			return true;
 		PCA_ERR("%s(%d) is over max(%d)\n", tdata->name, tdata->temp,
-			tdata->temp_level_def[DV2_THERMAL_VERY_HOT]);
+			eff_very_hot);
 		return false;
 	}
 	if (tdata->temp <= tdata->temp_level_def[DV2_THERMAL_VERY_COLD]) {
@@ -3846,16 +3852,31 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 	PCA_DBG("run once(%d)\n", data->run_once);
 	if (data->run_once) {
-		if (!(data->notify & DV2_RESET_NOTIFY)) {
+		int vbat_mv = 0;
+		int vbat_ret = __dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_mv);
+		int bat_t = battery_get_bat_temperature();
+		u32 cur_soc = 0;
+		int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
+
+		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
+		    bat_t < 45 &&
+		    ((soc_ret == 0 && cur_soc < 95) ||
+		     (vbat_ret == 0 && vbat_mv < 4450))) {
+			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
+				 cur_soc, vbat_mv, bat_t);
+			data->run_once = false;
+			data->ta_ready = false;
+		} else if (!(data->notify & DV2_RESET_NOTIFY)) {
 			rdy = false;
 			goto out;
+		} else {
+			mutex_lock(&data->notify_lock);
+			PCA_INFO("run once but detach/hardreset happened\n");
+			data->notify &= ~DV2_RESET_NOTIFY;
+			data->run_once = false;
+			data->ta_ready = false;
+			mutex_unlock(&data->notify_lock);
 		}
-		mutex_lock(&data->notify_lock);
-		PCA_INFO("run once but detach/hardreset happened\n");
-		data->notify &= ~DV2_RESET_NOTIFY;
-		data->run_once = false;
-		data->ta_ready = false;
-		mutex_unlock(&data->notify_lock);
 	}
 
 	ret = prop_chgalgo_get_soc(data->pca_swchg, &soc);
@@ -4222,6 +4243,34 @@ static int dv2_parse_dt(struct dv2_algo_info *info)
 	return 0;
 }
 
+static struct dv2_algo_info *g_lynx_dv2_info;
+
+void lynx_dv2_rearm(void)
+{
+	struct dv2_algo_info *info = READ_ONCE(g_lynx_dv2_info);
+	struct dv2_algo_data *data;
+	int bat_t;
+
+	if (!info || !info->data || !g_lynx_hyper_charge ||
+	    lynx_is_bypass_effective())
+		return;
+
+	bat_t = battery_get_bat_temperature();
+	if (bat_t >= 46)
+		return;
+
+	data = info->data;
+	if (!mutex_trylock(&data->lock))
+		return;
+	if (data->inited && data->state == DV2_ALGO_STOP && data->run_once) {
+		PCA_INFO("LYNX_POWER: explicit Hyper DV2 re-arm (tbat=%dC)\n", bat_t);
+		data->run_once = false;
+		data->ta_ready = false;
+	}
+	mutex_unlock(&data->lock);
+}
+EXPORT_SYMBOL(lynx_dv2_rearm);
+
 static int dv2_algo_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -4239,6 +4288,7 @@ static int dv2_algo_probe(struct platform_device *pdev)
 	info->data = data;
 	info->dev = &pdev->dev;
 	platform_set_drvdata(pdev, info);
+	WRITE_ONCE(g_lynx_dv2_info, info);
 
 	ret = dv2_parse_dt(info);
 	if (ret < 0) {

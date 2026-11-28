@@ -1868,6 +1868,7 @@ void lynx_sync_hyper_hv(bool en)
 	if (pinfo->dvchg1_data.thermal_input_current_limit >= 0 &&
 	    pinfo->dvchg1_data.thermal_input_current_limit < 3000000)
 		pinfo->dvchg1_data.thermal_input_current_limit = -1;
+	lynx_dv2_rearm();
 	_mtk_charger_change_current_setting(pinfo);
 	_wake_up_charger(pinfo);
 }

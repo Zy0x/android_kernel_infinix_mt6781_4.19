@@ -213,6 +213,8 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 		}
 		pdata->charging_current_limit =
 			info->data.ac_charger_current;
+		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER)
+			goto hyper_check;
 		goto done;
 	}
 
@@ -347,6 +349,7 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 		}
 	}
 
+hyper_check:
 	{
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();

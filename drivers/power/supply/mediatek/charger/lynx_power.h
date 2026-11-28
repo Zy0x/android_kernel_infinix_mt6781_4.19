@@ -42,6 +42,7 @@ int rt9471_lynx_get_hw_info(bool *hz, bool *chg_en, bool *chg_done,
 			    bool *vbus_gd, u32 *aicr_ua);
 void lynx_sync_bypass_charger(bool entering_bypass);
 void lynx_sync_hyper_hv(bool en);
+void lynx_dv2_rearm(void);
 
 
 extern int mt_gpufreq_lynx_set_oc_khz(unsigned int max_khz);
