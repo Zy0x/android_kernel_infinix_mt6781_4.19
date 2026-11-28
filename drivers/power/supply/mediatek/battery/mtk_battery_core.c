@@ -4591,6 +4591,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 	case FG_DAEMON_CMD_GET_RTC_UI_SOC:
 	{
 		int rtc_ui_soc = 0;
+		int vbat_boot = battery_get_bat_voltage();
 
 		gauge_dev_get_rtc_ui_soc(gm.gdev, &rtc_ui_soc);
 		if (gm.algo_ocv_to_soc > 100 &&
@@ -4605,6 +4606,31 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				rtc_ui_soc, true_ui_soc, gm.algo_ocv_to_soc);
 			rtc_ui_soc = true_ui_soc;
 			gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
+		} else if (rtc_ui_soc >= 85 && vbat_boot > 3300 && vbat_boot < 4180) {
+			/* Cold-boot OCV table lookup when stale RTC_UI_SOC contradicts true cell voltage */
+			struct FUELGAUGE_PROFILE_STRUCT *p = fg_table_cust_data.fg_profile[1].fg_profile;
+			int sz = fg_table_cust_data.fg_profile[1].size;
+			int v01 = vbat_boot * 10;
+			int true_ui_soc = 50;
+			int k;
+
+			if (sz >= 2 && sz <= 100 && p[sz - 1].mah > 0) {
+				for (k = 0; k < sz; k++) {
+					if (v01 >= p[k].voltage) {
+						true_ui_soc = 100 - (p[k].mah * 100) / p[sz - 1].mah;
+						break;
+					}
+				}
+			}
+			if (true_ui_soc > 100)
+				true_ui_soc = 100;
+			if (true_ui_soc < 1)
+				true_ui_soc = 1;
+			bm_err("[fr] Self-healing boot stale RTC_UI_SOC %d -> %d (vbat=%dmV)\n",
+				rtc_ui_soc, true_ui_soc, vbat_boot);
+			rtc_ui_soc = true_ui_soc;
+			gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
+			gm.fg_cust_data_healed_rtc = 1;
 		}
 
 		ret_msg->fgd_data_len += sizeof(rtc_ui_soc);
@@ -4672,7 +4698,11 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 
 	case FG_DAEMON_CMD_GET_NVRAM_FAIL_STATUS:
 	{
-		int flag = 0;
+		int flag = gm.fg_cust_data_healed_rtc ? 1 : 0;
+		if (gm.fg_cust_data_healed_rtc) {
+			bm_err("[fr] Bypassing stale NVRAM old_data.ui_soc after RTC self-heal\n");
+			gm.fg_cust_data_healed_rtc = 0;
+		}
 
 		gauge_dev_get_info(gm.gdev, GAUGE_IS_NVRAM_FAIL_MODE, &flag);
 		ret_msg->fgd_data_len += sizeof(flag);

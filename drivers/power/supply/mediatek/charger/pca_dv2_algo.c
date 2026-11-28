@@ -3911,7 +3911,8 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 	}
 	{
 		u32 eff_soc_max = g_lynx_hyper_charge ?
-			max_t(u32, desc->start_soc_max, 95U) : desc->start_soc_max;
+			max_t(u32, desc->start_soc_max, (battery_get_bat_voltage() < 4350) ? 99U : 95U)
+			: desc->start_soc_max;
 		if (soc < desc->start_soc_min || soc > eff_soc_max) {
 			PCA_INFO("soc(%d) not in range(%d~%d)\n", soc,
 				 desc->start_soc_min, eff_soc_max);

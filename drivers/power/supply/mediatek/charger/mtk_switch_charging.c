@@ -355,7 +355,8 @@ hyper_check:
 		int uisoc = battery_get_uisoc();
 		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 47);
 
-		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER && uisoc < 96) {
+		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER &&
+		    (uisoc < 96 || battery_get_bat_voltage() < 4320)) {
 			/* Hold maximum RT9471 switching charge speed through 0%-95% */
 			if (pdata->input_current_limit < 3000000)
 				pdata->input_current_limit = 3000000;

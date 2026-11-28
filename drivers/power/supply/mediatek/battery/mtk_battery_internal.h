@@ -896,6 +896,7 @@ struct mtk_battery {
 	int algo_req_ocv;
 	int algo_ocv_to_mah;
 	int algo_ocv_to_soc;
+	int fg_cust_data_healed_rtc;
 	int algo_vtemp;
 
 	bool is_reset_aging_factor;
