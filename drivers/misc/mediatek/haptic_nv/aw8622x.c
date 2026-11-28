@@ -792,29 +792,31 @@ static void aw8622x_interrupt_clear(struct aw8622x *aw8622x)
 	aw_dev_dbg(aw8622x->dev, "%s: reg SYSINT=0x%02X\n", __func__, reg_val);
 }
 
+#define AW8622X_SOL_GAIN_DEFAULT	0x80	/* 100% rated LRA strength */
+#define AW8622X_SOL_GAIN_MAX		0xB0	/* 137.5% safe boost (< 0xB3 VBAT cap) */
+#define AW8622X_SOL_STRENGTH_MAX	135	/* 0..135% user percentage */
+#define AW8622X_SOL_VMAX_MIN_MV		1000
+#define AW8622X_SOL_VMAX_DEF_MV		2500
+#define AW8622X_SOL_VMAX_MAX_MV		3500
+
 static int aw8622x_haptic_set_gain(struct aw8622x *aw8622x, unsigned char gain)
 {
-	unsigned char comp_gain = 0;
-	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE)
-	{
+	unsigned int comp_gain = gain;
+	const unsigned int comp_limit = 128U * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN;
+
+	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE) {
 		aw8622x_haptic_get_vbat(aw8622x);
-		pr_debug("%s: ref %d vbat %d ", __func__, AW8622X_VBAT_REFER,
-				aw8622x->vbat);
-		comp_gain =
-			    aw8622x->gain * AW8622X_VBAT_REFER / aw8622x->vbat;
-			if (comp_gain >
-			    (128 * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN)) {
-				comp_gain =
-				    128 * AW8622X_VBAT_REFER / AW8622X_VBAT_MIN;
-				aw_dev_dbg(aw8622x->dev, "%s gain limit=%d\n",
-					   __func__, comp_gain);
-			}
-		pr_info("%s: enable vbat comp, level = %x comp level = %x", __func__,
-			   gain, comp_gain);
-		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, comp_gain);
+		if (aw8622x->vbat >= AW8622X_VBAT_MIN) {
+			comp_gain = (unsigned int)gain * AW8622X_VBAT_REFER /
+				    aw8622x->vbat;
+			if (comp_gain > comp_limit)
+				comp_gain = comp_limit;
+		}
+		aw_dev_dbg(aw8622x->dev, "%s: vbat comp gain=0x%02x -> 0x%02x (vbat=%u)\n",
+			   __func__, gain, comp_gain, aw8622x->vbat);
+		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, (unsigned char)comp_gain);
 	} else {
-		pr_debug("%s: disable compsensation, vbat=%d, vbat_min=%d, vbat_ref=%d",
-		__func__, aw8622x->vbat, AW8622X_VBAT_MIN, AW8622X_VBAT_REFER);
+		aw_dev_dbg(aw8622x->dev, "%s: direct gain=0x%02x\n", __func__, gain);
 		aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, gain);
 	}
 	return 0;
@@ -835,23 +837,23 @@ static int aw8622x_haptic_ram_vbat_compensate(struct aw8622x *aw8622x,
 static int aw8622x_haptic_play_mode(struct aw8622x *aw8622x,
 				    unsigned char play_mode)
 {
-	aw_dev_err(aw8622x->dev, "%s enter\n", __func__);
+	aw_dev_dbg(aw8622x->dev, "%s enter\n", __func__);
 
 	switch (play_mode) {
 	case AW8622X_HAPTIC_STANDBY_MODE:
-		aw_dev_err(aw8622x->dev, "%s: enter standby mode\n", __func__);
+		aw_dev_dbg(aw8622x->dev, "%s: enter standby mode\n", __func__);
 		aw8622x->play_mode = AW8622X_HAPTIC_STANDBY_MODE;
 		aw8622x_haptic_stop(aw8622x);
 		break;
 	case AW8622X_HAPTIC_RAM_MODE:
-		aw_dev_err(aw8622x->dev, "%s: enter ram mode\n", __func__);
+		aw_dev_dbg(aw8622x->dev, "%s: enter ram mode\n", __func__);
 		aw8622x->play_mode = AW8622X_HAPTIC_RAM_MODE;
 		aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_PLAYCFG3,
 				       AW8622X_BIT_PLAYCFG3_PLAY_MODE_MASK,
 				       AW8622X_BIT_PLAYCFG3_PLAY_MODE_RAM);
 		break;
 	case AW8622X_HAPTIC_RAM_LOOP_MODE:
-		aw_dev_err(aw8622x->dev, "%s: enter ram loop mode\n",
+		aw_dev_dbg(aw8622x->dev, "%s: enter ram loop mode\n",
 			    __func__);
 		aw8622x->play_mode = AW8622X_HAPTIC_RAM_LOOP_MODE;
 		aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_PLAYCFG3,
@@ -1189,35 +1191,34 @@ static int aw8622x_haptic_set_pwm(struct aw8622x *aw8622x, unsigned char mode)
 
 static int16_t aw8622x_haptic_effect_strength(struct aw8622x *aw8622x)
 {
-	pr_debug("%s: enter\n", __func__);
-	pr_debug("%s: aw8622x->play.vmax_mv =0x%x\n", __func__,
-		 aw8622x->play.vmax_mv);
-#if 0
-	switch (aw8622x->play.vmax_mv) {
-	case AW8622X_LIGHT_MAGNITUDE:
-		aw8622x->level = 0x30;
-		break;
-	case AW8622X_MEDIUM_MAGNITUDE:
-		aw8622x->level = 0x50;
-		break;
-	case AW8622X_STRONG_MAGNITUDE:
-		aw8622x->level = 0x80;
-		break;
-	default:
-		break;
-	}
-#else
-	if (aw8622x->play.vmax_mv >= 0x7FFF)
-		aw8622x->level = 0x80;	/*128 */
-	else if (aw8622x->play.vmax_mv <= 0x3FFF)
-		aw8622x->level = 0x1E;	/*30 */
-	else
-		aw8622x->level = (aw8622x->play.vmax_mv - 16383) / 128;
-	if (aw8622x->level < 0x1E)
-		aw8622x->level = 0x1E;	/*30 */
-#endif
+	int user_gain = clamp_t(int, aw8622x->gain, 0, AW8622X_SOL_GAIN_MAX);
+	int base_level;
 
-	pr_info("%s: aw8622x->level =0x%x\n", __func__, aw8622x->level);
+	pr_debug("%s: play.vmax_mv=0x%x user_gain=0x%02x\n", __func__,
+		 aw8622x->play.vmax_mv, user_gain);
+
+	/*
+	 * Standard Android AIDL vibrator HAL (leds/vibrator duration+activate)
+	 * leaves play.vmax_mv == 0. Use persistent user_gain directly (default
+	 * 0x80 = 100%) instead of choking the LRA to 0x1E (23.4%).
+	 */
+	if (aw8622x->play.vmax_mv == 0) {
+		aw8622x->level = (unsigned char)user_gain;
+	} else {
+		if (aw8622x->play.vmax_mv >= 0x7FFF)
+			base_level = 0x80;
+		else if (aw8622x->play.vmax_mv <= 0x3FFF)
+			base_level = 0x1E;
+		else
+			base_level = (aw8622x->play.vmax_mv - 16383) / 128;
+		if (base_level < 0x1E)
+			base_level = 0x1E;
+		aw8622x->level = (unsigned char)clamp_t(int,
+			(base_level * user_gain) / AW8622X_SOL_GAIN_DEFAULT,
+			0, AW8622X_SOL_GAIN_MAX);
+	}
+
+	pr_debug("%s: aw8622x->level=0x%02x\n", __func__, aw8622x->level);
 	return 0;
 }
 
@@ -2479,7 +2480,7 @@ static ssize_t aw8622x_activate_store(struct device *dev,
 		return rc;
 	if (val != 0 && val != 1)
 		return count;
-	aw_dev_err(aw8622x->dev, "%s: value=%d\n", __func__, val);
+	aw_dev_dbg(aw8622x->dev, "%s: value=%d\n", __func__, val);
 	mutex_lock(&aw8622x->lock);
 	hrtimer_cancel(&aw8622x->timer);
 	aw8622x->state = val;
@@ -2803,6 +2804,62 @@ static ssize_t aw8622x_gain_show(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "0x%02X\n", reg);
 }
 
+static void aw8622x_sol_apply_gain_locked(struct aw8622x *aw8622x, unsigned int gain)
+{
+	gain = clamp_t(unsigned int, gain, 0U, (unsigned int)AW8622X_SOL_GAIN_MAX);
+	aw8622x->gain = (int)gain;
+	aw8622x->level = (unsigned char)gain;
+	aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, (unsigned char)gain);
+}
+
+static unsigned int aw8622x_sol_gain_to_pct(unsigned int gain)
+{
+	return (gain * 100U + 64U) / AW8622X_SOL_GAIN_DEFAULT;
+}
+
+static unsigned int aw8622x_sol_pct_to_gain(unsigned int pct)
+{
+	pct = clamp_t(unsigned int, pct, 0U, (unsigned int)AW8622X_SOL_STRENGTH_MAX);
+	return clamp_t(unsigned int,
+		       (pct * AW8622X_SOL_GAIN_DEFAULT + 50U) / 100U,
+		       0U, (unsigned int)AW8622X_SOL_GAIN_MAX);
+}
+
+static unsigned int aw8622x_sol_gain_to_vmax_mv(unsigned int gain)
+{
+	if (gain == 0)
+		return 0;
+	if (gain <= AW8622X_SOL_GAIN_DEFAULT)
+		return AW8622X_SOL_VMAX_MIN_MV +
+		       (gain * (AW8622X_SOL_VMAX_DEF_MV - AW8622X_SOL_VMAX_MIN_MV)) /
+		       AW8622X_SOL_GAIN_DEFAULT;
+	return AW8622X_SOL_VMAX_DEF_MV +
+	       ((gain - AW8622X_SOL_GAIN_DEFAULT) *
+		(AW8622X_SOL_VMAX_MAX_MV - AW8622X_SOL_VMAX_DEF_MV)) /
+	       (AW8622X_SOL_GAIN_MAX - AW8622X_SOL_GAIN_DEFAULT);
+}
+
+static unsigned int aw8622x_sol_vmax_mv_to_gain(unsigned int mv)
+{
+	if (mv == 0)
+		return 0;
+	mv = clamp_t(unsigned int, mv,
+		     (unsigned int)AW8622X_SOL_VMAX_MIN_MV,
+		     (unsigned int)AW8622X_SOL_VMAX_MAX_MV);
+	if (mv <= AW8622X_SOL_VMAX_DEF_MV)
+		return clamp_t(unsigned int,
+			((mv - AW8622X_SOL_VMAX_MIN_MV) * AW8622X_SOL_GAIN_DEFAULT) /
+			(AW8622X_SOL_VMAX_DEF_MV - AW8622X_SOL_VMAX_MIN_MV),
+			0x10U, (unsigned int)AW8622X_SOL_GAIN_DEFAULT);
+	return clamp_t(unsigned int,
+		AW8622X_SOL_GAIN_DEFAULT +
+		((mv - AW8622X_SOL_VMAX_DEF_MV) *
+		 (AW8622X_SOL_GAIN_MAX - AW8622X_SOL_GAIN_DEFAULT)) /
+		(AW8622X_SOL_VMAX_MAX_MV - AW8622X_SOL_VMAX_DEF_MV),
+		(unsigned int)AW8622X_SOL_GAIN_DEFAULT,
+		(unsigned int)AW8622X_SOL_GAIN_MAX);
+}
+
 static ssize_t aw8622x_gain_store(struct device *dev,
 				  struct device_attribute *attr,
 				  const char *buf, size_t count)
@@ -2816,14 +2873,91 @@ static ssize_t aw8622x_gain_store(struct device *dev,
 	if (rc < 0)
 		return rc;
 
-	aw_dev_err(aw8622x->dev, "%s: value=%d\n", __func__, val);
-	if (val >= 0x80)
-		val = 0x80;
 	mutex_lock(&aw8622x->lock);
-	aw8622x->gain = val;
-	aw8622x_haptic_set_gain(aw8622x, aw8622x->gain);
+	aw8622x_sol_apply_gain_locked(aw8622x, val);
 	mutex_unlock(&aw8622x->lock);
 	return count;
+}
+
+static ssize_t aw8622x_strength_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct awinic *awinic = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = awinic->aw8622x;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n",
+			aw8622x_sol_gain_to_pct((unsigned int)aw8622x->gain));
+}
+
+static ssize_t aw8622x_strength_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct awinic *awinic = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = awinic->aw8622x;
+	unsigned int pct = 0;
+	int rc;
+
+	rc = kstrtouint(buf, 10, &pct);
+	if (rc < 0)
+		return rc;
+
+	mutex_lock(&aw8622x->lock);
+	aw8622x_sol_apply_gain_locked(aw8622x, aw8622x_sol_pct_to_gain(pct));
+	mutex_unlock(&aw8622x->lock);
+	return count;
+}
+
+static ssize_t aw8622x_vmax_mv_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct awinic *awinic = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = awinic->aw8622x;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n",
+			aw8622x_sol_gain_to_vmax_mv((unsigned int)aw8622x->gain));
+}
+
+static ssize_t aw8622x_vmax_mv_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct awinic *awinic = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = awinic->aw8622x;
+	unsigned int mv = 0;
+	int rc;
+
+	rc = kstrtouint(buf, 10, &mv);
+	if (rc < 0)
+		return rc;
+
+	mutex_lock(&aw8622x->lock);
+	aw8622x_sol_apply_gain_locked(aw8622x, aw8622x_sol_vmax_mv_to_gain(mv));
+	mutex_unlock(&aw8622x->lock);
+	return count;
+}
+
+static ssize_t aw8622x_haptic_status_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	struct awinic *awinic = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = awinic->aw8622x;
+	unsigned char hw_gain = 0;
+
+	mutex_lock(&aw8622x->lock);
+	aw8622x_i2c_read(aw8622x, AW8622X_REG_PLAYCFG2, &hw_gain);
+	mutex_unlock(&aw8622x->lock);
+
+	return snprintf(buf, PAGE_SIZE,
+		"driver=Sol-HapticControl 1.0 (AW8622X)\n"
+		"gain=0x%02X (%d) strength=%u%% vmax_mv=%u hw_playcfg2=0x%02X\n"
+		"f0=%u vbat=%u mode=%u duration=%d\n",
+		aw8622x->gain & 0xFF, aw8622x->gain,
+		aw8622x_sol_gain_to_pct((unsigned int)aw8622x->gain),
+		aw8622x_sol_gain_to_vmax_mv((unsigned int)aw8622x->gain),
+		hw_gain, aw8622x->f0, aw8622x->vbat,
+		aw8622x->activate_mode, aw8622x->duration);
 }
 
 static ssize_t aw8622x_ram_update_show(struct device *dev,
@@ -3413,6 +3547,11 @@ static DEVICE_ATTR(bullet_nr, 0644, aw8622x_bullet_nr_show,
 		   aw8622x_bullet_nr_store);
 static DEVICE_ATTR(haptic_audio, 0644, aw8622x_haptic_audio_show,
 		   aw8622x_haptic_audio_store);
+static DEVICE_ATTR(strength, 0664, aw8622x_strength_show,
+		   aw8622x_strength_store);
+static DEVICE_ATTR(vmax_mv, 0664, aw8622x_vmax_mv_show,
+		   aw8622x_vmax_mv_store);
+static DEVICE_ATTR(haptic_status, 0444, aw8622x_haptic_status_show, NULL);
 static struct attribute *aw8622x_vibrator_attributes[] = {
 	&dev_attr_state.attr,
 	&dev_attr_duration.attr,
@@ -3443,6 +3582,9 @@ static struct attribute *aw8622x_vibrator_attributes[] = {
 	&dev_attr_gun_type.attr,
 	&dev_attr_bullet_nr.attr,
 	&dev_attr_haptic_audio.attr,
+	&dev_attr_strength.attr,
+	&dev_attr_vmax_mv.attr,
+	&dev_attr_haptic_status.attr,
 	NULL
 };
 
@@ -3492,6 +3634,7 @@ static int aw8622x_haptic_play_effect_seq(struct aw8622x *aw8622x,
 			AW8622X_BIT_SYSCTRL7_GAIN_BYPASS_MASK,
 			AW8622X_BIT_SYSCTRL7_GAIN_CHANGEABLE);
 			aw8622x_haptic_set_pwm(aw8622x,  AW8622X_PWM_12K);
+			aw8622x_haptic_effect_strength(aw8622x);
 			aw8622x_haptic_set_gain(aw8622x, aw8622x->level);
 			aw8622x_haptic_play_repeat_seq(aw8622x, true);
 		}
@@ -3610,13 +3753,84 @@ static struct device_attribute dev_attr_led_duration = __ATTR(duration, 0664,
 	aw8622x_led_duration_show, aw8622x_led_duration_store);
 static struct device_attribute dev_attr_led_activate = __ATTR(activate, 0664,
 	aw8622x_led_activate_show, aw8622x_led_activate_store);
+static ssize_t aw8622x_led_gain_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_gain_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_gain_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_gain_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static ssize_t aw8622x_led_strength_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_strength_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_strength_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_strength_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static ssize_t aw8622x_led_vmax_mv_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_vmax_mv_show(&aw8622x->i2c->dev, attr, buf);
+}
+
+static ssize_t aw8622x_led_vmax_mv_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_vmax_mv_store(&aw8622x->i2c->dev, attr, buf, count);
+}
+
+static ssize_t aw8622x_led_haptic_status_show(struct device *dev,
+					      struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct aw8622x *aw8622x = container_of(cdev, struct aw8622x, vib_dev);
+	return aw8622x_haptic_status_show(&aw8622x->i2c->dev, attr, buf);
+}
+
 static struct device_attribute dev_attr_led_state = __ATTR(state, 0664,
 	aw8622x_led_state_show, aw8622x_led_state_store);
+static struct device_attribute dev_attr_led_gain = __ATTR(gain, 0664,
+	aw8622x_led_gain_show, aw8622x_led_gain_store);
+static struct device_attribute dev_attr_led_strength = __ATTR(strength, 0664,
+	aw8622x_led_strength_show, aw8622x_led_strength_store);
+static struct device_attribute dev_attr_led_vmax_mv = __ATTR(vmax_mv, 0664,
+	aw8622x_led_vmax_mv_show, aw8622x_led_vmax_mv_store);
+static struct device_attribute dev_attr_led_haptic_status = __ATTR(haptic_status, 0444,
+	aw8622x_led_haptic_status_show, NULL);
 
 static struct attribute *aw8622x_led_vibrator_attributes[] = {
 	&dev_attr_led_duration.attr,
 	&dev_attr_led_activate.attr,
 	&dev_attr_led_state.attr,
+	&dev_attr_led_gain.attr,
+	&dev_attr_led_strength.attr,
+	&dev_attr_led_vmax_mv.attr,
+	&dev_attr_led_haptic_status.attr,
 	NULL
 };
 
@@ -3918,9 +4132,11 @@ int aw8622x_haptic_init(struct aw8622x *aw8622x)
 	ret = aw8622x_i2c_read(aw8622x, AW8622X_REG_WAVCFG1, &reg_val);
 	aw8622x->index = reg_val & 0x7F;
 	ret = aw8622x_i2c_read(aw8622x, AW8622X_REG_PLAYCFG2, &reg_val);
-	aw8622x->gain = reg_val & 0xFF;
-	aw_dev_err(aw8622x->dev, "%s aw8622x->gain =0x%02X\n", __func__,
-		    aw8622x->gain);
+	aw8622x->gain = AW8622X_SOL_GAIN_DEFAULT;
+	aw8622x->level = AW8622X_SOL_GAIN_DEFAULT;
+	aw8622x_i2c_write(aw8622x, AW8622X_REG_PLAYCFG2, AW8622X_SOL_GAIN_DEFAULT);
+	aw_dev_info(aw8622x->dev, "%s Sol-HapticControl 1.0 init gain=0x%02X (hw_por=0x%02X)\n",
+		    __func__, aw8622x->gain, reg_val & 0xFF);
 	for (i = 0; i < AW8622X_SEQUENCER_SIZE; i++) {
 		ret = aw8622x_i2c_read(aw8622x, AW8622X_REG_WAVCFG1 + i,
 				       &reg_val);
