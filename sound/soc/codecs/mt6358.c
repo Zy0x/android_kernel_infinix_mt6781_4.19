@@ -7,6 +7,8 @@
 
 #include <linux/platform_device.h>
 #include <linux/module.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
 #include <linux/of_device.h>
 #include <linux/delay.h>
 #ifdef CONFIG_DEBUG_FS
@@ -838,6 +840,316 @@ static const char *const dl_pga_gain[] = {
 	"-7Db", "-8Db", "-9Db", "-10Db", "-40Db"
 };
 
+/* =========================================================================
+ * Sol-SoundControl v1.0 for MT6358/MT6366 (Lynx Kernel Manager Compatible)
+ * Exposes /sys/kernel/sound_control/{headphone_gain,speaker_gain,mic_gain,
+ * highperf_mode,sound_control_version}
+ * ========================================================================= */
+#define MT6358_SC_GAIN_MIN_DB   (-10)
+#define MT6358_SC_GAIN_MAX_DB   (20)
+#define MT6358_SC_UL_MAX_IDX    (5) /* 0..5 => 0..30dB (6dB steps) */
+
+static DEFINE_MUTEX(mt6358_sc_lock);
+static struct mt6358_priv *g_mt6358_sc_priv;
+static struct kobject *mt6358_sc_kobj;
+
+static int sc_hp_gain_l;
+static int sc_hp_gain_r;
+static int sc_spk_gain;
+static int sc_mic_gain;
+static bool sc_highperf_mode;
+
+bool mt6358_sound_control_is_highperf(void)
+{
+	return READ_ONCE(sc_highperf_mode);
+}
+EXPORT_SYMBOL_GPL(mt6358_sound_control_is_highperf);
+
+static int mt6358_sc_effective_dl_idx(unsigned int id, int base_idx)
+{
+	int offset_db = 0;
+	int eff;
+
+	/* Never unmute a muted channel (-40dB / 0x1f) */
+	if (base_idx == PGA_MINUS_40_DB_REG_VAL ||
+	    base_idx == HP_PGA_MINUS_40_DB_REG_VAL)
+		return base_idx;
+
+	switch (id) {
+	case AUDIO_ANALOG_VOLUME_HPOUTL:
+		offset_db = READ_ONCE(sc_hp_gain_l);
+		break;
+	case AUDIO_ANALOG_VOLUME_HPOUTR:
+		offset_db = READ_ONCE(sc_hp_gain_r);
+		break;
+	case AUDIO_ANALOG_VOLUME_HSOUTL:
+	case AUDIO_ANALOG_VOLUME_LINEOUTL:
+	case AUDIO_ANALOG_VOLUME_LINEOUTR:
+		offset_db = READ_ONCE(sc_spk_gain);
+		break;
+	default:
+		return base_idx;
+	}
+
+	/* Lower ZCD register index = higher analog gain (0=+8dB .. 18=-10dB) */
+	eff = base_idx - offset_db;
+	return clamp(eff, (int)DL_GAIN_8DB, (int)DL_GAIN_N_10DB);
+}
+
+static int mt6358_sc_effective_ul_idx(int base_idx)
+{
+	int mic_db = READ_ONCE(sc_mic_gain);
+	int step_delta = (mic_db >= 0) ? ((mic_db + 3) / 6) : ((mic_db - 3) / 6);
+
+	return clamp(base_idx + step_delta, 0, MT6358_SC_UL_MAX_IDX);
+}
+
+static void mt6358_sc_sync_hw_dl(struct mt6358_priv *priv, unsigned int id)
+{
+	int base_idx, eff_idx;
+
+	if (!priv || !priv->regmap)
+		return;
+
+	base_idx = priv->ana_gain[id];
+	if (base_idx == PGA_MINUS_40_DB_REG_VAL ||
+	    base_idx == HP_PGA_MINUS_40_DB_REG_VAL)
+		return;
+
+	eff_idx = mt6358_sc_effective_dl_idx(id, base_idx);
+	switch (id) {
+	case AUDIO_ANALOG_VOLUME_HPOUTL:
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+				   RG_AUDHPLGAIN_MASK_SFT,
+				   eff_idx << RG_AUDHPLGAIN_SFT);
+		break;
+	case AUDIO_ANALOG_VOLUME_HPOUTR:
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+				   RG_AUDHPRGAIN_MASK_SFT,
+				   eff_idx << RG_AUDHPRGAIN_SFT);
+		break;
+	case AUDIO_ANALOG_VOLUME_HSOUTL:
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON3,
+				   RG_AUDHSGAIN_MASK_SFT,
+				   eff_idx << RG_AUDHSGAIN_SFT);
+		break;
+	case AUDIO_ANALOG_VOLUME_LINEOUTL:
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
+				   RG_AUDLOLGAIN_MASK_SFT,
+				   eff_idx << RG_AUDLOLGAIN_SFT);
+		break;
+	case AUDIO_ANALOG_VOLUME_LINEOUTR:
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
+				   RG_AUDLORGAIN_MASK_SFT,
+				   eff_idx << RG_AUDLORGAIN_SFT);
+		break;
+	default:
+		break;
+	}
+}
+
+static void mt6358_sc_sync_hw_ul(struct mt6358_priv *priv)
+{
+	int eff_l, eff_r;
+
+	if (!priv || !priv->regmap)
+		return;
+
+	eff_l = mt6358_sc_effective_ul_idx(priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP1]);
+	eff_r = mt6358_sc_effective_ul_idx(priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP2]);
+
+	regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON0,
+			   RG_AUDPREAMPLGAIN_MASK_SFT,
+			   eff_l << RG_AUDPREAMPLGAIN_SFT);
+	regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON1,
+			   RG_AUDPREAMPRGAIN_MASK_SFT,
+			   eff_r << RG_AUDPREAMPRGAIN_SFT);
+}
+
+static ssize_t headphone_gain_show(struct kobject *kobj,
+				   struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d %d\n",
+			 READ_ONCE(sc_hp_gain_l), READ_ONCE(sc_hp_gain_r));
+}
+
+static ssize_t headphone_gain_store(struct kobject *kobj,
+				    struct kobj_attribute *attr,
+				    const char *buf, size_t count)
+{
+	int l = 0, r = 0, parsed;
+
+	parsed = sscanf(buf, "%d %d", &l, &r);
+	if (parsed < 1)
+		return -EINVAL;
+	if (parsed == 1)
+		r = l;
+
+	l = clamp(l, MT6358_SC_GAIN_MIN_DB, MT6358_SC_GAIN_MAX_DB);
+	r = clamp(r, MT6358_SC_GAIN_MIN_DB, MT6358_SC_GAIN_MAX_DB);
+
+	mutex_lock(&mt6358_sc_lock);
+	WRITE_ONCE(sc_hp_gain_l, l);
+	WRITE_ONCE(sc_hp_gain_r, r);
+	if (g_mt6358_sc_priv) {
+		mt6358_sc_sync_hw_dl(g_mt6358_sc_priv, AUDIO_ANALOG_VOLUME_HPOUTL);
+		mt6358_sc_sync_hw_dl(g_mt6358_sc_priv, AUDIO_ANALOG_VOLUME_HPOUTR);
+	}
+	mutex_unlock(&mt6358_sc_lock);
+
+	return count;
+}
+
+static ssize_t speaker_gain_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sc_spk_gain));
+}
+
+static ssize_t speaker_gain_store(struct kobject *kobj,
+				  struct kobj_attribute *attr,
+				  const char *buf, size_t count)
+{
+	int val = 0;
+
+	if (kstrtoint(buf, 10, &val) < 0)
+		return -EINVAL;
+
+	val = clamp(val, MT6358_SC_GAIN_MIN_DB, MT6358_SC_GAIN_MAX_DB);
+
+	mutex_lock(&mt6358_sc_lock);
+	WRITE_ONCE(sc_spk_gain, val);
+	if (g_mt6358_sc_priv) {
+		mt6358_sc_sync_hw_dl(g_mt6358_sc_priv, AUDIO_ANALOG_VOLUME_LINEOUTL);
+		mt6358_sc_sync_hw_dl(g_mt6358_sc_priv, AUDIO_ANALOG_VOLUME_LINEOUTR);
+		mt6358_sc_sync_hw_dl(g_mt6358_sc_priv, AUDIO_ANALOG_VOLUME_HSOUTL);
+	}
+	mutex_unlock(&mt6358_sc_lock);
+
+	return count;
+}
+
+static ssize_t mic_gain_show(struct kobject *kobj,
+			     struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sc_mic_gain));
+}
+
+static ssize_t mic_gain_store(struct kobject *kobj,
+			      struct kobj_attribute *attr,
+			      const char *buf, size_t count)
+{
+	int val = 0;
+
+	if (kstrtoint(buf, 10, &val) < 0)
+		return -EINVAL;
+
+	val = clamp(val, MT6358_SC_GAIN_MIN_DB, MT6358_SC_GAIN_MAX_DB);
+
+	mutex_lock(&mt6358_sc_lock);
+	WRITE_ONCE(sc_mic_gain, val);
+	if (g_mt6358_sc_priv)
+		mt6358_sc_sync_hw_ul(g_mt6358_sc_priv);
+	mutex_unlock(&mt6358_sc_lock);
+
+	return count;
+}
+
+static ssize_t highperf_mode_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sc_highperf_mode) ? 1 : 0);
+}
+
+static ssize_t highperf_mode_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	bool enable = false;
+
+	if (kstrtobool(buf, &enable) < 0)
+		return -EINVAL;
+
+	mutex_lock(&mt6358_sc_lock);
+	WRITE_ONCE(sc_highperf_mode, enable);
+	if (g_mt6358_sc_priv && g_mt6358_sc_priv->regmap) {
+		/* Ensure DAC low-noise mode stays active in high-perf mode */
+		if (enable)
+			regmap_update_bits(g_mt6358_sc_priv->regmap,
+					   MT6358_AUDDEC_ANA_CON9, 0x1, 0x1);
+		if (g_mt6358_sc_priv->ops.adda_dl_gain_control)
+			g_mt6358_sc_priv->ops.adda_dl_gain_control(false);
+	}
+	mutex_unlock(&mt6358_sc_lock);
+
+	return count;
+}
+
+static ssize_t sound_control_version_show(struct kobject *kobj,
+					  struct kobj_attribute *attr,
+					  char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "Sol-SoundControl 1.0 (MT6358/MT6366)\n");
+}
+
+static struct kobj_attribute headphone_gain_attr =
+	__ATTR(headphone_gain, 0664, headphone_gain_show, headphone_gain_store);
+static struct kobj_attribute speaker_gain_attr =
+	__ATTR(speaker_gain, 0664, speaker_gain_show, speaker_gain_store);
+static struct kobj_attribute mic_gain_attr =
+	__ATTR(mic_gain, 0664, mic_gain_show, mic_gain_store);
+static struct kobj_attribute highperf_mode_attr =
+	__ATTR(highperf_mode, 0664, highperf_mode_show, highperf_mode_store);
+static struct kobj_attribute sound_control_version_attr =
+	__ATTR(sound_control_version, 0444, sound_control_version_show, NULL);
+
+static struct attribute *mt6358_sc_attrs[] = {
+	&headphone_gain_attr.attr,
+	&speaker_gain_attr.attr,
+	&mic_gain_attr.attr,
+	&highperf_mode_attr.attr,
+	&sound_control_version_attr.attr,
+	NULL,
+};
+
+static struct attribute_group mt6358_sc_attr_group = {
+	.attrs = mt6358_sc_attrs,
+};
+
+static void mt6358_sound_control_init(struct mt6358_priv *priv)
+{
+	int ret;
+
+	mutex_lock(&mt6358_sc_lock);
+	g_mt6358_sc_priv = priv;
+	if (!mt6358_sc_kobj) {
+		mt6358_sc_kobj = kobject_create_and_add("sound_control", kernel_kobj);
+		if (mt6358_sc_kobj) {
+			ret = sysfs_create_group(mt6358_sc_kobj, &mt6358_sc_attr_group);
+			if (ret) {
+				dev_err(priv->dev, "sound_control sysfs_create_group failed: %d\n", ret);
+				kobject_put(mt6358_sc_kobj);
+				mt6358_sc_kobj = NULL;
+			} else {
+				dev_info(priv->dev, "Sol-SoundControl 1.0 registered at /sys/kernel/sound_control\n");
+			}
+		}
+	}
+	mutex_unlock(&mt6358_sc_lock);
+}
+
+static void mt6358_sound_control_exit(void)
+{
+	mutex_lock(&mt6358_sc_lock);
+	g_mt6358_sc_priv = NULL;
+	if (mt6358_sc_kobj) {
+		sysfs_remove_group(mt6358_sc_kobj, &mt6358_sc_attr_group);
+		kobject_put(mt6358_sc_kobj);
+		mt6358_sc_kobj = NULL;
+	}
+	mutex_unlock(&mt6358_sc_lock);
+}
+
 static void zcd_enable(struct mt6358_priv *priv, bool enable, int device)
 {
 	if (enable) {
@@ -940,25 +1252,32 @@ static void headset_volume_ramp(struct mt6358_priv *priv,
 				int from, int to)
 {
 	int offset = 0, count = 1, reg_idx;
+	int eff_from = from;
+	int eff_to = to;
+	bool ramp_up = (to != DL_GAIN_N_10DB && to != DL_GAIN_N_40DB);
 
-	if (!is_valid_hp_pga_idx(from) || !is_valid_hp_pga_idx(to))
+	if (ramp_up)
+		eff_to = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTL, to);
+	else if (from != DL_GAIN_N_10DB && from != DL_GAIN_N_40DB)
+		eff_from = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTL, from);
+
+	if (!is_valid_hp_pga_idx(eff_from) || !is_valid_hp_pga_idx(eff_to))
 		dev_warn(priv->dev, "%s(), volume index is not valid, from %d, to %d\n",
-			 __func__, from, to);
-
+			 __func__, eff_from, eff_to);
 
 	dev_info(priv->dev, "%s(), from %d, to %d\n",
-		 __func__, from, to);
+		 __func__, eff_from, eff_to);
 
-	if (to > from)
-		offset = to - from;
+	if (eff_to > eff_from)
+		offset = eff_to - eff_from;
 	else
-		offset = from - to;
+		offset = eff_from - eff_to;
 
 	while (offset > 0) {
-		if (to > from)
-			reg_idx = from + count;
+		if (eff_to > eff_from)
+			reg_idx = eff_from + count;
 		else
-			reg_idx = from - count;
+			reg_idx = eff_from - count;
 
 		if (is_valid_hp_pga_idx(reg_idx)) {
 			regmap_update_bits(priv->regmap,
@@ -969,6 +1288,17 @@ static void headset_volume_ramp(struct mt6358_priv *priv,
 		}
 		offset--;
 		count++;
+	}
+
+	if (ramp_up) {
+		int eff_l = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTL,
+						       priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTL]);
+		int eff_r = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTR,
+						       priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTR]);
+		if (is_valid_hp_pga_idx(eff_l) && is_valid_hp_pga_idx(eff_r))
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   DL_GAIN_REG_MASK,
+					   (eff_r << 7) | eff_l);
 	}
 }
 
@@ -1013,37 +1343,43 @@ static int dl_pga_set(struct snd_kcontrol *kcontrol,
 	if (index == (array_size - 1))
 		index = reg_minus_40db;	/* reg idx for -40dB*/
 
-	switch (id) {
-	case AUDIO_ANALOG_VOLUME_HPOUTL:
-		regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-				   RG_AUDHPLGAIN_MASK_SFT,
-				   index << RG_AUDHPLGAIN_SFT);
-		break;
-	case AUDIO_ANALOG_VOLUME_HPOUTR:
-		regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-				   RG_AUDHPRGAIN_MASK_SFT,
-				   index << RG_AUDHPRGAIN_SFT);
-		break;
-	case AUDIO_ANALOG_VOLUME_HSOUTL:
-		regmap_update_bits(priv->regmap, MT6358_ZCD_CON3,
-				   RG_AUDHSGAIN_MASK_SFT,
-				   index << RG_AUDHSGAIN_SFT);
-		break;
-	case AUDIO_ANALOG_VOLUME_LINEOUTL:
-		regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
-				   RG_AUDLOLGAIN_MASK_SFT,
-				   index << RG_AUDLOLGAIN_SFT);
-		break;
-	case AUDIO_ANALOG_VOLUME_LINEOUTR:
-		regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
-				   RG_AUDLORGAIN_MASK_SFT,
-				   index << RG_AUDLORGAIN_SFT);
-		break;
-	default:
-		return 0;
-	}
-
+	mutex_lock(&mt6358_sc_lock);
 	priv->ana_gain[id] = index;
+	{
+		int hw_idx = mt6358_sc_effective_dl_idx(id, index);
+
+		switch (id) {
+		case AUDIO_ANALOG_VOLUME_HPOUTL:
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   RG_AUDHPLGAIN_MASK_SFT,
+					   hw_idx << RG_AUDHPLGAIN_SFT);
+			break;
+		case AUDIO_ANALOG_VOLUME_HPOUTR:
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   RG_AUDHPRGAIN_MASK_SFT,
+					   hw_idx << RG_AUDHPRGAIN_SFT);
+			break;
+		case AUDIO_ANALOG_VOLUME_HSOUTL:
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON3,
+					   RG_AUDHSGAIN_MASK_SFT,
+					   hw_idx << RG_AUDHSGAIN_SFT);
+			break;
+		case AUDIO_ANALOG_VOLUME_LINEOUTL:
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
+					   RG_AUDLOLGAIN_MASK_SFT,
+					   hw_idx << RG_AUDLOLGAIN_SFT);
+			break;
+		case AUDIO_ANALOG_VOLUME_LINEOUTR:
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
+					   RG_AUDLORGAIN_MASK_SFT,
+					   hw_idx << RG_AUDLORGAIN_SFT);
+			break;
+		default:
+			mutex_unlock(&mt6358_sc_lock);
+			return 0;
+		}
+	}
+	mutex_unlock(&mt6358_sc_lock);
 	return 0;
 }
 
@@ -1109,22 +1445,28 @@ static int ul_pga_set(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
-	switch (id) {
-	case AUDIO_ANALOG_VOLUME_MICAMP1:
-		regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON0,
-				   RG_AUDPREAMPLGAIN_MASK_SFT,
-				   index << RG_AUDPREAMPLGAIN_SFT);
-		break;
-	case AUDIO_ANALOG_VOLUME_MICAMP2:
-		regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON1,
-				   RG_AUDPREAMPRGAIN_MASK_SFT,
-				   index << RG_AUDPREAMPRGAIN_SFT);
-		break;
-	default:
-		return 0;
-	}
-
+	mutex_lock(&mt6358_sc_lock);
 	priv->ana_gain[id] = index;
+	{
+		int hw_idx = mt6358_sc_effective_ul_idx(index);
+
+		switch (id) {
+		case AUDIO_ANALOG_VOLUME_MICAMP1:
+			regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON0,
+					   RG_AUDPREAMPLGAIN_MASK_SFT,
+					   hw_idx << RG_AUDPREAMPLGAIN_SFT);
+			break;
+		case AUDIO_ANALOG_VOLUME_MICAMP2:
+			regmap_update_bits(priv->regmap, MT6358_AUDENC_ANA_CON1,
+					   RG_AUDPREAMPRGAIN_MASK_SFT,
+					   hw_idx << RG_AUDPREAMPRGAIN_SFT);
+			break;
+		default:
+			mutex_unlock(&mt6358_sc_lock);
+			return 0;
+		}
+	}
+	mutex_unlock(&mt6358_sc_lock);
 	return 0;
 }
 
@@ -1554,9 +1896,11 @@ static void enable_lo_buffer(struct mt6358_priv *priv, bool enable)
 
 static void set_speaker_gain(struct mt6358_priv *priv, int spk_gain)
 {
-	dev_info(priv->dev, "%s(), spk_gain = %d\n", __func__, spk_gain);
+	int eff_gain = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_LINEOUTL, spk_gain);
+
+	dev_info(priv->dev, "%s(), spk_gain = %d (eff=%d)\n", __func__, spk_gain, eff_gain);
 	regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
-			DL_GAIN_REG_MASK, (spk_gain << 7) | spk_gain);
+			DL_GAIN_REG_MASK, (eff_gain << 7) | eff_gain);
 }
 
 static int mtk_hp_enable(struct mt6358_priv *priv)
@@ -1940,7 +2284,8 @@ static int mtk_hp_spk_enable(struct mt6358_priv *priv)
 
 	/* Set HS gain to normal gain step by step */
 	regmap_write(priv->regmap, MT6358_ZCD_CON3,
-		     priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]);
+		     mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HSOUTL,
+						priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]));
 
 	/* Switch HPL MUX to Line-out */
 	regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON0,
@@ -2263,7 +2608,8 @@ static int mtk_hp_dual_spk_enable(struct mt6358_priv *priv)
 
 	/* Set HS gain to normal gain step by step */
 	regmap_write(priv->regmap, MT6358_ZCD_CON3,
-		     priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]);
+		     mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HSOUTL,
+						priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]));
 
 	/* Switch HPL MUX to Line-out */
 	regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON0,
@@ -2866,7 +3212,8 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 
 		/* Set HS gain to normal gain step by step */
 		regmap_write(priv->regmap, MT6358_ZCD_CON3,
-			     priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]);
+			     mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HSOUTL,
+							priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]));
 
 		/* Enable AUD_CLK */
 		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON13,
@@ -3167,8 +3514,8 @@ static int mt6358_amic_enable(struct mt6358_priv *priv)
 	unsigned int mic_type = priv->mux_select[MUX_MIC_TYPE];
 	unsigned int mux_pga_l = priv->mux_select[MUX_PGA_L];
 	unsigned int mux_pga_r = priv->mux_select[MUX_PGA_R];
-	int mic_gain_l = priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP1];
-	int mic_gain_r = priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP2];
+	int mic_gain_l = mt6358_sc_effective_ul_idx(priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP1]);
+	int mic_gain_r = mt6358_sc_effective_ul_idx(priv->ana_gain[AUDIO_ANALOG_VOLUME_MICAMP2]);
 	unsigned int reg_value = 0, rc_1 = 0, rc_2 = 0;
 
 	dev_info(priv->dev, "%s(), mux, mic %u, pga l %u, pga r %u, mic_gain l %d, r %d\n",
@@ -8224,6 +8571,8 @@ static int mt6358_platform_driver_probe(struct platform_device *pdev)
 	dev_info(priv->dev, "%s(), dev name %s\n",
 		 __func__, dev_name(&pdev->dev));
 
+	mt6358_sound_control_init(priv);
+
 	return snd_soc_register_component(&pdev->dev,
 				      &mt6358_soc_component_driver,
 				      mt6358_dai_driver,
@@ -8239,6 +8588,7 @@ static int mt6358_platform_driver_remove(struct platform_device *pdev)
 
 	debugfs_remove(priv->debugfs);
 #endif
+	mt6358_sound_control_exit();
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }

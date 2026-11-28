@@ -7,6 +7,7 @@
  */
 
 #include "mt6781-afe-common.h"
+#include "../../codecs/mt6358.h"
 #include <linux/pm_runtime.h>
 
 #include "../common/mtk-sp-afe-external.h"
@@ -217,7 +218,9 @@ int mt6781_adda_dl_gain_control(bool mute)
 	if (mute)
 		dl_2_gain_ctl = MTK_AFE_ADDA_DL_GAIN_MUTE;
 	else
-		dl_2_gain_ctl = MTK_AFE_ADDA_DL_GAIN_NORMAL;
+		dl_2_gain_ctl = mt6358_sound_control_is_highperf() ?
+			MTK_AFE_ADDA_DL_GAIN_HIGHPERF :
+			MTK_AFE_ADDA_DL_GAIN_NORMAL;
 
 	regmap_update_bits(local_afe->regmap,
 			   AFE_ADDA_DL_SRC2_CON1,

@@ -10,6 +10,7 @@
 #include <linux/delay.h>
 #include "mt6781-afe-clk.h"
 #include "mt6781-afe-common.h"
+#include "../../codecs/mt6358.h"
 #include "mt6781-afe-gpio.h"
 #include "mt6781-interconnection.h"
 
@@ -993,7 +994,9 @@ static int mtk_dai_adda_hw_params(struct snd_pcm_substream *substream,
 			dl_src2_con0 |= 0x01 << DL_2_VOICE_MODE_CTL_PRE_SFT;
 
 		/* SA suggest apply -0.3db to audio/speech path */
-		dl_src2_con1 = MTK_AFE_ADDA_DL_GAIN_NORMAL <<
+		dl_src2_con1 = (mt6358_sound_control_is_highperf() ?
+			MTK_AFE_ADDA_DL_GAIN_HIGHPERF :
+			MTK_AFE_ADDA_DL_GAIN_NORMAL) <<
 			       DL_2_GAIN_CTL_PRE_SFT;
 
 		/* turn on down-link gain */

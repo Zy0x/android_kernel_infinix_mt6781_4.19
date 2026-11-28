@@ -3097,6 +3097,8 @@ struct mt6358_codec_ops {
 int mt6358_set_codec_ops(struct snd_soc_component *cmpnt,
 			 struct mt6358_codec_ops *ops);
 
+bool mt6358_sound_control_is_highperf(void);
+
 int mt6358_set_mtkaif_protocol(struct snd_soc_component *cmpnt,
 			       int mtkaif_protocol);
 
