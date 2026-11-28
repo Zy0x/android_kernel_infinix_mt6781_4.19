@@ -355,12 +355,14 @@ hyper_check:
 		int uisoc = battery_get_uisoc();
 		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 47);
 
-		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER &&
-		    (uisoc < 96 || battery_get_bat_voltage() < 4320)) {
-			/* Hold maximum RT9471 switching charge speed through 0%-95% */
+		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
+			/* Keep AICR=3000mA across 0%-100% so VSYS has full headroom during
+			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
+			 */
 			if (pdata->input_current_limit < 3000000)
 				pdata->input_current_limit = 3000000;
-			if (pdata->charging_current_limit < 3200000)
+			if ((uisoc < 96 || battery_get_bat_voltage() < 4320) &&
+			    pdata->charging_current_limit < 3200000)
 				pdata->charging_current_limit = 3200000;
 		}
 
