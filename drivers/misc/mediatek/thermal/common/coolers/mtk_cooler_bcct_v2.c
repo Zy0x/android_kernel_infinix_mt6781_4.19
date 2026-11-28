@@ -23,6 +23,7 @@
 #include <mt-plat/v1/charger_type.h>
 #include <mt-plat/v1/mtk_charger.h>
 #include <mt-plat/v1/mtk_battery.h>
+extern bool g_lynx_hyper_charge;
 #else
 #include <tmp_battery.h>
 #include <charging.h>
@@ -370,12 +371,17 @@ static void chrlmt_set_limit_handler(struct work_struct *work)
 				((chrlmt_bat_chr_curr_limit != -1) ?
 				chrlmt_bat_chr_curr_limit * 1000 : -1));
 
-		/* High Voltage (Vbus) control*/
-		if (chrlmt_bat_chr_curr_limit == 0)
+		/* High Voltage (Vbus) control: avoid permanent hv:0 deadlock when abcct
+		 * recovers from 0 to a positive limit (e.g. 7000 mA) instead of -1, and
+		 * keep HV enabled under Lynx Hyper Charge below the 49C safety ceiling.
+		 */
+		if (chrlmt_bat_chr_curr_limit == 0 &&
+		    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
 			charger_manager_enable_high_voltage_charging(
 						pthermal_consumer, false);
 
-		if (chrlmt_bat_chr_curr_limit == -1)
+		if (chrlmt_bat_chr_curr_limit == -1 ||
+		    chrlmt_bat_chr_curr_limit >= 1500)
 			charger_manager_enable_high_voltage_charging(
 						pthermal_consumer, true);
 

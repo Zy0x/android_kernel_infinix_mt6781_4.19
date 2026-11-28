@@ -1807,6 +1807,30 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 			info->chg1_consumer, MAIN_CHARGER, false);
 	charger_dev_set_input_current(info->chg1_dev,500000);
 	charger_dev_plug_in(info->chg1_dev);
+	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge &&
+	    !lynx_is_bypass_effective()) {
+		struct list_head *pos = NULL;
+		struct charger_consumer *ptr = NULL;
+
+		mutex_lock(&consumer_mutex);
+		list_for_each(pos, &consumer_head) {
+			ptr = container_of(pos, struct charger_consumer, list);
+			ptr->hv_charging_disabled = false;
+		}
+		info->enable_hv_charging = true;
+		mutex_unlock(&consumer_mutex);
+
+		if (info->chg1_data.thermal_input_current_limit >= 0 &&
+		    info->chg1_data.thermal_input_current_limit < 3000000)
+			info->chg1_data.thermal_input_current_limit = -1;
+		if (info->chg1_data.thermal_charging_current_limit >= 0 &&
+		    info->chg1_data.thermal_charging_current_limit < 3000000)
+			info->chg1_data.thermal_charging_current_limit = -1;
+		if (info->dvchg1_data.thermal_input_current_limit >= 0 &&
+		    info->dvchg1_data.thermal_input_current_limit < 3000000)
+			info->dvchg1_data.thermal_input_current_limit = -1;
+		lynx_dv2_rearm();
+	}
 	return 0;
 }
 

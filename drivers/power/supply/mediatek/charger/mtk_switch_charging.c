@@ -353,17 +353,24 @@ hyper_check:
 	{
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
-		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 47);
+		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 49);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
-			/* Keep AICR=3000mA across 0%-100% so VSYS has full headroom during
+			u32 target_aicr = (bat_t >= 47) ? 2200000U : 3000000U;
+			u32 target_ichg = (bat_t >= 47) ? 2200000U : 3200000U;
+			/* Keep AICR=3000mA (<47C) across 0%-100% so VSYS has full headroom during
 			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
 			 */
-			if (pdata->input_current_limit < 3000000)
-				pdata->input_current_limit = 3000000;
-			if ((uisoc < 96 || battery_get_bat_voltage() < 4320) &&
-			    pdata->charging_current_limit < 3200000)
-				pdata->charging_current_limit = 3200000;
+			if (pdata->input_current_limit < target_aicr)
+				pdata->input_current_limit = target_aicr;
+			else if (bat_t >= 47 && pdata->input_current_limit > target_aicr)
+				pdata->input_current_limit = target_aicr;
+			if (uisoc < 96 || battery_get_bat_voltage() < 4320) {
+				if (bat_t >= 47)
+					pdata->charging_current_limit = min_t(u32, pdata->charging_current_limit, target_ichg);
+				else if (pdata->charging_current_limit < target_ichg)
+					pdata->charging_current_limit = target_ichg;
+			}
 		}
 
 		if (!hyper_unthrottle) {

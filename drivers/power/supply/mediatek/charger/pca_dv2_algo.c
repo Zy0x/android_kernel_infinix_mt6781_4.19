@@ -905,7 +905,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 	mutex_lock(&data->ext_lock);
 	{
 		int bat_t = battery_get_bat_temperature();
-		bool unthrottle = g_lynx_hyper_charge && (bat_t < 47);
+		bool unthrottle = g_lynx_hyper_charge && (bat_t < 49);
 
 		if (!unthrottle && data->thermal_throttling >= 0)
 			ita = min_t(u32, ita, data->thermal_throttling);
@@ -927,6 +927,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 		u32 cur_soc = 0;
 		int uisoc = battery_get_uisoc();
 		int real_soc = battery_get_soc();
+		int bat_t = battery_get_bat_temperature();
 
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
@@ -936,18 +937,29 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 		/*
-		 * 2-Stage Sustained Hyper Charge Ladder (R1.082):
-		 * - 0% - 95%: Sustained 2750mA ITA (~5.3-5.5A IBAT / ~23-25W continuous)
-		 *   safely under battery pack BMS 5.8-6.0A OCCP / VTA 10.0V OVP trip wall.
-		 *   Soft-steps to 2500mA if VTA >= 9850mV to prevent VBATOVP/VOUTOVP spikes.
-		 * - 96% - 100%: True-voltage-gated tapering (only when VBAT >= 4320mV)
-		 *   and full-saturation hand-off to RT9471 CV 4450mV / IEOC 200mA.
+		 * Smart Thermal-Proportional 2:1 Direct Charge Ladder (R1.095):
+		 * Keeps 97%-efficient RT9759 Direct Charge Pump running continuously without
+		 * slamming into the thermal abort wall and falling back to hot 5V buck:
+		 * - < 43C: 2750mA ITA (~5.1-5.4A IBAT, soft-step 2500mA near 9.85V/4.42V)
+		 * - 43-44C: 2400mA ITA (~4.4-4.6A IBAT, fast warm cruise)
+		 * - 45-46C: 1950mA ITA (~3.6-3.8A IBAT, cool thermal equilibrium)
+		 * - 47-48C: 1400mA ITA (~2.5-2.7A IBAT, gentle cool-down without DV2 abort)
+		 * - 96% - 100%: True-voltage-gated tapering -> RT9471 4450mV CV / IEOC 200mA.
 		 */
 		{
 			int vbat_true = battery_get_bat_voltage();
 
 			if (cur_soc < 96) {
 				u32 safe_ita = (data->vta_setting >= 9850 || vbat_true >= 4420) ? 2500U : 2750U;
+				u32 therm_ita = 2750U;
+
+				if (bat_t >= 47)
+					therm_ita = 1400U;
+				else if (bat_t >= 45)
+					therm_ita = 1950U;
+				else if (bat_t >= 43)
+					therm_ita = 2400U;
+				safe_ita = min_t(u32, safe_ita, therm_ita);
 				ita = min_t(u32, ita, safe_ita);
 			} else if ((cur_soc >= 100 && vbat_true >= 4425) ||
 				   (cur_soc >= 99 && vbat_true >= 4430 &&
@@ -3138,8 +3150,8 @@ static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 	int eff_very_hot = tdata->temp_level_def[DV2_THERMAL_VERY_HOT];
 
 	if (g_lynx_hyper_charge && strcmp(tdata->name, "tbat") == 0 &&
-	    eff_very_hot < 48)
-		eff_very_hot = 48;
+	    eff_very_hot < 49)
+		eff_very_hot = 49;
 
 	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
@@ -3884,7 +3896,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 		int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
-		    bat_t < 45 &&
+		    bat_t < 46 &&
 		    ((soc_ret == 0 && cur_soc < 95) ||
 		     (vbat_ret == 0 && vbat_mv < 4450))) {
 			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
