@@ -4387,8 +4387,19 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 	union bpf_attr attr;
 	int err;
 
-	if (sysctl_unprivileged_bpf_disabled && !bpf_capable())
-		return -EPERM;
+	if (sysctl_unprivileged_bpf_disabled && !bpf_capable()) {
+		switch (cmd) {
+		case BPF_OBJ_GET:
+		case BPF_MAP_LOOKUP_ELEM:
+		case BPF_MAP_UPDATE_ELEM:
+		case BPF_MAP_DELETE_ELEM:
+		case BPF_MAP_GET_NEXT_KEY:
+		case BPF_OBJ_GET_INFO_BY_FD:
+			break;
+		default:
+			return -EPERM;
+		}
+	}
 
 	err = bpf_check_uarg_tail_zero(uattr, sizeof(attr), size);
 	if (err)

@@ -1034,9 +1034,9 @@ static int sugov_init(struct cpufreq_policy *policy)
 		goto stop_kthread;
 	}
 
-	/* 120Hz frame-hold hysteresis: fast ramp-up (500us), hold >= 1 frame (10ms) before downclock */
-	tunables->up_rate_limit_us = 500;
-	tunables->down_rate_limit_us = 10000;
+	/* Balanced default: 1ms ramp-up for instant burst/cold-boot, 4ms decay to avoid idle clock hang */
+	tunables->up_rate_limit_us = 1000;
+	tunables->down_rate_limit_us = 4000;
 
 	policy->governor_data = sg_policy;
 	sg_policy->tunables = tunables;
