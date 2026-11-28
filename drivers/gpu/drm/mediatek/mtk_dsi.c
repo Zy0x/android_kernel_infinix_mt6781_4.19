@@ -48,6 +48,12 @@
 /* ********* end Panel Master *********** */
 
 #include <asm/arch_timer.h>
+#include <linux/init.h>
+#include <linux/workqueue.h>
+#include <mt-plat/mtk_boot_common.h>
+#ifdef CONFIG_LEDS_MTK_PWM
+#include "../../misc/mediatek/leds/leds-mtk-pwm.h"
+#endif
 /* ********** bridge ic ***************** */
 #ifdef CONFIG_MTK_MT6382_BDG
 #include "mtk_disp_bdg.h"
@@ -3363,6 +3369,35 @@ static void mtk_dsi_encoder_mode_set(struct drm_encoder *encoder,
 		mtk_dsi_mode_set(dsi->slave_dsi, adjusted);
 }
 
+#ifdef CONFIG_LEDS_MTK_PWM
+#define KPOC_BACKLIGHT_LEVEL	1200	/* ~29% on 12-bit (0..4095) */
+#define KPOC_BACKLIGHT_ON_MS	150	/* Wait for clean minui first-frame flip */
+
+static atomic_t kpoc_disp_on = ATOMIC_INIT(0);
+
+static bool mtk_dsi_is_kpoc_boot(void)
+{
+	enum boot_mode_t mode = get_boot_mode();
+
+	if (mode == KERNEL_POWER_OFF_CHARGING_BOOT ||
+	    mode == LOW_POWER_OFF_CHARGING_BOOT)
+		return true;
+	if (saved_command_line &&
+	    strstr(saved_command_line, "androidboot.mode=charger"))
+		return true;
+	return false;
+}
+
+static void mtk_dsi_kpoc_bl_work_fn(struct work_struct *work)
+{
+	if (atomic_read(&kpoc_disp_on)) {
+		DDPINFO("kpoc: lcd-backlight ON (%d)\n", KPOC_BACKLIGHT_LEVEL);
+		mt_leds_brightness_set("lcd-backlight", KPOC_BACKLIGHT_LEVEL);
+	}
+}
+static DECLARE_DELAYED_WORK(kpoc_bl_work, mtk_dsi_kpoc_bl_work_fn);
+#endif
+
 static void mtk_dsi_encoder_disable(struct drm_encoder *encoder)
 {
 	struct mtk_dsi *dsi = encoder_to_dsi(encoder);
@@ -3374,6 +3409,14 @@ static void mtk_dsi_encoder_disable(struct drm_encoder *encoder)
 
 	DDPINFO("%s\n", __func__);
 	mtk_drm_idlemgr_kick(__func__, crtc, 0);
+#ifdef CONFIG_LEDS_MTK_PWM
+	if (index == 0 && mtk_dsi_is_kpoc_boot()) {
+		atomic_set(&kpoc_disp_on, 0);
+		cancel_delayed_work_sync(&kpoc_bl_work);
+		mt_leds_brightness_set("lcd-backlight", 0);
+		msleep(16);
+	}
+#endif
 	mtk_output_dsi_disable(dsi, false);
 #ifdef CONFIG_MTK_MT6382_BDG
 	bdg_common_deinit(DISP_BDG_DSI0, NULL);
@@ -3414,7 +3457,24 @@ static void mtk_dsi_encoder_enable(struct drm_encoder *encoder)
 	mtk_output_bdg_enable(dsi, false);
 #endif
 
+#ifdef CONFIG_LEDS_MTK_PWM
+	if (index == 0 && mtk_dsi_is_kpoc_boot()) {
+		/* Keep backlight OFF while panel bias/reset/init executes */
+		atomic_set(&kpoc_disp_on, 0);
+		cancel_delayed_work_sync(&kpoc_bl_work);
+		mt_leds_brightness_set("lcd-backlight", 0);
+	}
+#endif
+
 	mtk_output_dsi_enable(dsi, false);
+
+#ifdef CONFIG_LEDS_MTK_PWM
+	if (index == 0 && mtk_dsi_is_kpoc_boot() && dsi->output_en) {
+		atomic_set(&kpoc_disp_on, 1);
+		schedule_delayed_work(&kpoc_bl_work,
+			msecs_to_jiffies(KPOC_BACKLIGHT_ON_MS));
+	}
+#endif
 
 	CRTC_MMP_EVENT_END(index, dsi_resume,
 			(unsigned long)dsi->output_en, 0);

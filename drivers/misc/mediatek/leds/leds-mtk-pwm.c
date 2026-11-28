@@ -62,6 +62,7 @@ struct mtk_led_data {
 	struct led_conf_info	conf;
 	int last_level;
 	int brightness;
+	bool hw_pwm_off;
 	struct led_pwm_info info;
 	struct mtk_leds_info	*parent;
 	struct led_debug_info debug;
@@ -134,11 +135,24 @@ static void __led_pwm_set(struct led_pwm_info *led_info)
 
 	mutex_lock(&leds_mutex);
 
-	pwm_config(led_info->pwm, new_duty, led_info->config.pwm_period_ns);
-	if (new_duty == 0)
+	if (new_duty == 0) {
+		/*
+		 * At cold boot (notably KPOC / offline charging), LK leaves
+		 * DISP_PWM_EN=1 in hardware while Linux pwm->state.enabled starts
+		 * false. Calling pwm_disable() directly is a no-op in
+		 * pwm_apply_state(), keeping the backlight continuously ON.
+		 * Program 0% duty first, then prime once with pwm_enable() if
+		 * Linux thinks it is disabled so pwm_disable() clears DISP_PWM_EN
+		 * and powers off pwm_src with balanced CCF clock refcounts.
+		 */
+		pwm_config(led_info->pwm, 0, led_info->config.pwm_period_ns);
+		if (!pwm_is_enabled(led_info->pwm))
+			pwm_enable(led_info->pwm);
 		pwm_disable(led_info->pwm);
-	else
+	} else {
+		pwm_config(led_info->pwm, new_duty, led_info->config.pwm_period_ns);
 		pwm_enable(led_info->pwm);
+	}
 
 	mutex_unlock(&leds_mutex);
 }
@@ -150,7 +164,8 @@ static int led_level_pwm_set(struct mtk_led_data *led_dat,
 	unsigned long long duty;
 
 	brightness = min(brightness, led_dat->conf.max_level);
-	if (brightness == led_dat->conf.level)
+	if (brightness == led_dat->conf.level &&
+	    (brightness != 0 || led_dat->hw_pwm_off))
 		return 0;
 
 	led_dat->conf.level = brightness;
@@ -165,6 +180,7 @@ static int led_level_pwm_set(struct mtk_led_data *led_dat,
 	led_dat->info.duty = duty;
 
 	__led_pwm_set(&led_dat->info);
+	led_dat->hw_pwm_off = (brightness == 0);
 
 	return 0;
 }
@@ -174,6 +190,8 @@ int mt_leds_brightness_set(char *name, int level)
 	struct mtk_led_data *led_dat;
 	int index;
 
+	if (!leds_info)
+		return -1;
 	index = getLedDespIndex(name);
 	if (index < 0) {
 		pr_notice("can not find leds by led_desp %s", name);
@@ -183,6 +201,10 @@ int mt_leds_brightness_set(char *name, int level)
 		struct mtk_led_data, desp);
 	led_level_pwm_set(led_dat, level);
 	led_dat->conf.level = level;
+	if (level == 0 || led_dat->conf.cdev.brightness == 0) {
+		led_dat->brightness = level;
+		led_dat->conf.cdev.brightness = level;
+	}
 
 	return 0;
 }
@@ -213,7 +235,8 @@ static int led_level_set(struct led_classdev *led_cdev,
 	struct mtk_led_data *led_dat =
 		container_of(led_conf, struct mtk_led_data, conf);
 
-	if (led_dat->brightness == brightness)
+	if (led_dat->brightness == brightness &&
+	    (brightness != 0 || led_dat->hw_pwm_off))
 		return 0;
 
 	led_dat->brightness = brightness;
@@ -288,6 +311,7 @@ static int led_data_init(struct device *dev, struct mtk_led_data *s_led)
 	s_led->brightness = 0;
 	s_led->conf.level = 0;
 	s_led->last_level = 0;
+	s_led->hw_pwm_off = false;
 	ret = devm_led_classdev_register(dev, &(s_led->conf.cdev));
 	if (ret < 0) {
 		pr_notice("led class register fail!");
