@@ -3371,21 +3371,49 @@ static void mtk_dsi_encoder_mode_set(struct drm_encoder *encoder,
 
 #ifdef CONFIG_LEDS_MTK_PWM
 #define KPOC_BACKLIGHT_LEVEL	1200	/* ~29% on 12-bit (0..4095) */
-#define KPOC_BACKLIGHT_ON_MS	150	/* Wait for clean minui first-frame flip */
+#define KPOC_BACKLIGHT_ON_MS	180	/* Wait for clean minui first-frame flip */
+
+struct mtk_dsi_tag_bootmode {
+	u32 size;
+	u32 tag;
+	u32 bootmode;
+	u32 boottype;
+};
 
 static atomic_t kpoc_disp_on = ATOMIC_INIT(0);
 
 static bool mtk_dsi_is_kpoc_boot(void)
 {
-	enum boot_mode_t mode = get_boot_mode();
+	static int cached = -1;
+	struct device_node *np;
+	const struct mtk_dsi_tag_bootmode *tag;
+	u32 mode = 0;
+	int len = 0;
+
+	if (cached >= 0)
+		return cached > 0;
+
+	np = of_find_node_by_path("/chosen");
+	if (!np)
+		np = of_find_node_by_path("/chosen@0");
+	if (np) {
+		tag = of_get_property(np, "atag,boot", &len);
+		if (tag && len >= (int)sizeof(*tag))
+			mode = tag->bootmode;
+		of_node_put(np);
+	}
 
 	if (mode == KERNEL_POWER_OFF_CHARGING_BOOT ||
-	    mode == LOW_POWER_OFF_CHARGING_BOOT)
-		return true;
-	if (saved_command_line &&
-	    strstr(saved_command_line, "androidboot.mode=charger"))
-		return true;
-	return false;
+	    mode == LOW_POWER_OFF_CHARGING_BOOT ||
+	    (saved_command_line &&
+	     strstr(saved_command_line, "androidboot.mode=charger")))
+		cached = 1;
+	else
+		cached = 0;
+
+	pr_info("[mtk_dsi] kpoc_detect: bootmode=0x%x kpoc=%d\n",
+		mode, cached);
+	return cached > 0;
 }
 
 static void mtk_dsi_kpoc_bl_work_fn(struct work_struct *work)
@@ -3414,7 +3442,7 @@ static void mtk_dsi_encoder_disable(struct drm_encoder *encoder)
 		atomic_set(&kpoc_disp_on, 0);
 		cancel_delayed_work_sync(&kpoc_bl_work);
 		mt_leds_brightness_set("lcd-backlight", 0);
-		msleep(16);
+		msleep(25);
 	}
 #endif
 	mtk_output_dsi_disable(dsi, false);
