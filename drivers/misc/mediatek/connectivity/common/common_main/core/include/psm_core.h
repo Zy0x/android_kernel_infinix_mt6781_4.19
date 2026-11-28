@@ -60,7 +60,7 @@
 #define PSM_HANDLING 127
 
 #define STP_PSM_WMT_PS_TASK_HANDLING_TIME  30	/* 20 milli-seconds */
-#define STP_PSM_IDLE_TIME_SLEEP           30	/* temporary for stress testing */
+#define STP_PSM_IDLE_TIME_SLEEP           100	/* prevent mid-stream BTIF deep-idle thrashing on A2DP/HFP */
 #define STP_PSM_IDLE_TIME_SLEEP_1000           1000	/* for high speed transmission e.g. BT OPP*/
 #define STP_PSM_SDIO_IDLE_TIME_SLEEP           100	/* temporary for SDIO stress testing */
 #define STP_PSM_WAIT_EVENT_TIMEOUT        18500 /* set same as MAX_FUNC_ON_TIME */
@@ -228,7 +228,7 @@ typedef struct stp_psm_opid_record {
 INT32 stp_psm_disable_by_tx_rx_density(MTKSTP_PSM_T *stp_psm, INT32 dir);
 #else
 #define SAMPLE_DURATION 1	/*1 second */
-#define RTX_SPEED_THRESHOLD     50000	/*50KB/s */
+#define RTX_SPEED_THRESHOLD     16000	/* 16KB/s (~128kbps): covers SBC/AAC/aptX/LDAC A2DP & wideband HFP */
 INT32 stp_psm_disable_by_tx_rx_density(MTKSTP_PSM_T *stp_psm, INT32 dir, INT32 length);
 #endif
 

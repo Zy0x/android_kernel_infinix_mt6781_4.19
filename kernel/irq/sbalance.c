@@ -96,6 +96,10 @@ static const char * const protected_irq_names[] = {
 	"msdc",
 	"mmc",
 	"ufshcd",
+	"btif",
+	"btcvsd",
+	"conn_log",
+	"wlan0",
 	NULL,
 };
 
