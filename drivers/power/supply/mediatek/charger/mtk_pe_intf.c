@@ -11,6 +11,7 @@
 
 #include <upmu_common.h>
 #include "mtk_charger_intf.h"
+#include "lynx_power.h"
 #include "mtk_charger_init.h"
 
 /* Unit of the following functions are uV, uA */
@@ -406,6 +407,7 @@ int mtk_pe_check_charger(struct charger_manager *pinfo)
 	 * SOC is not in range
 	 */
 	if (!pe->to_check_chr_type ||
+	    dcp_get_ta_status() ||
 	    mt_get_charger_type() != STANDARD_CHARGER ||
 	    pinfo->data.ta_start_battery_soc > battery_get_soc() ||
 	    pinfo->data.ta_stop_battery_soc <= battery_get_soc())

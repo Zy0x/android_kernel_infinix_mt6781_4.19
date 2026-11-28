@@ -667,6 +667,12 @@ static int battery_get_property(struct power_supply *psy,
 				val->intval = 0;
 				gm.fixed_uisoc = 0xffff;
 			}
+		} else if (mt_get_charger_type() != CHARGER_UNKNOWN &&
+			   lynx_is_full_bypass_active() &&
+			   gm.ui_soc >= 98 && battery_get_bat_voltage() >= 4350) {
+			gm.ui_soc = 100;
+			data->BAT_CAPACITY = 100;
+			val->intval = 100;
 		} else
 			val->intval = battery_get_soc();
 
@@ -1589,6 +1595,10 @@ static ssize_t store_Battery_Temperature(
 				temp);
 			return size;
 		}
+
+		/* Prevent legacy userspace fixed-25C spoof from corrupting ZCV tables */
+		if (temp == 25)
+			temp = 0xffff;
 
 		gm.fixed_bat_tmp = temp;
 		if (gm.fixed_bat_tmp == 0xffff)
@@ -4347,28 +4357,32 @@ static int battery_callback(
 	switch (event) {
 	case CHARGER_NOTIFY_EOC:
 		{
-			/*
-				CHARGING FULL
-				calc recharging time
-			*/
-			//notify_fg_chr_full();
+			notify_fg_chr_full();
+			if (lynx_is_full_bypass_active()) {
+				gm.ui_soc = 100;
+				battery_main.BAT_CAPACITY = 100;
+			}
 			battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_FULL;
 			battery_update(&battery_main);
 		}
 		break;
 	case CHARGER_NOTIFY_START_CHARGING:
 		{
-/* START CHARGING */
-			//fg_sw_bat_cycle_accu();
-
-			battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_CHARGING;
+			fg_sw_bat_cycle_accu();
+			if (mt_get_charger_type() == CHARGER_UNKNOWN)
+				battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_DISCHARGING;
+			else if (lynx_is_bypass_effective())
+				battery_main.BAT_STATUS = lynx_is_full_bypass_active()
+					? POWER_SUPPLY_STATUS_FULL
+					: POWER_SUPPLY_STATUS_NOT_CHARGING;
+			else
+				battery_main.BAT_STATUS = POWER_SUPPLY_STATUS_CHARGING;
 			battery_update(&battery_main);
 		}
 		break;
 	case CHARGER_NOTIFY_STOP_CHARGING:
 		{
-/* STOP CHARGING */
-			//fg_sw_bat_cycle_accu();
+			fg_sw_bat_cycle_accu();
 			battery_main.BAT_STATUS =
 			POWER_SUPPLY_STATUS_DISCHARGING;
 			battery_update(&battery_main);

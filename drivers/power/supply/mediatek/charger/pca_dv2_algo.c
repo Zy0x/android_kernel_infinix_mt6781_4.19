@@ -837,11 +837,11 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	 */
 	if (data->state == DV2_ALGO_CC_CV)
 		ircmp = min(data->vbat_ircmp, ircmp);
-	/* Dynamic Turbo IR Headroom: +20mV clamp (4470+20=4490mV, safe margin under 4550mV HW OVP) for 0-95%, pure CV at 96-100% */
+	/* Dynamic Turbo IR Headroom: +25mV clamp for 0-95%, pure CV at 96-100% */
 	if (g_lynx_hyper_charge) {
 		int uisoc = battery_get_uisoc();
 		if (uisoc > 0 && uisoc < 96)
-			desc->ircmp_vclamp = 20;
+			desc->ircmp_vclamp = 25;
 		else
 			desc->ircmp_vclamp = 0;
 	}
@@ -936,23 +936,37 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 		/*
-		 * 2-Stage Precision Turbo Hyper Charge Ladder (R1.037):
-		 * - 0% - 95%: Full Unthrottled Direct Charge Pump (up to 3000mA ITA / ~5.7A IBAT)
-		 * - 96% - 100%: Protective Tapering & CV Saturation -> Clean EOC AutoCut
+		 * 2-Stage Sustained Hyper Charge Ladder (R1.082):
+		 * - 0% - 95%: Sustained 2750mA ITA (~5.3-5.5A IBAT / ~23-25W continuous)
+		 *   safely under battery pack BMS 5.8-6.0A OCCP / VTA 10.0V OVP trip wall.
+		 *   Soft-steps to 2500mA if VTA >= 9850mV to prevent VBATOVP/VOUTOVP spikes.
+		 * - 96% - 100%: True-voltage-gated tapering (only when VBAT >= 4320mV)
+		 *   and full-saturation hand-off to RT9471 CV 4450mV / IEOC 200mA.
 		 */
-		if ((cur_soc >= 100 && (real_soc >= 9800 || battery_get_bat_voltage() >= 4430)) ||
-		    (cur_soc >= 99 && real_soc >= 9800 &&
-		     battery_get_bat_voltage() >= 4430 &&
-		     (battery_get_bat_current() / 10) <= 500))
-			ita = 0U;
-		else if (cur_soc >= 99)
-			ita = min_t(u32, ita, 450U);
-		else if (cur_soc >= 98)
-			ita = min_t(u32, ita, 650U);
-		else if (cur_soc >= 97)
-			ita = min_t(u32, ita, 850U);
-		else if (cur_soc >= 96)
-			ita = min_t(u32, ita, 1100U);
+		{
+			int vbat_true = battery_get_bat_voltage();
+
+			if (cur_soc < 96) {
+				u32 safe_ita = (data->vta_setting >= 9850 || vbat_true >= 4420) ? 2500U : 2750U;
+				ita = min_t(u32, ita, safe_ita);
+			} else if ((cur_soc >= 100 && vbat_true >= 4425) ||
+				   (cur_soc >= 99 && vbat_true >= 4430 &&
+				    (battery_get_bat_current() / 10) <= 500)) {
+				ita = 0U;
+			} else if (vbat_true >= 4320) {
+				if (cur_soc >= 99)
+					ita = min_t(u32, ita, 550U);
+				else if (cur_soc >= 98)
+					ita = min_t(u32, ita, 750U);
+				else if (cur_soc >= 97)
+					ita = min_t(u32, ita, 950U);
+				else
+					ita = min_t(u32, ita, 1200U);
+			} else {
+				/* Cell still below 4.32V: keep strong 2000mA ITA so it never stalls at 98-99% */
+				ita = min_t(u32, ita, 2000U);
+			}
+		}
 	}
 	PCA_INFO("ita(org,tta,tbat,tdvchg,prlmt,throt)=%d(%d,%d,%d,%d,%d,%d)\n",
 		 ita, data->ita_lmt, desc->tta_curlmt[data->tta_level],
@@ -1040,9 +1054,9 @@ static int __dv2_set_dvchg_protection(struct dv2_algo_info *info, bool dual)
 	u32 vout, idvchg_lmt;
 	u32 vbusovp, ibusocp, vbatovp, ibatocp;
 
-	/* VBATOVP ALARM */
+	/* VBATOVP ALARM (+25mV step guard for RT9759 quantization) */
 	ret = prop_chgalgo_set_vbatovp_alarm(data->pca_dvchg[DV2_DVCHG_MASTER],
-					     desc->vbat_cv);
+					     desc->vbat_cv + 25);
 	if (ret < 0) {
 		PCA_ERR("set vbatovp alarm fail(%d)\n", ret);
 		return ret;
@@ -1183,6 +1197,11 @@ static int __dv2_set_dvchg_charging(struct dv2_algo_info *info, bool en)
 
 	PCA_INFO("en = %d\n", en);
 
+	if (en && lynx_is_bypass_effective()) {
+		PCA_INFO("lynx bypass active, blocking dvchg enable\n");
+		return -EBUSY;
+	}
+
 	if (en) {
 		ret = prop_chgalgo_enable_hz(data->pca_swchg, true);
 		if (ret < 0) {
@@ -1221,6 +1240,12 @@ static int __dv2_enable_swchg_charging(struct dv2_algo_info *info, bool en)
 	struct dv2_algo_desc *desc = info->desc;
 
 	PCA_INFO("en = %d\n", en);
+	if (lynx_is_bypass_effective()) {
+		prop_chgalgo_enable_hz(data->pca_swchg, false);
+		prop_chgalgo_enable_charging(data->pca_swchg, false);
+		data->is_swchg_en = false;
+		return 0;
+	}
 	if (en) {
 		ret = prop_chgalgo_enable_charging(data->pca_swchg, true);
 		if (ret < 0) {
@@ -1246,7 +1271,7 @@ static int __dv2_enable_swchg_charging(struct dv2_algo_info *info, bool en)
 	}
 	data->is_swchg_en = en;
 	ret = prop_chgalgo_set_vbatovp_alarm(data->pca_dvchg[DV2_DVCHG_MASTER],
-		en ? desc->swchg_off_vbat : desc->vbat_cv);
+		en ? desc->swchg_off_vbat : (desc->vbat_cv + 25));
 	if (ret < 0) {
 		PCA_ERR("set vbatovp alarm fail(%d)\n", ret);
 		return ret;

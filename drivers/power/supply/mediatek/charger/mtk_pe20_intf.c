@@ -502,6 +502,7 @@ int mtk_pe20_check_charger(struct charger_manager *pinfo)
 	 * SOC is not in range
 	 */
 	if (!pe20->to_check_chr_type ||
+	    dcp_get_ta_status() ||
 	    mt_get_charger_type() != STANDARD_CHARGER ||
 	    battery_get_soc() < pinfo->data.ta_start_battery_soc ||
 	    battery_get_soc() >= (g_lynx_hyper_charge ? 96 : pinfo->data.ta_stop_battery_soc))

@@ -379,8 +379,9 @@ hyper_check:
 			}
 		}
 
-		/* Protective Tapering & CV Finishing at 96%-100% */
-		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96) {
+		/* Protective Tapering & CV Finishing at 96%-100% (only once cell >= 4.32V) */
+		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96 &&
+		    battery_get_bat_voltage() >= 4320) {
 			u32 taper_ichg = 1800000;
 			if (uisoc >= 100)
 				taper_ichg = 500000;
