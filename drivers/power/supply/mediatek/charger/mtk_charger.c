@@ -1521,9 +1521,13 @@ static ssize_t store_sw_jeita(struct device *dev, struct device_attribute *attr,
 	signed int temp;
 
 	if (kstrtoint(buf, 10, &temp) == 0) {
-		if (temp == 0)
+		if (temp == 0) {
 			pinfo->enable_sw_jeita = false;
-		else {
+			pinfo->sw_jeita.cv = pinfo->data.battery_cv;
+			pinfo->sw_jeita.charging = true;
+			mtk_pe50_set_jeita_vbat_cv(pinfo, -1);
+			_wake_up_charger(pinfo);
+		} else {
 			pinfo->enable_sw_jeita = true;
 			sw_jeita_state_machine_init(pinfo);
 		}
@@ -2882,7 +2886,12 @@ static int mtk_charger_parse_dt(struct charger_manager *info,
 		chr_err("use default TEMP_T4_THRES_MINUS_X_DEGREE:%d\n",
 			TEMP_T4_THRES_MINUS_X_DEGREE);
 		info->data.temp_t4_thres_minus_x_degree = TEMP_T4_THRES_MINUS_X_DEGREE;
-	}	
+	}
+	if (info->data.temp_t5_thres <= info->data.temp_t4_thres) {
+		info->data.temp_t5_thres = info->data.temp_t4_thres;
+		info->data.temp_t5_thres_minus_x_degree =
+			info->data.temp_t4_thres_minus_x_degree;
+	}
 
 	if (of_property_read_u32(np, "temp_t3_thres", &val) >= 0)
 		info->data.temp_t3_thres = val;

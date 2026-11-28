@@ -859,8 +859,13 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 	u32 cv_no_ircmp = desc->vbat_cv;
 
 	mutex_lock(&data->ext_lock);
-	if (data->jeita_vbat_cv > 0)
-		cv_no_ircmp = min_t(u32, cv_no_ircmp, data->jeita_vbat_cv);
+	{
+		int bat_t = battery_get_bat_temperature();
+		bool hyper_cv = g_lynx_hyper_charge && (bat_t < 49);
+
+		if (!hyper_cv && data->jeita_vbat_cv > 0)
+			cv_no_ircmp = min_t(u32, cv_no_ircmp, data->jeita_vbat_cv);
+	}
 
 	if (cv_no_ircmp != data->vbat_cv_no_ircmp)
 		data->vbat_cv_no_ircmp = cv_no_ircmp;

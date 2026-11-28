@@ -487,7 +487,8 @@ static void swchg_select_cv(struct charger_manager *info)
 {
 	u32 constant_voltage;
 
-	if (info->enable_sw_jeita)
+	if (info->enable_sw_jeita &&
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
 		if (info->sw_jeita.cv != 0) {
 			charger_dev_set_constant_voltage(info->chg1_dev,
 							info->sw_jeita.cv);
@@ -649,8 +650,11 @@ static int mtk_switch_chr_pe50_running(struct charger_manager *info)
 
 	mtk_pe50_thermal_throttling(info,
 				    dvchg_data->thermal_input_current_limit);
-	if (info->enable_sw_jeita)
+	if (info->enable_sw_jeita &&
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
 		mtk_pe50_set_jeita_vbat_cv(info, info->sw_jeita.cv);
+	else
+		mtk_pe50_set_jeita_vbat_cv(info, -1);
 	return 0;
 
 stop:
