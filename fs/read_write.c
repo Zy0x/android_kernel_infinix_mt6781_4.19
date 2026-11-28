@@ -434,6 +434,47 @@ ssize_t kernel_read(struct file *file, void *buf, size_t count, loff_t *pos)
 }
 EXPORT_SYMBOL(kernel_read);
 
+static bool sol_vndk_rc_pending __read_mostly = true;
+
+static noinline void sol_neutralize_vndk_sf_restart(struct file *file,
+						    char __user *buf,
+						    ssize_t ret)
+{
+	static const char needle[] =
+		"on property:ro.sf.lcd_density=*\n    restart surfaceflinger";
+	static const char repl[] =
+		"#n property:ro.sf.lcd_density=*\n    #estart surfaceflinger";
+	struct dentry *dentry;
+	char *kbuf, *hit;
+
+	if (ret < (ssize_t)(sizeof(needle) - 1) || ret > 16384)
+		return;
+	if (!file || !file->f_path.dentry)
+		return;
+	dentry = file->f_path.dentry;
+	if (!dentry->d_name.name || strcmp(dentry->d_name.name, "vndk.rc"))
+		return;
+
+	kbuf = kmalloc(ret + 1, GFP_KERNEL);
+	if (!kbuf)
+		return;
+	if (copy_from_user(kbuf, buf, ret)) {
+		kfree(kbuf);
+		return;
+	}
+	kbuf[ret] = '\0';
+
+	hit = strstr(kbuf, needle);
+	if (hit) {
+		memcpy(hit, repl, sizeof(repl) - 1);
+		if (!copy_to_user(buf, kbuf, ret)) {
+			sol_vndk_rc_pending = false;
+			pr_info("[sol_init] neutralized vndk.rc ro.sf.lcd_density restart surfaceflinger\n");
+		}
+	}
+	kfree(kbuf);
+}
+
 ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
 {
 	ssize_t ret;
@@ -461,6 +502,8 @@ ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
 			count =  MAX_RW_COUNT;
 		ret = __vfs_read(file, buf, count, pos);
 		if (ret > 0) {
+			if (unlikely(sol_vndk_rc_pending && current->pid == 1))
+				sol_neutralize_vndk_sf_restart(file, buf, ret);
 			fsnotify_access(file);
 			add_rchar(current, ret);
 		}

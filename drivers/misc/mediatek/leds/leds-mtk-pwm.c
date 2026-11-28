@@ -429,9 +429,13 @@ static int mtk_leds_parse_dt(struct device *dev,
 		if (!ret) {
 			if (!strcmp(state, "half"))
 				level = s_led->info.config.max_brightness / 2;
-			else if (!strcmp(state, "on"))
+			else if (!strcmp(state, "on")) {
 				level = s_led->info.config.max_brightness;
-			else
+				/* Avoid blinding 100% (4095) flare over LK boot logo */
+				if (!strcmp(s_led->conf.cdev.name, "lcd-backlight") &&
+				    level > 1200)
+					level = 1200;
+			} else
 				level = s_led->conf.level = 0;
 		} else {
 			level = s_led->info.config.max_brightness;
