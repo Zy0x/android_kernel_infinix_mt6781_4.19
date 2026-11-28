@@ -218,9 +218,7 @@ int mt6781_adda_dl_gain_control(bool mute)
 	if (mute)
 		dl_2_gain_ctl = MTK_AFE_ADDA_DL_GAIN_MUTE;
 	else
-		dl_2_gain_ctl = mt6358_sound_control_is_highperf() ?
-			MTK_AFE_ADDA_DL_GAIN_HIGHPERF :
-			MTK_AFE_ADDA_DL_GAIN_NORMAL;
+		dl_2_gain_ctl = mt6358_sound_control_dl_digital_gain();
 
 	regmap_update_bits(local_afe->regmap,
 			   AFE_ADDA_DL_SRC2_CON1,
@@ -230,6 +228,29 @@ int mt6781_adda_dl_gain_control(bool mute)
 	dev_info(local_afe->dev, "%s(), adda_dl_gain %x\n",
 		 __func__, dl_2_gain_ctl);
 
+	pm_runtime_put(local_afe->dev);
+	return 0;
+}
+
+int mt6781_adda_dl_gain_sync(void)
+{
+	unsigned int cur_val = 0, cur_gain, target_gain;
+
+	if (!local_afe || pm_runtime_status_suspended(local_afe->dev))
+		return 0;
+
+	pm_runtime_get_sync(local_afe->dev);
+	regmap_read(local_afe->regmap, AFE_ADDA_DL_SRC2_CON1, &cur_val);
+	cur_gain = (cur_val & DL_2_GAIN_CTL_PRE_MASK_SFT) >> DL_2_GAIN_CTL_PRE_SFT;
+	if (cur_gain != MTK_AFE_ADDA_DL_GAIN_MUTE) {
+		target_gain = mt6358_sound_control_dl_digital_gain();
+		if (target_gain != cur_gain) {
+			regmap_update_bits(local_afe->regmap,
+					   AFE_ADDA_DL_SRC2_CON1,
+					   DL_2_GAIN_CTL_PRE_MASK_SFT,
+					   target_gain << DL_2_GAIN_CTL_PRE_SFT);
+		}
+	}
 	pm_runtime_put(local_afe->dev);
 	return 0;
 }

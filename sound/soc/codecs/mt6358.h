@@ -3092,12 +3092,15 @@ struct mt6358_codec_ops {
 	int (*set_lch_dc_compensation)(int value);
 	int (*set_rch_dc_compensation)(int value);
 	int (*adda_dl_gain_control)(bool mute);
+	int (*adda_dl_gain_sync)(void);
 };
 
 int mt6358_set_codec_ops(struct snd_soc_component *cmpnt,
 			 struct mt6358_codec_ops *ops);
 
 bool mt6358_sound_control_is_highperf(void);
+unsigned int mt6358_sound_control_dl_digital_gain(void);
+void mt6358_sound_control_set_extamp(bool on);
 
 int mt6358_set_mtkaif_protocol(struct snd_soc_component *cmpnt,
 			       int mtkaif_protocol);

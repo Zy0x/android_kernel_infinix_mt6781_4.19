@@ -313,6 +313,8 @@ static void tran_extamp_init(struct device *dev)
 
 static void tran_extamp_switch(struct device *dev, bool enable)
 {
+	bool changed = false;
+
 	mutex_lock(&tran_extamp_mutex);
 	tran_extamp_init(dev);
 
@@ -325,6 +327,7 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
+		changed = true;
 		pr_info("tran_ext_amp_switch+++ ON (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
@@ -336,10 +339,13 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 			gpio_set_value(tran_dual_spk_gpio, 0);
 		usleep_range(500, 700);
 		tran_extamp_on = false;
+		changed = true;
 		pr_info("tran_ext_amp_switch+++ OFF\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);
+	if (changed)
+		mt6358_sound_control_set_extamp(enable);
 }
 
 static const char *const tran_switch_str[] = {"Off", "On"};
@@ -779,6 +785,7 @@ static int mt6781_mt6366_init(struct snd_soc_pcm_runtime *rtd)
 	ops.set_lch_dc_compensation = mt6781_set_lch_dc_compensation;
 	ops.set_rch_dc_compensation = mt6781_set_rch_dc_compensation;
 	ops.adda_dl_gain_control = mt6781_adda_dl_gain_control;
+	ops.adda_dl_gain_sync = mt6781_adda_dl_gain_sync;
 	mt6358_set_codec_ops(codec_component, &ops);
 
 	/* set mtkaif protocol */

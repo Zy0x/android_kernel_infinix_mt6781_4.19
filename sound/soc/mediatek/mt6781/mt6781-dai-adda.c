@@ -993,10 +993,8 @@ static int mtk_dai_adda_hw_params(struct snd_pcm_substream *substream,
 		if (rate == 8000 || rate == 16000)
 			dl_src2_con0 |= 0x01 << DL_2_VOICE_MODE_CTL_PRE_SFT;
 
-		/* SA suggest apply -0.3db to audio/speech path */
-		dl_src2_con1 = (mt6358_sound_control_is_highperf() ?
-			MTK_AFE_ADDA_DL_GAIN_HIGHPERF :
-			MTK_AFE_ADDA_DL_GAIN_NORMAL) <<
+		/* Apply Sol-SoundControl digital gain (stock -0.3dB at 0dB) */
+		dl_src2_con1 = mt6358_sound_control_dl_digital_gain() <<
 			       DL_2_GAIN_CTL_PRE_SFT;
 
 		/* turn on down-link gain */
