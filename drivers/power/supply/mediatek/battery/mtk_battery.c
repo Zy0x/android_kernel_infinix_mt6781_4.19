@@ -673,8 +673,22 @@ static int battery_get_property(struct power_supply *psy,
 			gm.ui_soc = 100;
 			data->BAT_CAPACITY = 100;
 			val->intval = 100;
-		} else
+		} else {
 			val->intval = battery_get_soc();
+			/* True 100% Saturation Gate: hold UI at 99% while actively charging
+			 * until cell truly saturates (VBAT >= 4430mV & IBAT <= 260mA) or FULL/CHGDONE.
+			 */
+			if (val->intval >= 100 &&
+			    mt_get_charger_type() != CHARGER_UNKNOWN &&
+			    data->BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
+			    !lynx_is_full_bypass_active()) {
+				int sat_vbat = battery_get_bat_voltage();
+				int sat_ibat_ma = battery_get_bat_current() / 10;
+
+				if (sat_ibat_ma > 260 || sat_vbat < 4430)
+					val->intval = 99;
+			}
+		}
 
 #ifndef WT_COMPILE_FACTORY_VERSION
 		if (enable_notify_shutdown) {

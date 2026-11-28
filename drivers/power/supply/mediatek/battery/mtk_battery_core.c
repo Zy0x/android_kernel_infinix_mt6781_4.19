@@ -4610,7 +4610,9 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 			/* Cold-boot OCV table lookup when stale RTC_UI_SOC contradicts true cell voltage */
 			struct FUELGAUGE_PROFILE_STRUCT *p = fg_table_cust_data.fg_profile[1].fg_profile;
 			int sz = fg_table_cust_data.fg_profile[1].size;
-			int v01 = vbat_boot * 10;
+			int ibat_boot_ma = battery_get_bat_current() / 10;
+			int sag_mv = (ibat_boot_ma < -100) ? ((-ibat_boot_ma * 100) / 1000) : 0;
+			int v01 = (vbat_boot + (sag_mv > 150 ? 150 : sag_mv)) * 10;
 			int true_ui_soc = 50;
 			int k;
 

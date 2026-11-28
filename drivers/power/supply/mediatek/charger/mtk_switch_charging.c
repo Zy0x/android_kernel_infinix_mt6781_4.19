@@ -380,18 +380,19 @@ hyper_check:
 			}
 		}
 
-		/* Protective Tapering & CV Finishing at 96%-100% (only once cell >= 4.32V) */
+		/* Protective Tapering & Hardware CV Finishing at 96%-100% (only once cell >= 4.32V)
+		 * Keep ICHG >= 1100mA at 99-100% so RT9471 4450mV precision hardware CV loop
+		 * reaches full saturation quickly and tapers naturally down to IEOC=200mA (CHGDONE).
+		 */
 		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96 &&
 		    battery_get_bat_voltage() >= 4320) {
 			u32 taper_ichg = 1800000;
-			if (uisoc >= 100)
-				taper_ichg = 500000;
-			else if (uisoc >= 99)
-				taper_ichg = 650000;
+			if (uisoc >= 99)
+				taper_ichg = 1100000;
 			else if (uisoc >= 98)
-				taper_ichg = 1000000;
+				taper_ichg = 1300000;
 			else if (uisoc >= 97)
-				taper_ichg = 1400000;
+				taper_ichg = 1500000;
 			if (pdata->charging_current_limit > taper_ichg)
 				pdata->charging_current_limit = taper_ichg;
 		}
@@ -746,7 +747,8 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
 
-		if (uisoc >= 99 && vbat >= 4430) {
+		/* Watchdog only arms once cell is genuinely in deep CV tail (vbat >= 4435mV & ibat <= 350mA) */
+		if (uisoc >= 99 && vbat >= 4435 && ibat_ma >= 0 && ibat_ma <= 350) {
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
 		} else {
@@ -754,16 +756,14 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		}
 
 		if (uisoc >= 99 &&
-		    (((real_soc >= 9800 &&
-		       ((vbat >= 4430 && ibat_ma <= 220) ||
-		        (vbat >= 4440 && ibat_ma <= 260))) ||
-		      (vbat >= 4440 && ibat_ma <= 200)) ||
+		    (((vbat >= 4435 && ibat_ma <= 220) ||
+		      (vbat >= 4445 && ibat_ma <= 260)) ||
 		     (sat_99_start_jiffies &&
-		      time_after(jiffies, sat_99_start_jiffies + 300 * HZ)))) {
+		      time_after(jiffies, sat_99_start_jiffies + 420 * HZ)))) {
 			full_sat_cnt++;
 			chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ibat=%dmA watchdog=%d\n",
 				full_sat_cnt, uisoc, real_soc, vbat, ibat_ma,
-				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 300 * HZ));
+				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 420 * HZ));
 			if (full_sat_cnt >= 3) {
 				chg_done = true;
 				full_sat_cnt = 0;
