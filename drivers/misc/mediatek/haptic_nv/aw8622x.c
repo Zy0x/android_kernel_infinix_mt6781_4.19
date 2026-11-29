@@ -875,7 +875,7 @@ static int aw8622x_haptic_play_mode(struct aw8622x *aw8622x,
 				       AW8622X_BIT_PLAYCFG3_PLAY_MODE_RAM);
 		break;
 	case AW8622X_HAPTIC_CONT_MODE:
-		aw_dev_err(aw8622x->dev, "%s: enter cont mode\n", __func__);
+		aw_dev_dbg(aw8622x->dev, "%s: enter cont mode\n", __func__);
 		aw8622x->play_mode = AW8622X_HAPTIC_CONT_MODE;
 		aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_PLAYCFG3,
 				       AW8622X_BIT_PLAYCFG3_PLAY_MODE_MASK,
@@ -1991,27 +1991,55 @@ static int aw8622x_haptic_f0_calibration(struct aw8622x *aw8622x)
  *****************************************************/
 static int aw8622x_haptic_cont_config(struct aw8622x *aw8622x)
 {
-	aw_dev_err(aw8622x->dev, "%s enter\n", __func__);
+	unsigned int eff_lvl, drv1, drv2;
+	unsigned char drv1_time;
 
-	/* work mode */
+	aw_dev_dbg(aw8622x->dev, "%s enter\n", __func__);
+
+	/* Scale CONT_MODE sine drive levels from persistent user gain/strength */
+	aw8622x_haptic_effect_strength(aw8622x);
+	eff_lvl = aw8622x->level;
+	if (eff_lvl == 0)
+		return 0;
+
+	if (aw8622x->ram_vbat_compensate == AW8622X_HAPTIC_RAM_VBAT_COMP_ENABLE) {
+		aw8622x_haptic_get_vbat(aw8622x);
+		if (aw8622x->vbat >= AW8622X_VBAT_MIN)
+			eff_lvl = (eff_lvl * AW8622X_VBAT_REFER) / aw8622x->vbat;
+	}
+
+	drv2 = ((unsigned int)aw8622x->cont_drv2_lvl * eff_lvl) /
+	       AW8622X_SOL_GAIN_DEFAULT;
+	drv2 = clamp_t(unsigned int, drv2, 0x08U, 0x7FU);
+
+	drv1 = ((unsigned int)aw8622x->cont_drv1_lvl * eff_lvl) /
+	       AW8622X_SOL_GAIN_DEFAULT;
+	drv1 = clamp_t(unsigned int, drv1, drv2, 0x7FU);
+
+	drv1_time = aw8622x->cont_drv1_time ? aw8622x->cont_drv1_time : 0x04;
+
+	/* work mode: pure f0 continuous sine with closed-loop tracking & auto-brake */
 	aw8622x_haptic_play_mode(aw8622x, AW8622X_HAPTIC_CONT_MODE);
-	/* cont config */
-	/* aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_CONTCFG1,
-	 **                     AW8622X_BIT_CONTCFG1_EN_F0_DET_MASK,
-	 **                     AW8622X_BIT_CONTCFG1_F0_DET_ENABLE);
-	 */
+	aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_CONTCFG1,
+			       AW8622X_BIT_CONTCFG1_EN_F0_DET_MASK,
+			       AW8622X_BIT_CONTCFG1_F0_DET_DISABLE);
+	aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_CONTCFG1,
+			       AW8622X_BIT_CONTCFG1_SIN_MODE_MASK,
+			       AW8622X_BIT_CONTCFG1_SIN_MODE_SINE);
+	aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_PLAYCFG3,
+			       AW8622X_BIT_PLAYCFG3_BRK_EN_MASK,
+			       AW8622X_BIT_PLAYCFG3_BRK_ENABLE);
 	aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_CONTCFG6,
 			       AW8622X_BIT_CONTCFG6_TRACK_EN_MASK,
 			       AW8622X_BIT_CONTCFG6_TRACK_ENABLE);
-	/* f0 driver level */
+	/* scaled f0 driver levels */
 	aw8622x_i2c_write_bits(aw8622x, AW8622X_REG_CONTCFG6,
 			       AW8622X_BIT_CONTCFG6_DRV1_LVL_MASK,
-			       aw8622x->cont_drv1_lvl);
+			       (unsigned char)drv1);
 	aw8622x_i2c_write(aw8622x, AW8622X_REG_CONTCFG7,
-			  aw8622x->cont_drv2_lvl);
-	/* DRV1_TIME */
-	/* aw8622x_i2c_write(aw8622x, AW8622X_REG_CONTCFG8, 0xFF); */
-	/* DRV2_TIME */
+			  (unsigned char)drv2);
+	/* DRV1_TIME (crisp startup kick) & DRV2_TIME (max continuous sustain, stopped by hrtimer) */
+	aw8622x_i2c_write(aw8622x, AW8622X_REG_CONTCFG8, drv1_time);
 	aw8622x_i2c_write(aw8622x, AW8622X_REG_CONTCFG9, 0xFF);
 	/* cont play go */
 	aw8622x_haptic_play_go(aw8622x, true);
@@ -2950,7 +2978,7 @@ static ssize_t aw8622x_haptic_status_show(struct device *dev,
 	mutex_unlock(&aw8622x->lock);
 
 	return snprintf(buf, PAGE_SIZE,
-		"driver=Sol-HapticControl 1.1 (AW8622X)\n"
+		"driver=Sol-HapticControl 1.2 (AW8622X CONT-Long)\n"
 		"gain=0x%02X (%d) strength=%u%% vmax_mv=%u hw_playcfg2=0x%02X\n"
 		"f0=%u vbat=%u mode=%u duration=%d\n",
 		aw8622x->gain & 0xFF, aw8622x->gain,
@@ -3658,17 +3686,29 @@ static void aw8622x_long_vibrate_work_routine(struct work_struct *work)
 	aw8622x_haptic_stop(aw8622x);
 	aw8622x_haptic_upload_lra(aw8622x, AW8622X_F0_CALI);
 	if (aw8622x->state) {
-		bool use_long_loop =
-			(aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_LOOP_MODE) ||
+		bool use_cont_long =
+			(aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_CONT_MODE) ||
 			(aw8622x->activate_mode == AW8622X_HAPTIC_ACTIVATE_RAM_MODE &&
 			 aw8622x->duration > 70);
 
-		if (use_long_loop) {
-			unsigned char saved_mode = aw8622x->activate_mode;
-
-			aw8622x->activate_mode = AW8622X_HAPTIC_ACTIVATE_RAM_LOOP_MODE;
+		if (use_cont_long) {
+			/*
+			 * Sol-HapticControl 1.2 (R1.099):
+			 * Use hardware CONT_MODE pure f0 sine for duration > 70ms instead of
+			 * RAM_LOOP_MODE (whose Wave 1 has 00-byte silence tail every ~30ms).
+			 */
+			aw8622x_haptic_cont_config(aw8622x);
+			hrtimer_start(&aw8622x->timer,
+				      ktime_set(aw8622x->duration / 1000,
+						(aw8622x->duration % 1000) * 1000000),
+				      HRTIMER_MODE_REL);
+			if (aw8622x->wk_lock_flag == 0) {
+				pm_stay_awake(aw8622x->dev);
+				aw8622x->wk_lock_flag = 1;
+			}
+		} else if (aw8622x->activate_mode ==
+			   AW8622X_HAPTIC_ACTIVATE_RAM_LOOP_MODE) {
 			aw8622x_haptic_play_effect_seq(aw8622x, true);
-			aw8622x->activate_mode = saved_mode;
 			hrtimer_start(&aw8622x->timer,
 				      ktime_set(aw8622x->duration / 1000,
 						(aw8622x->duration % 1000) * 1000000),
@@ -3680,16 +3720,6 @@ static void aw8622x_long_vibrate_work_routine(struct work_struct *work)
 		} else if (aw8622x->activate_mode ==
 			   AW8622X_HAPTIC_ACTIVATE_RAM_MODE) {
 			aw8622x_haptic_play_effect_seq(aw8622x, true);
-		} else if (aw8622x->activate_mode ==
-			   AW8622X_HAPTIC_ACTIVATE_CONT_MODE) {
-			aw_dev_err(aw8622x->dev, "%s mode:%s\n", __func__,
-				    "AW8622X_HAPTIC_ACTIVATE_CONT_MODE");
-			aw8622x_haptic_cont_config(aw8622x);
-					/* run ms timer */
-		             hrtimer_start(&aw8622x->timer,
-			          ktime_set(aw8622x->duration / 1000,
-					   (aw8622x->duration % 1000) * 1000000),
-			      HRTIMER_MODE_REL);
 		} else {
 			aw_dev_err(aw8622x->dev, "%s: activate_mode error\n",
 				   __func__);
