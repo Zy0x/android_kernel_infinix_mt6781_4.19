@@ -4606,17 +4606,20 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				rtc_ui_soc, true_ui_soc, gm.algo_ocv_to_soc);
 			rtc_ui_soc = true_ui_soc;
 			gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
-		} else if (rtc_ui_soc >= 85 && vbat_boot > 3300 && vbat_boot < 4180) {
-			/* Cold-boot OCV table lookup when stale RTC_UI_SOC contradicts true cell voltage */
+		} else if (vbat_boot > 3200 && vbat_boot < 4250) {
+			/* Cold-boot OCV table lookup: heal ANY >=15% stale RTC/NVRAM contradiction */
 			struct FUELGAUGE_PROFILE_STRUCT *p = fg_table_cust_data.fg_profile[1].fg_profile;
 			int sz = fg_table_cust_data.fg_profile[1].size;
 			int ibat_boot_ma = battery_get_bat_current() / 10;
 			int sag_mv = (ibat_boot_ma < -100) ? ((-ibat_boot_ma * 100) / 1000) : 0;
-			int v01 = (vbat_boot + (sag_mv > 150 ? 150 : sag_mv)) * 10;
+			int chg_rise_mv = (ibat_boot_ma > 300) ? ((ibat_boot_ma * 60) / 1000) : 0;
+			int v_eff = vbat_boot + (sag_mv > 150 ? 150 : sag_mv) - (chg_rise_mv > 150 ? 150 : chg_rise_mv);
+			int v01 = v_eff * 10;
 			int true_ui_soc = 50;
 			int k;
 
 			if (sz >= 2 && sz <= 100 && p[sz - 1].mah > 0) {
+				true_ui_soc = 1;
 				for (k = 0; k < sz; k++) {
 					if (v01 >= p[k].voltage) {
 						true_ui_soc = 100 - (p[k].mah * 100) / p[sz - 1].mah;
@@ -4628,11 +4631,14 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				true_ui_soc = 100;
 			if (true_ui_soc < 1)
 				true_ui_soc = 1;
-			bm_err("[fr] Self-healing boot stale RTC_UI_SOC %d -> %d (vbat=%dmV)\n",
-				rtc_ui_soc, true_ui_soc, vbat_boot);
-			rtc_ui_soc = true_ui_soc;
-			gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
-			gm.fg_cust_data_healed_rtc = 1;
+			if ((rtc_ui_soc >= 85 && vbat_boot < 4180) ||
+			    abs(rtc_ui_soc - true_ui_soc) >= 15) {
+				bm_err("[fr] Self-healing boot stale RTC_UI_SOC %d -> %d (vbat=%dmV veff=%dmV ibat=%dmA)\n",
+					rtc_ui_soc, true_ui_soc, vbat_boot, v_eff, ibat_boot_ma);
+				rtc_ui_soc = true_ui_soc;
+				gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
+				gm.fg_cust_data_healed_rtc = 1;
+			}
 		}
 
 		ret_msg->fgd_data_len += sizeof(rtc_ui_soc);

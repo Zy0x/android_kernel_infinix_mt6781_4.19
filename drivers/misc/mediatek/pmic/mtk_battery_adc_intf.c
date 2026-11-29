@@ -25,7 +25,7 @@ bool __attribute__ ((weak)) is_power_path_supported(void)
 	return 0;
 }
 
-extern int fgauge_get_cached_chg_curr_ma(void);
+extern int fgauge_get_charging_trace_comp_mv(void);
 extern bool is_battery_init_done(void);
 int pmic_get_battery_voltage(void)
 {
@@ -39,22 +39,12 @@ int pmic_get_battery_voltage(void)
 	else
 		bat = pmic_get_auxadc_value(AUXADC_LIST_BATADC);
 #endif
-	if (is_battery_init_done()) {
-		int curr_ma = fgauge_get_cached_chg_curr_ma();
+	{
+		/* Compensate ~28 mOhm PCB/FPC charging IR drop via shared lockless helper. */
+		int trace_drop_mv = fgauge_get_charging_trace_comp_mv();
 
-		if (curr_ma > 300) {
-			/*
-			 * Compensate mainboard PCB power-path & FPC trace IR drop
-			 * between PMIC BATSNS and true battery connector Kelvin sense
-			 * (RT9759 Vbat) during active charging (> 300 mA).
-			 */
-			int trace_drop_mv = ((curr_ma - 300) * 45) / 1000;
-
-			if (trace_drop_mv > 215)
-				trace_drop_mv = 215;
-			if (bat > 3600 + trace_drop_mv)
-				bat -= trace_drop_mv;
-		}
+		if (trace_drop_mv > 0 && bat > 3600 + trace_drop_mv)
+			bat -= trace_drop_mv;
 	}
 	return bat;
 }
