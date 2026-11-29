@@ -24,6 +24,9 @@ unsigned int do_csum(const unsigned char *buff, int len)
 	const u64 *ptr;
 	u64 data, sum64 = 0;
 
+	if (unlikely(len <= 0))
+		return 0;
+
 	offset = (unsigned long)buff & 7;
 	/*
 	 * This is to all intents and purposes safe, since rounding down cannot
@@ -115,12 +118,11 @@ unsigned int do_csum(const unsigned char *buff, int len)
 	data = (data >> shift) << shift;
 #endif
 
-	/* Finally, folding */
+	/* Finally, folding: carry-preserving 64 -> 32 -> 16 bit reduction */
 	sum64 = accumulate(sum64, data);
-
-	/* Exploit the known width of the result to avoid the final carry */
-	sum = ~(__force u32)csum_fold((__force __wsum)(sum64 >> 32)) +
-	      ~(__force u32)csum_fold((__force __wsum)(sum64 & 0xffffffff));
+	sum64 = (sum64 & 0xffffffffULL) + (sum64 >> 32);
+	sum64 = (sum64 & 0xffffffffULL) + (sum64 >> 32);
+	sum = (u32)sum64;
 	sum = (sum & 0xffff) + (sum >> 16);
 	sum = (sum & 0xffff) + (sum >> 16);
 
