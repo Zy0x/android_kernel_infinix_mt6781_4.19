@@ -416,10 +416,8 @@ static void mtk_vdec_flush_decoder(struct mtk_vcodec_ctx *ctx,
 		wake_up(&ctx->fm_wq);
 
 	ret = vdec_if_decode(ctx, NULL, NULL, &src_chg);
-	if (ret) {
+	if (ret)
 		mtk_v4l2_err("DecodeFinal failed, ret=%d", ret);
-		return;
-	}
 
 	clean_free_bs_buffer(ctx, current_bs);
 	clean_display_buffer(ctx, 0);
@@ -1232,12 +1230,16 @@ static int vidioc_vdec_qbuf(struct file *file, void *priv,
 		mtk_v4l2_debug(4, "[%d] No need for Cache clean, buf->index:%d. mtkbuf:%p",
 			ctx->id, buf->index, mtkbuf);
 		mtkbuf->flags |= NO_CAHCE_CLEAN;
+	} else {
+		mtkbuf->flags &= ~NO_CAHCE_CLEAN;
 	}
 
 	if (buf->flags & V4L2_BUF_FLAG_NO_CACHE_INVALIDATE) {
 		mtk_v4l2_debug(4, "[%d] No need for Cache invalidate, buf->index:%d. mtkbuf:%p",
 			ctx->id, buf->index, mtkbuf);
 		mtkbuf->flags |= NO_CAHCE_INVALIDATE;
+	} else {
+		mtkbuf->flags &= ~NO_CAHCE_INVALIDATE;
 	}
 
 	return v4l2_m2m_qbuf(file, ctx->m2m_ctx, buf);
@@ -1994,7 +1996,12 @@ static int vb2ops_vdec_buf_prepare(struct vb2_buffer *vb)
 	vb2_v4l2 = container_of(vb, struct vb2_v4l2_buffer, vb2_buf);
 	mtkbuf = container_of(vb2_v4l2, struct mtk_video_dec_buf, vb);
 	if (vb->vb2_queue->type != V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-		if (mtkbuf->general_user_fd > -1) {
+		if (mtkbuf->frame_buffer.dma_general_buf != NULL) {
+			dma_buf_put(mtkbuf->frame_buffer.dma_general_buf);
+			mtkbuf->frame_buffer.dma_general_buf = NULL;
+			mtkbuf->frame_buffer.dma_general_addr = 0;
+		}
+		if (mtkbuf->general_user_fd > 0) {
 			struct dma_buf_attachment *buf_att;
 			struct sg_table *sgt;
 
@@ -2002,32 +2009,40 @@ static int vb2ops_vdec_buf_prepare(struct vb2_buffer *vb)
 				dma_buf_get(mtkbuf->general_user_fd);
 
 			if (IS_ERR(mtkbuf->frame_buffer.dma_general_buf)) {
-				mtk_v4l2_err("%s dma_general_buf is err 0x%p.\n",
-					__func__,
-					mtkbuf->frame_buffer.dma_general_buf);
-
-				mtk_vdec_queue_error_event(ctx);
-				return -EINVAL;
+				mtk_v4l2_debug(1, "%s dma_general_buf is err, skip general buf.\n",
+					__func__);
+				mtkbuf->frame_buffer.dma_general_buf = NULL;
+				mtkbuf->frame_buffer.dma_general_addr = 0;
+			} else {
+				buf_att = dma_buf_attach(
+					mtkbuf->frame_buffer.dma_general_buf,
+					&ctx->dev->plat_dev->dev);
+				if (IS_ERR_OR_NULL(buf_att)) {
+					dma_buf_put(mtkbuf->frame_buffer.dma_general_buf);
+					mtkbuf->frame_buffer.dma_general_buf = NULL;
+					mtkbuf->frame_buffer.dma_general_addr = 0;
+				} else {
+					sgt = dma_buf_map_attachment(buf_att, DMA_TO_DEVICE);
+					if (IS_ERR_OR_NULL(sgt)) {
+						mtk_v4l2_debug(1, "dma_buf_map_attachment fail %p, skip.\n", sgt);
+						dma_buf_detach(mtkbuf->frame_buffer.dma_general_buf,
+							buf_att);
+						dma_buf_put(mtkbuf->frame_buffer.dma_general_buf);
+						mtkbuf->frame_buffer.dma_general_buf = NULL;
+						mtkbuf->frame_buffer.dma_general_addr = 0;
+					} else {
+						mtkbuf->frame_buffer.dma_general_addr =
+							sg_dma_address(sgt->sgl);
+						dma_buf_unmap_attachment(buf_att, sgt, DMA_TO_DEVICE);
+						dma_buf_detach(mtkbuf->frame_buffer.dma_general_buf,
+							buf_att);
+					}
+				}
 			}
-
-			buf_att = dma_buf_attach(
-				mtkbuf->frame_buffer.dma_general_buf,
-				&ctx->dev->plat_dev->dev);
-			sgt = dma_buf_map_attachment(buf_att, DMA_TO_DEVICE);
-			if (IS_ERR_OR_NULL(sgt)) {
-				mtk_v4l2_err("dma_buf_map_attachment fail %d.\n", sgt);
-				dma_buf_detach(mtkbuf->frame_buffer.dma_general_buf,
-					buf_att);
-				return -EINVAL;
-			}
-			mtkbuf->frame_buffer.dma_general_addr =
-				sg_dma_address(sgt->sgl);
-			dma_buf_unmap_attachment(buf_att, sgt, DMA_TO_DEVICE);
-			dma_buf_detach(mtkbuf->frame_buffer.dma_general_buf,
-				buf_att);
-
-		} else
-			mtkbuf->frame_buffer.dma_general_buf = 0;
+		} else {
+			mtkbuf->frame_buffer.dma_general_buf = NULL;
+			mtkbuf->frame_buffer.dma_general_addr = 0;
+		}
 		mtk_v4l2_debug(4,
 			"dma_buf_get general_buf fd=%d, dma_buf=%p, DMA=%lx",
 			mtkbuf->general_user_fd,
@@ -2444,12 +2459,18 @@ static void vb2ops_vdec_buf_cleanup(struct vb2_buffer *vb)
 		mutex_lock(&ctx->buf_lock);
 		if (buf->used == true) {
 			for (i = 0; i < buf->frame_buffer.num_planes; i++) {
-				fput(buf->frame_buffer.fb_base[i].dmabuf->file);
-				mtk_v4l2_debug(4, "[Ref cnt] id=%d Ref put dma %p",
-					buf->frame_buffer.index,
-					buf->frame_buffer.fb_base[i].dmabuf);
+				if (buf->frame_buffer.fb_base[i].dmabuf &&
+				    buf->frame_buffer.fb_base[i].dmabuf->file) {
+					fput(buf->frame_buffer.fb_base[i].dmabuf->file);
+					mtk_v4l2_debug(4, "[Ref cnt] id=%d Ref put dma %p",
+						buf->frame_buffer.index,
+						buf->frame_buffer.fb_base[i].dmabuf);
+				}
 			}
+			buf->used = false;
 		}
+		if (vb->index < VB2_MAX_FRAME)
+			ctx->fb_list[vb->index + 1] = 0;
 		mutex_unlock(&ctx->buf_lock);
 	}
 }
@@ -2521,8 +2542,8 @@ static void vb2ops_vdec_stop_streaming(struct vb2_queue *q)
 	struct vb2_buffer *src_buf = NULL, *dst_buf = NULL;
 	struct mtk_vcodec_ctx *ctx = vb2_get_drv_priv(q);
 	struct vb2_v4l2_buffer *vb2_v4l2 = NULL;
-	struct mtk_video_dec_buf *src_buf_info = NULL;
-	unsigned int i = 0;
+	struct mtk_video_dec_buf *src_buf_info = NULL, *dst_buf_info = NULL;
+	unsigned int i = 0, j = 0;
 
 	mtk_v4l2_debug(4, "[%d] (%d) state=(%x) ctx->decoded_frame_cnt=%d",
 		ctx->id, q->type, ctx->state, ctx->decoded_frame_cnt);
@@ -2530,6 +2551,7 @@ static void vb2ops_vdec_stop_streaming(struct vb2_queue *q)
 	ctx->input_max_ts = 0;
 
 	if (q->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+		mutex_lock(&ctx->worker_lock);
 		if (ctx->state >= MTK_STATE_HEADER) {
 			src_buf = v4l2_m2m_next_src_buf(ctx->m2m_ctx);
 			if (src_buf != NULL) {
@@ -2555,10 +2577,22 @@ static void vb2ops_vdec_stop_streaming(struct vb2_queue *q)
 				v4l2_m2m_buf_done(vb2_v4l2,
 					VB2_BUF_STATE_ERROR);
 			}
+		/* Reclaim any OUTPUT buffers still ACTIVE after flush */
+		for (i = 0; i < q->num_buffers; i++) {
+			src_buf = q->bufs[i];
+			if (!src_buf)
+				continue;
+			if (src_buf->index < VB2_MAX_FRAME)
+				ctx->bs_list[src_buf->index + 1] = 0;
+			if (src_buf->state == VB2_BUF_STATE_ACTIVE)
+				vb2_buffer_done(src_buf, VB2_BUF_STATE_ERROR);
+		}
 		ctx->dec_flush_buf->lastframe = NON_EOS;
+		mutex_unlock(&ctx->worker_lock);
 		return;
 	}
 
+	mutex_lock(&ctx->worker_lock);
 	if (ctx->state >= MTK_STATE_HEADER) {
 
 		/* Until STREAMOFF is called on the CAPTURE queue
@@ -2597,6 +2631,49 @@ static void vb2ops_vdec_stop_streaming(struct vb2_queue *q)
 						  VB2_BUF_STATE_ERROR);
 	}
 
+	/*
+	 * Reclaim all CAPTURE DPB reference buffers left ACTIVE or marked used
+	 * after flush so __vb2_queue_cancel never hits WARN_ON and buffer slots
+	 * start completely clean on STREAMOFF -> STREAMON reuse.
+	 */
+	for (i = 0; i < q->num_buffers; i++) {
+		dst_buf = q->bufs[i];
+		if (!dst_buf)
+			continue;
+		vb2_v4l2 = to_vb2_v4l2_buffer(dst_buf);
+		dst_buf_info = container_of(vb2_v4l2,
+			struct mtk_video_dec_buf, vb);
+
+		if (dst_buf_info->frame_buffer.dma_general_buf != NULL) {
+			dma_buf_put(dst_buf_info->frame_buffer.dma_general_buf);
+			dst_buf_info->frame_buffer.dma_general_buf = NULL;
+			dst_buf_info->frame_buffer.dma_general_addr = 0;
+		}
+
+		mutex_lock(&ctx->buf_lock);
+		if (dst_buf_info->used) {
+			for (j = 0; j < dst_buf_info->frame_buffer.num_planes; j++) {
+				if (dst_buf_info->frame_buffer.fb_base[j].dmabuf &&
+				    dst_buf_info->frame_buffer.fb_base[j].dmabuf->file)
+					fput(dst_buf_info->frame_buffer.fb_base[j].dmabuf->file);
+			}
+			dst_buf_info->used = false;
+		}
+		if (dst_buf->index < VB2_MAX_FRAME)
+			ctx->fb_list[dst_buf->index + 1] = 0;
+		dst_buf_info->ready_to_display = false;
+		dst_buf_info->queued_in_v4l2 = false;
+		dst_buf_info->queued_in_vb2 = false;
+		dst_buf_info->flags &= ~(CROP_CHANGED | REF_FREED);
+		mutex_unlock(&ctx->buf_lock);
+
+		if (dst_buf->state == VB2_BUF_STATE_ACTIVE) {
+			for (j = 0; j < dst_buf->num_planes; j++)
+				vb2_set_plane_payload(dst_buf, j, 0);
+			vb2_buffer_done(dst_buf, VB2_BUF_STATE_ERROR);
+		}
+	}
+	mutex_unlock(&ctx->worker_lock);
 }
 
 static void m2mops_vdec_device_run(void *priv)
@@ -2785,6 +2862,7 @@ static int mtk_vdec_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_MPEG_MTK_LOG:
 		mtk_vcodec_set_log(ctx, ctrl->p_new.p_char);
 		break;
+	case V4L2_CID_MPEG_MTK_COLOR_DESC:
 	case V4L2_CID_MPEG_MTK_INTERLACING:
 	case V4L2_CID_MPEG_MTK_CODEC_TYPE:
 		break;

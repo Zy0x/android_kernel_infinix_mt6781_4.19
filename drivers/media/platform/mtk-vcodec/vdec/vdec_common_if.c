@@ -383,10 +383,22 @@ static void vdec_get_fb(struct vdec_inst *inst,
 	}
 
 	fb_index = (u64)list->fb_list[list->read_idx].vdec_fb_va;
+	if (fb_index == 0 || fb_index > VB2_MAX_FRAME) {
+		*out_fb = NULL;
+		list->read_idx = (list->read_idx == DEC_MAX_FB_NUM - 1U) ?
+				 0U : list->read_idx + 1U;
+		list->count--;
+		return;
+	}
 	vdec_fb_va = (unsigned long)inst->ctx->fb_list[fb_index];
 	fb = (struct vdec_fb *)vdec_fb_va;
-	if (fb == NULL)
+	if (fb == NULL) {
+		*out_fb = NULL;
+		list->read_idx = (list->read_idx == DEC_MAX_FB_NUM - 1U) ?
+				 0U : list->read_idx + 1U;
+		list->count--;
 		return;
+	}
 	fb->timestamp = list->fb_list[list->read_idx].timestamp;
 
 	if (disp_list)
