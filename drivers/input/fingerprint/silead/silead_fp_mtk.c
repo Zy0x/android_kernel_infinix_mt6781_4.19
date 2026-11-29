@@ -510,7 +510,7 @@ static int silfp_set_spi(struct silfp_data *fp_dev, bool enable)
             mt_spi_disable_master_clk(fp_dev->spi);
         }
     }
-    LOG_MSG_DEBUG(DBG_LOG, "[%s] done (enable=%d).\n", __func__, enable);
+    pr_debug("[%s] done (enable=%d).\n", __func__, enable);
 #endif /* CONFIG_MTK_CLKMGR */
 #endif /* !CONFIG_MT_SPI_FPGA_ENABLE */
 #endif /* !CONFIG_SILEAD_FP_PLATFORM */
