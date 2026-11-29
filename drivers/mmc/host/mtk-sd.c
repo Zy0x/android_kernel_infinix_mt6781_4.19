@@ -491,6 +491,9 @@ struct msdc_host {
 	struct msdc_tune_para def_tune_para; /* default tune setting */
 	struct msdc_tune_para saved_tune_para; /* tune result of CMD21/CMD19 */
 	struct cqhci_host *cq_host;
+	u32 last_tune_sclk;
+	bool last_tune_used_fall;
+	u8 edge_force_mode; /* 0=auto, 1=force RISE, 2=force FALL after CRC err */
 };
 
 struct tag_bootmode {
@@ -762,7 +765,7 @@ static void msdc_reset_hw(struct msdc_host *host)
 {
 	u32 val;
 	u32 count = 0;
-	dev_info(host->mmc->parent, "%s\n",__func__);
+	dev_dbg(host->mmc->parent, "%s\n", __func__);
 
 	//sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_RST);
 	msdc_retry(host, MSDC_CFG, MSDC_CFG_RST,
@@ -1585,13 +1588,20 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 
 			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
+				if (data->error == -EILSEQ &&
+				    host->mmc->actual_clock > 52000000 &&
+				    host->edge_force_mode == 0) {
+					/* Flip sampling edge on next retune instead of repeating broken edge */
+					host->edge_force_mode = host->last_tune_used_fall ? 1 : 2;
+				}
 				dev_warn_ratelimited(host->dev,
-					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x\n",
+					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u\n",
 					mrq->cmd->opcode, data->blocks,
 					(data->flags & MMC_DATA_WRITE) ? "W" : "R",
 					events, (int)data->error,
 					host->mmc->actual_clock,
-					readl(host->base + MSDC_IOCON));
+					readl(host->base + MSDC_IOCON),
+					host->edge_force_mode);
 			}
 		}
 
@@ -2513,18 +2523,46 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		dev_warn(host->dev, "eye-lock rejected narrow window (maxlen=0 < 8); requesting recovery\n");
 		return -EIO;
 	}
-	if (!msdc_fall_edge_better(final_rise_delay, final_fall_delay)) {
-		sdr_clr_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-		final_delay = final_rise_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u)\n",
-			 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen);
-	} else {
-		sdr_set_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-		final_delay = final_fall_delay.final_phase;
-		dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u)\n",
-			 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen);
+	{
+		bool use_fall;
+		u32 cur_sclk = mmc->actual_clock;
+
+		if (cur_sclk != host->last_tune_sclk) {
+			host->last_tune_sclk = cur_sclk;
+			host->edge_force_mode = 0;
+		}
+
+		if (host->edge_force_mode == 1 && final_rise_delay.final_phase != 0xff &&
+		    final_rise_delay.maxlen >= 8) {
+			use_fall = false;
+		} else if (host->edge_force_mode == 2 && final_fall_delay.final_phase != 0xff &&
+			   final_fall_delay.maxlen >= 8) {
+			use_fall = true;
+		} else if (cur_sclk > 110000000 &&
+			   final_rise_delay.final_phase != 0xff &&
+			   final_rise_delay.maxlen >= 12) {
+			/* MT6781 192MHz SDR104: prioritize RISE edge (>=12 taps) to avoid FALL DMA CRC storms */
+			use_fall = false;
+		} else {
+			use_fall = msdc_fall_edge_better(final_rise_delay, final_fall_delay);
+		}
+
+		host->last_tune_used_fall = use_fall;
+		if (!use_fall) {
+			sdr_clr_bits(host->base + MSDC_IOCON,
+				     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+			final_delay = final_rise_delay.final_phase;
+			dev_info(host->dev, "eye-lock: edge=RISE tap=%u len=%u (fall len=%u sclk=%u force=%u)\n",
+				 final_delay, final_rise_delay.maxlen, final_fall_delay.maxlen,
+				 cur_sclk, host->edge_force_mode);
+		} else {
+			sdr_set_bits(host->base + MSDC_IOCON,
+				     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+			final_delay = final_fall_delay.final_phase;
+			dev_info(host->dev, "eye-lock: edge=FALL tap=%u len=%u (rise len=%u sclk=%u force=%u)\n",
+				 final_delay, final_fall_delay.maxlen, final_rise_delay.maxlen,
+				 cur_sclk, host->edge_force_mode);
+		}
 	}
 
 	msdc_set_cmd_delay(host, final_delay);

@@ -1020,8 +1020,8 @@ static inline void uclamp_rq_inc_id(struct rq *rq, struct task_struct *p,
 	if (bucket->tasks == 1 || uc_se->value > bucket->value)
 		bucket->value = uc_se->value;
 
-	if (uc_se->value > READ_ONCE(uc_rq->value))
-		WRITE_ONCE(uc_rq->value, uc_se->value);
+	if (bucket->value > READ_ONCE(uc_rq->value))
+		WRITE_ONCE(uc_rq->value, bucket->value);
 }
 
 /*
@@ -1166,11 +1166,24 @@ uclamp_update_active(struct task_struct *p)
 	 * affecting a valid clamp bucket, the next time it's enqueued,
 	 * it will already see the updated clamp bucket value.
 	 */
-	for_each_clamp_id(clamp_id) {
-		if (p->uclamp[clamp_id].active) {
-			uclamp_rq_dec_id(rq, p, clamp_id);
-			uclamp_rq_inc_id(rq, p, clamp_id);
+	{
+		bool uclamp_requeued = false;
+
+		for_each_clamp_id(clamp_id) {
+			if (p->uclamp[clamp_id].active) {
+				uclamp_rq_dec_id(rq, p, clamp_id);
+				uclamp_rq_inc_id(rq, p, clamp_id);
+				uclamp_requeued = true;
+			}
 		}
+		/*
+		 * Upstream fix: uclamp_rq_dec_id() sets UCLAMP_FLAG_IDLE if @p was
+		 * the last clamped task on @rq; clear it after re-enqueueing so the
+		 * next waking task cannot overwrite rq->uclamp[UCLAMP_MAX].value
+		 * below @p's active bucket->value (deactivate_task+0x3c8 warning).
+		 */
+		if (uclamp_requeued && (rq->uclamp_flags & UCLAMP_FLAG_IDLE))
+			rq->uclamp_flags &= ~UCLAMP_FLAG_IDLE;
 	}
 
 	task_rq_unlock(rq, p, &rf);
