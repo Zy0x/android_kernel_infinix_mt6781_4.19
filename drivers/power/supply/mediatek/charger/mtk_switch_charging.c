@@ -495,23 +495,41 @@ static void swchg_select_cv(struct charger_manager *info)
 			return;
 		}
 
-	/* dynamic cv + R1.097 Safe IR-Compensated CV on RT9471 (10mV steps):
-	 * Compensates ~45mOhm PCB/FET trace drop while IBAT > 350mA so actual cell
-	 * reaches true 4.45V without sagging to 4.42V, stepping cleanly back to
-	 * exact 4450mV once cell hits >= 4448mV or IBAT <= 350mA (zero overvoltage).
+	/* dynamic cv + R1.098 Zero-Chatter Hysteretic IR-Compensated CV on RT9471:
+	 * Smoothly steps 4470 -> 4460 -> 4450mV with 12mV / 120mA deadband so screen-ON
+	 * load fluctuations never bounce CV registers while keeping cell strictly <= 4.45V.
 	 */
 	constant_voltage = info->data.battery_cv;
 	mtk_get_dynamic_cv(info, &constant_voltage);
-	if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
-	    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 46 &&
-	    constant_voltage >= 4450000 && constant_voltage < 4470000) {
-		int vbat_mv = battery_get_bat_voltage();
-		int ibat_ma = battery_get_bat_current() / 10;
+	{
+		static u32 ir_cv_uv = 4450000;
 
-		if (ibat_ma > 550 && vbat_mv < 4450)
-			constant_voltage = 4470000;
-		else if (ibat_ma > 350 && vbat_mv < 4450)
-			constant_voltage = 4460000;
+		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
+		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 46 &&
+		    constant_voltage >= 4450000 && constant_voltage < 4470000) {
+			int vbat_mv = battery_get_bat_voltage();
+			int ibat_ma = battery_get_bat_current() / 10;
+
+			if (vbat_mv >= 4456) {
+				ir_cv_uv = 4450000;
+			} else if (ir_cv_uv >= 4470000) {
+				if (ibat_ma <= 450 || vbat_mv >= 4452)
+					ir_cv_uv = 4460000;
+			} else if (ir_cv_uv >= 4460000) {
+				if (ibat_ma > 620 && vbat_mv < 4438)
+					ir_cv_uv = 4470000;
+				else if (ibat_ma <= 330 || vbat_mv >= 4454)
+					ir_cv_uv = 4450000;
+			} else {
+				if (ibat_ma > 620 && vbat_mv < 4438)
+					ir_cv_uv = 4470000;
+				else if (ibat_ma > 420 && vbat_mv < 4442)
+					ir_cv_uv = 4460000;
+			}
+			constant_voltage = ir_cv_uv;
+		} else {
+			ir_cv_uv = 4450000;
+		}
 	}
 
 	charger_dev_set_constant_voltage(info->chg1_dev, constant_voltage);

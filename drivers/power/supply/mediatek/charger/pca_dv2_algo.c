@@ -830,22 +830,36 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		PCA_ERR("get ibat fail(%d)\n", ret);
 		return;
 	}
-	ircmp = div1000(ibat * data->r_bat);
-	/*
-	 * For safety,
-	 * if state is CC_CV, ircmp can only be smaller than previous one
-	 */
-	if (data->state == DV2_ALGO_CC_CV)
-		ircmp = min(data->vbat_ircmp, ircmp);
-	/* Dynamic Turbo IR Headroom: +25mV clamp for 0-95%, pure CV at 96-100% */
 	if (g_lynx_hyper_charge) {
-		int uisoc = battery_get_uisoc();
-		if (uisoc > 0 && uisoc < 96)
-			desc->ircmp_vclamp = 25;
-		else
-			desc->ircmp_vclamp = 0;
+		/*
+		 * R1.098 Safe Dynamic Turbo IR Compensation for RT9759:
+		 * Fixes stock soft-start lock (r_bat=5mOhm + min(prev,cur) stuck at 1mV).
+		 * Compensates conservative 15mOhm PCB trace drop between RT9759 pin and cell
+		 * strictly gated by real cell voltage & temp so actual cell stays <= 4.45V:
+		 * - IBAT >= 2000mA & cell < 4438mV: up to +40mV (pin max 4510mV)
+		 * - IBAT >= 1200mA & cell < 4446mV: up to +20mV (pin max 4490mV)
+		 * - Otherwise: 0mV (exact 4470mV pure CV)
+		 */
+		int bat_t = battery_get_bat_temperature();
+		int vbat_true = battery_get_bat_voltage();
+		u32 eff_rbat = max_t(u32, data->r_bat, 15U);
+		u32 vclamp = 0;
+
+		if (bat_t < 46 && ibat >= 2000 &&
+		    (vbat_true < 4438 || (data->vbat_ircmp > 20 && vbat_true < 4444)))
+			vclamp = 40;
+		else if (bat_t < 46 && ibat >= 1200 &&
+			 (vbat_true < 4446 || (data->vbat_ircmp > 0 && vbat_true < 4450)))
+			vclamp = 20;
+		desc->ircmp_vclamp = vclamp;
+		ircmp = div1000((u32)max(ibat, 0) * eff_rbat);
+		data->vbat_ircmp = min(vclamp, ircmp);
+	} else {
+		ircmp = div1000(ibat * data->r_bat);
+		if (data->state == DV2_ALGO_CC_CV)
+			ircmp = min(data->vbat_ircmp, ircmp);
+		data->vbat_ircmp = min(desc->ircmp_vclamp, ircmp);
 	}
-	data->vbat_ircmp = min(desc->ircmp_vclamp, ircmp);
 	PCA_INFO("vbat_ircmp(vclamp,ibat,rbat)=%d(%d,%d,%d)\n",
 		 data->vbat_ircmp, desc->ircmp_vclamp, ibat, data->r_bat);
 }
