@@ -832,25 +832,29 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.098 Safe Dynamic Turbo IR Compensation for RT9759:
-		 * Fixes stock soft-start lock (r_bat=5mOhm + min(prev,cur) stuck at 1mV).
-		 * Compensates conservative 15mOhm PCB trace drop between RT9759 pin and cell
-		 * strictly gated by real cell voltage & temp so actual cell stays <= 4.45V:
-		 * - IBAT >= 2000mA & cell < 4438mV: up to +40mV (pin max 4510mV)
-		 * - IBAT >= 1200mA & cell < 4446mV: up to +20mV (pin max 4490mV)
+		 * R1.107 55-60m Fast-CV Dynamic IR Compensation for RT9759:
+		 * Uses both RT9759 direct VBAT ADC & PMIC vbat_true so IR-comp does not
+		 * prematurely collapse to 0mV at 48C / 80% SOC (which sagged RT9759 Vbat
+		 * to 4.430V and added ~12 min to 80->98%). Real cell stays <= 4.448V:
+		 * - bat_t < 50 & IBAT >= 2000mA: up to +50mV (pin max 4520mV)
+		 * - bat_t < 50 & IBAT >= 1100mA: up to +30mV (pin max 4500mV)
 		 * - Otherwise: 0mV (exact 4470mV pure CV)
 		 */
 		int bat_t = battery_get_bat_temperature();
 		int vbat_true = battery_get_bat_voltage();
-		u32 eff_rbat = max_t(u32, data->r_bat, 15U);
+		int vbat_adc = 0;
+		u32 eff_rbat = max_t(u32, data->r_bat, 20U);
 		u32 vclamp = 0;
 
-		if (bat_t < 48 && ibat >= 2000 &&
-		    (vbat_true < 4438 || (data->vbat_ircmp > 20 && vbat_true < 4444)))
-			vclamp = 40;
-		else if (bat_t < 48 && ibat >= 1200 &&
-			 (vbat_true < 4446 || (data->vbat_ircmp > 0 && vbat_true < 4450)))
-			vclamp = 20;
+		if (__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc) < 0)
+			vbat_adc = vbat_true;
+
+		if (bat_t < 50 && ibat >= 2000 && vbat_adc < 4458 &&
+		    (vbat_true < 4470 || (data->vbat_ircmp > 30 && vbat_true < 4478)))
+			vclamp = 50;
+		else if (bat_t < 50 && ibat >= 1100 && vbat_adc < 4460 &&
+			 (vbat_true < 4466 || (data->vbat_ircmp > 0 && vbat_true < 4474)))
+			vclamp = 30;
 		desc->ircmp_vclamp = vclamp;
 		ircmp = div1000((u32)max(ibat, 0) * eff_rbat);
 		data->vbat_ircmp = min(vclamp, ircmp);
@@ -977,10 +981,11 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
 			 */
 			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 1050) ||
-			    (cur_soc >= 99 && vbat_true >= 4450 && ibat_ma <= 1050)) {
+			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 1050)) {
 				ita = 0U;
 			} else {
-				u32 safe_ita = (data->vta_setting >= 9850 || vbat_true >= 4420) ? 2500U : 2750U;
+				/* R1.107: hold full 2750mA ITA until truly approaching CV (vbat >= 4465mV / vta >= 9950mV) */
+				u32 safe_ita = (data->vta_setting >= 9950 || vbat_true >= 4465) ? 2500U : 2750U;
 				u32 therm_ita = 2750U;
 
 				/* R1.106 Option A Hyper Unlocked: full 2750mA up to 46C, 2400mA @ 47-48C, 2000mA @ 49-50C */

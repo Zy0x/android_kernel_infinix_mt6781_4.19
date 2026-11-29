@@ -675,8 +675,9 @@ static int battery_get_property(struct power_supply *psy,
 			val->intval = 100;
 		} else {
 			val->intval = battery_get_soc();
-			/* True 100% Saturation Gate (R1.097): hold UI honestly at 99% while charging
-			 * until cell truly saturates (VBAT >= 4440mV & IBAT <= 300mA) or FULL/Bypass.
+			/* True 100% Gemuk Gate (R1.107): aligned with empirical 98.5-100% real SOC
+			 * (VBAT >= 4445mV & IBAT <= 480mA, ~0.09C on 5000mAh) so UI never gets stuck
+			 * 20+ min at 99% once real cell is already 99%+ full.
 			 */
 			if (val->intval >= 100 &&
 			    mt_get_charger_type() != CHARGER_UNKNOWN &&
@@ -685,7 +686,7 @@ static int battery_get_property(struct power_supply *psy,
 				int sat_vbat = battery_get_bat_voltage();
 				int sat_ibat_ma = battery_get_bat_current() / 10;
 
-				if (sat_ibat_ma > 300 || sat_vbat < 4440)
+				if (sat_ibat_ma > 480 || sat_vbat < 4445)
 					val->intval = 99;
 			}
 		}

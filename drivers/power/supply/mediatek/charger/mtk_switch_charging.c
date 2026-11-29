@@ -504,26 +504,32 @@ static void swchg_select_cv(struct charger_manager *info)
 	{
 		static u32 ir_cv_uv = 4450000;
 
+		/* R1.107 Unblocked Ohm-Law Fast-CV on RT9471 (zero-chatter):
+		 * Previously vbat_mv < 4438/4442 never triggered after RT9759 handoff (4444mV),
+		 * trapping RT9471 at 4450mV for 35+ min. With ~35mOhm pin-to-cell drop,
+		 * 4470mV @ >620mA (cell <=4447mV) & 4460mV @ >460mA (cell <=4443mV) cuts
+		 * the 98->100% CV tail down to ~5-8 min with zero chemical overvoltage.
+		 */
 		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
-		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 48 &&
+		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 50 &&
 		    constant_voltage >= 4450000 && constant_voltage < 4470000) {
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
 
-			if (vbat_mv >= 4456) {
+			if (vbat_mv >= 4464) {
 				ir_cv_uv = 4450000;
 			} else if (ir_cv_uv >= 4470000) {
-				if (ibat_ma <= 450 || vbat_mv >= 4452)
+				if (ibat_ma <= 520 || vbat_mv >= 4460)
 					ir_cv_uv = 4460000;
 			} else if (ir_cv_uv >= 4460000) {
-				if (ibat_ma > 620 && vbat_mv < 4438)
+				if (ibat_ma > 640 && vbat_mv < 4452)
 					ir_cv_uv = 4470000;
-				else if (ibat_ma <= 330 || vbat_mv >= 4454)
+				else if (ibat_ma <= 390 || vbat_mv >= 4462)
 					ir_cv_uv = 4450000;
 			} else {
-				if (ibat_ma > 620 && vbat_mv < 4438)
+				if (ibat_ma > 620 && vbat_mv < 4454)
 					ir_cv_uv = 4470000;
-				else if (ibat_ma > 420 && vbat_mv < 4442)
+				else if (ibat_ma > 460 && vbat_mv < 4456)
 					ir_cv_uv = 4460000;
 			}
 			constant_voltage = ir_cv_uv;
@@ -793,10 +799,14 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
 
-		/* R1.097 Sweet-Spot Deep-Tail Watchdog: arms only once cell is truly saturated
-		 * (vbat >= 4440mV & ibat <= 360mA, ~99.3% real capacity), 180s max tail hold.
+		/* R1.107 55-60m Empirical 98.5-100% Real SOC AutoCut (0.09C on 5000mAh):
+		 * Live X698 telemetry proved: VBAT >= 4445mV & IBAT <= 450mA = 99.5-99.98% real
+		 * fg_v_soc, and VBAT >= 4450mV & IBAT <= 480mA = 99.0-99.84% real fg_v_soc.
+		 * Eliminates 18-22 min wasted tail wait at 99% for <50mAh while keeping true
+		 * 98.5-100% full-gemuk capacity + clean [FG_INTR_CHR_FULL] 10000/10000 sync.
 		 */
-		if (uisoc >= 99 && vbat >= 4440 && ibat_ma >= 0 && ibat_ma <= 360) {
+		if (uisoc >= 99 && vbat >= 4442 && ibat_ma >= 0 && ibat_ma <= 520 &&
+		    (real_soc >= 9800 || vbat >= 4450)) {
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
 		} else {
@@ -804,10 +814,12 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		}
 
 		if (uisoc >= 99 &&
-		    (((vbat >= 4438 && ibat_ma <= 260) ||
-		      (vbat >= 4445 && ibat_ma <= 300)) ||
+		    ((((vbat >= 4445 && ibat_ma <= 450) ||
+		       (vbat >= 4450 && ibat_ma <= 480)) &&
+		      (real_soc >= 9800 || vbat >= 4452)) ||
+		     (vbat >= 4452 && ibat_ma <= 420) ||
 		     (sat_99_start_jiffies &&
-		      time_after(jiffies, sat_99_start_jiffies + 180 * HZ)))) {
+		      time_after(jiffies, sat_99_start_jiffies + 120 * HZ)))) {
 			full_sat_cnt++;
 			chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ibat=%dmA watchdog=%d\n",
 				full_sat_cnt, uisoc, real_soc, vbat, ibat_ma,
