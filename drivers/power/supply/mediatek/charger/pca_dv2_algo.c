@@ -845,10 +845,10 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 eff_rbat = max_t(u32, data->r_bat, 15U);
 		u32 vclamp = 0;
 
-		if (bat_t < 46 && ibat >= 2000 &&
+		if (bat_t < 48 && ibat >= 2000 &&
 		    (vbat_true < 4438 || (data->vbat_ircmp > 20 && vbat_true < 4444)))
 			vclamp = 40;
-		else if (bat_t < 46 && ibat >= 1200 &&
+		else if (bat_t < 48 && ibat >= 1200 &&
 			 (vbat_true < 4446 || (data->vbat_ircmp > 0 && vbat_true < 4450)))
 			vclamp = 20;
 		desc->ircmp_vclamp = vclamp;
@@ -875,7 +875,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 	mutex_lock(&data->ext_lock);
 	{
 		int bat_t = battery_get_bat_temperature();
-		bool hyper_cv = g_lynx_hyper_charge && (bat_t < 49);
+		bool hyper_cv = g_lynx_hyper_charge && (bat_t < 51);
 
 		if (!hyper_cv && data->jeita_vbat_cv > 0)
 			cv_no_ircmp = min_t(u32, cv_no_ircmp, data->jeita_vbat_cv);
@@ -924,7 +924,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 	mutex_lock(&data->ext_lock);
 	{
 		int bat_t = battery_get_bat_temperature();
-		bool unthrottle = g_lynx_hyper_charge && (bat_t < 49);
+		bool unthrottle = g_lynx_hyper_charge && (bat_t < 51);
 
 		if (!unthrottle && data->thermal_throttling >= 0)
 			ita = min_t(u32, ita, data->thermal_throttling);
@@ -983,11 +983,10 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita = (data->vta_setting >= 9850 || vbat_true >= 4420) ? 2500U : 2750U;
 				u32 therm_ita = 2750U;
 
-				if (bat_t >= 47)
-					therm_ita = 1400U;
-				else if (bat_t >= 45)
-					therm_ita = 1950U;
-				else if (bat_t >= 43)
+				/* R1.106 Option A Hyper Unlocked: full 2750mA up to 46C, 2400mA @ 47-48C, 2000mA @ 49-50C */
+				if (bat_t >= 49)
+					therm_ita = 2000U;
+				else if (bat_t >= 47)
 					therm_ita = 2400U;
 				safe_ita = min_t(u32, safe_ita, therm_ita);
 				ita = min_t(u32, ita, safe_ita);
@@ -3164,8 +3163,8 @@ static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 	int eff_very_hot = tdata->temp_level_def[DV2_THERMAL_VERY_HOT];
 
 	if (g_lynx_hyper_charge && strcmp(tdata->name, "tbat") == 0 &&
-	    eff_very_hot < 49)
-		eff_very_hot = 49;
+	    eff_very_hot < 51)
+		eff_very_hot = 51;
 
 	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
@@ -3910,7 +3909,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 		int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
-		    bat_t < 46 &&
+		    bat_t < 48 &&
 		    ((soc_ret == 0 && cur_soc < 95) ||
 		     (vbat_ret == 0 && vbat_mv < 4450))) {
 			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",

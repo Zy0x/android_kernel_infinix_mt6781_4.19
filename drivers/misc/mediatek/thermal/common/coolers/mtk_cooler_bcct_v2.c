@@ -376,7 +376,7 @@ static void chrlmt_set_limit_handler(struct work_struct *work)
 		 * keep HV enabled under Lynx Hyper Charge below the 49C safety ceiling.
 		 */
 		if (chrlmt_bat_chr_curr_limit == 0 &&
-		    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
+		    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
 			charger_manager_enable_high_voltage_charging(
 						pthermal_consumer, false);
 

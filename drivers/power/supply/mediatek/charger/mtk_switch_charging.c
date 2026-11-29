@@ -353,17 +353,17 @@ hyper_check:
 	{
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
-		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 49);
+		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 51);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
-			u32 target_aicr = (bat_t >= 47) ? 2200000U : 3000000U;
-			u32 target_ichg = (bat_t >= 47) ? 2200000U : 3200000U;
-			/* Keep AICR=3000mA (<47C) across 0%-100% so VSYS has full headroom during
+			u32 target_aicr = (bat_t >= 49) ? 2400000U : 3000000U;
+			u32 target_ichg = (bat_t >= 49) ? 2400000U : 3200000U;
+			/* Keep AICR=3000mA (<49C) across 0%-100% so VSYS has full headroom during
 			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
 			 */
 			if (pdata->input_current_limit < target_aicr)
 				pdata->input_current_limit = target_aicr;
-			else if (bat_t >= 47 && pdata->input_current_limit > target_aicr)
+			else if (bat_t >= 49 && pdata->input_current_limit > target_aicr)
 				pdata->input_current_limit = target_aicr;
 			if (uisoc < 96 || battery_get_bat_voltage() < 4320) {
 				if (bat_t >= 47)
@@ -488,7 +488,7 @@ static void swchg_select_cv(struct charger_manager *info)
 	u32 constant_voltage;
 
 	if (info->enable_sw_jeita &&
-	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
 		if (info->sw_jeita.cv != 0) {
 			charger_dev_set_constant_voltage(info->chg1_dev,
 							info->sw_jeita.cv);
@@ -505,7 +505,7 @@ static void swchg_select_cv(struct charger_manager *info)
 		static u32 ir_cv_uv = 4450000;
 
 		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
-		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 46 &&
+		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 48 &&
 		    constant_voltage >= 4450000 && constant_voltage < 4470000) {
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
@@ -684,7 +684,7 @@ static int mtk_switch_chr_pe50_running(struct charger_manager *info)
 	mtk_pe50_thermal_throttling(info,
 				    dvchg_data->thermal_input_current_limit);
 	if (info->enable_sw_jeita &&
-	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 49))
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
 		mtk_pe50_set_jeita_vbat_cv(info, info->sw_jeita.cv);
 	else
 		mtk_pe50_set_jeita_vbat_cv(info, -1);
