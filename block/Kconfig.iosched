@@ -71,6 +71,14 @@ config MQ_IOSCHED_DEADLINE
 	---help---
 	  MQ version of the deadline IO scheduler.
 
+config MQ_IOSCHED_SSG
+	tristate "SSG (Samsung Simple Group) blk-mq I/O scheduler"
+	default y
+	---help---
+	  Samsung Simple Group (SSG) blk-mq I/O scheduler tuned for Android UFS.
+	  Combines low-overhead deadline sorting, foreground sync-read fast-lane,
+	  and sbitmap shallow-depth throttling for async writes and background I/O.
+
 config MQ_IOSCHED_KYBER
 	tristate "Kyber I/O scheduler"
 	default y
