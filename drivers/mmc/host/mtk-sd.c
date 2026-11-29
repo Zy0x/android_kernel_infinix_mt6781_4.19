@@ -3325,6 +3325,12 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	pm_runtime_set_autosuspend_delay(host->dev, MTK_MMC_AUTOSUSPEND_DELAY);
 	pm_runtime_use_autosuspend(host->dev);
 	pm_runtime_enable(host->dev);
+	/* R1.110: Lock external MicroSD directly to empirically proven thermal-proof
+	 * 96 MHz SDR104 (32/32 taps, 44 MB/s, 8GB 0-drop) on boot without burning 3x
+	 * failed 192MHz PORs during boot storm (manual echo 156/192 > sd_reprobe still works).
+	 */
+	if (!(mmc->caps & MMC_CAP_NONREMOVABLE) && mmc->f_max > 100000000)
+		mmc->f_max = 100000000;
 	ret = mmc_add_host(mmc);
 
 	if (ret)

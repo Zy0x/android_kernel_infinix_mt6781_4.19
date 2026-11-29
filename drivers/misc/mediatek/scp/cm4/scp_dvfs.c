@@ -687,7 +687,7 @@ void mt_scp_dvfs_state_dump(void)
 	unsigned int scp_state;
 
 	scp_state = readl(SCP_A_SLEEP_DEBUG_REG);
-	printk_deferred("scp status: %s\n",
+	pr_debug("scp status: %s\n",
 		((scp_state & IN_DEBUG_IDLE) == IN_DEBUG_IDLE) ? "idle mode"
 		: ((scp_state & ENTERING_SLEEP) == ENTERING_SLEEP) ?
 			"enter sleep"

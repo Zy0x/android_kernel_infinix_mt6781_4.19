@@ -1278,14 +1278,8 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 	}
 	sd_tier_retries = 0;
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		if (host->f_max > 135000000) {
-			pr_warn("%s: SDR104 %uMHz unstable -> stepping to SDR104 130MHz (Integer-N MSDCPLL 520M/4, ~60 MB/s)\n",
-				mmc_hostname(host), host->f_max / 1000000);
-			host->f_max = 131000000;
-			return true;
-		}
 		if (host->f_max > 105000000) {
-			pr_warn("%s: SDR104 %uMHz unstable -> stepping to SDR104 96MHz (msdcpll_d2/2, ~44 MB/s)\n",
+			pr_warn("%s: SDR104 %uMHz unstable -> stepping cleanly to SDR104 96MHz (32/32 taps, ~44 MB/s)\n",
 				mmc_hostname(host), host->f_max / 1000000);
 			host->f_max = 100000000;
 			return true;

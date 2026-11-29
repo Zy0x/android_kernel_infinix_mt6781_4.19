@@ -7529,8 +7529,14 @@ static void setup_per_zone_lowmem_reserve(void)
 
 static void __setup_per_zone_wmarks(void)
 {
+	/* R1.110 Anti-Allocstall Proactive kswapd Runway: guarantee >= 32MB extra_free
+	 * & >= 110 watermark_scale_factor so kswapd reclaims asynchronously well before
+	 * foreground threads ever stall in pgscan_direct.
+	 */
+	unsigned long eff_efk = max_t(unsigned long, extra_free_kbytes, 32768UL);
+	int eff_wsf = max_t(int, watermark_scale_factor, 110);
 	unsigned long pages_min = min_free_kbytes >> (PAGE_SHIFT - 10);
-	unsigned long pages_low = extra_free_kbytes >> (PAGE_SHIFT - 10);
+	unsigned long pages_low = eff_efk >> (PAGE_SHIFT - 10);
 	unsigned long lowmem_pages = 0;
 	struct zone *zone;
 	unsigned long flags;
@@ -7580,7 +7586,7 @@ static void __setup_per_zone_wmarks(void)
 		 */
 		min = max_t(u64, min >> 2,
 			    mult_frac(zone->managed_pages,
-				      watermark_scale_factor, 10000));
+				      eff_wsf, 10000));
 
 		zone->watermark[WMARK_LOW]  = min_wmark_pages(zone) +
 					low + min;

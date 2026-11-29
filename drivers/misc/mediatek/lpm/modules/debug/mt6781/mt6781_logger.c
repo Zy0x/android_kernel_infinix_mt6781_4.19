@@ -399,6 +399,9 @@ static u32 is_blocked_cnt;
 	if (is_blocked_cnt < IS_BLOCKED_OVER_TIMES)
 		return;
 
+	/* R1.110: Eliminate 5,000 Hz Big-Core CPU6/7 printk_deferred & logbuf_lock storm */
+	return;
+
 	/* Show who is blocking system LPM */
 	log_size += scnprintf(log_buf + log_size,
 		LOG_BUF_SIZE - log_size,

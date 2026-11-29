@@ -1589,9 +1589,9 @@ static ssize_t show_Battery_Temperature(
 	struct device *dev, struct device_attribute *attr,
 					       char *buf)
 {
-	bm_err("%s: %d %d\n",
-		__func__,
-		battery_main.BAT_batt_temp, gm.fixed_bat_tmp);
+	bm_debug("%s: %d %d\n",
+		 __func__,
+		 battery_main.BAT_batt_temp, gm.fixed_bat_tmp);
 	return sprintf(buf, "%d\n", gm.fixed_bat_tmp);
 }
 
