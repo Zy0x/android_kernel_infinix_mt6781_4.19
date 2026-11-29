@@ -993,15 +993,36 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 {
 	struct clk *mux;
 	struct clk *target;
+	struct clk *msdcpll;
+	struct clk *safe_parent;
+	unsigned long want_pll = 384000000UL;
+	unsigned long cur_pll;
 
 	if (!host->mmc || host->mmc->host_function != MSDC_SD || !host->src_clk)
 		return;
 
-	/* Always lock MSDC30_1 onto dedicated low-jitter msdcpll_d2 (192 MHz);
-	 * shared mainpll taps (mainpll_d7/axi_sel) degrade SDXC eye margin.
-	 * Dedicated msdcpll_d2 cleanly serves 192 MHz (div=0, 85 MB/s) and
-	 * 96 MHz (div=1, ~45 MB/s) with 25-32 tap eye windows.
+	/*
+	 * R1.109 Dedicated Integer-N MSDCPLL Selector (UFS-only X698 MT6781):
+	 * APMIXED_MSDCPLL is exclusive to external MicroSD on UFS boards.
+	 * Using 4x Integer-N multiples of 26MHz + MSDC div/2 yields zero
+	 * fractional-N jitter AND exact 50.0% clock duty-cycle:
+	 *   156 MHz -> MSDCPLL 624M (msdcpll_d2=312M /2=156M, ~70 MB/s)
+	 *   143 MHz -> MSDCPLL 572M (msdcpll_d2=286M /2=143M, ~65 MB/s)
+	 *   130 MHz -> MSDCPLL 520M (msdcpll_d2=260M /2=130M, ~60 MB/s)
+	 *   117 MHz -> MSDCPLL 468M (msdcpll_d2=234M /2=117M, ~54 MB/s)
+	 *   192/96/48 MHz -> MSDCPLL 384M (msdcpll_d2=192M /1,/2,/4)
 	 */
+	if (timing == MMC_TIMING_UHS_SDR104 && hz > 105000000 && hz < 185000000) {
+		if (hz >= 150000000)
+			want_pll = 624000000UL;      /* -> 156 MHz (/2) */
+		else if (hz >= 138000000)
+			want_pll = 572000000UL;      /* -> 143 MHz (/2) */
+		else if (hz >= 124000000)
+			want_pll = 520000000UL;      /* -> 130 MHz (/2) */
+		else
+			want_pll = 468000000UL;      /* -> 117 MHz (/2) */
+	}
+
 	target = __clk_lookup("msdcpll_d2");
 	if (!target)
 		return;
@@ -1010,6 +1031,26 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	if (!mux)
 		mux = host->src_clk;
 
+	msdcpll = __clk_lookup("msdcpll");
+	if (!IS_ERR_OR_NULL(msdcpll)) {
+		cur_pll = clk_get_rate(msdcpll);
+		if (cur_pll != want_pll) {
+			/* Park mux on glitch-free parent while relocking MSDCPLL */
+			if (clk_get_parent(mux) == target) {
+				safe_parent = __clk_lookup("univpll_d3_d2");
+				if (IS_ERR_OR_NULL(safe_parent))
+					safe_parent = __clk_lookup("clk26m");
+				if (!IS_ERR_OR_NULL(safe_parent))
+					(void)clk_set_parent(mux, safe_parent);
+			}
+			if (clk_set_rate(msdcpll, want_pll) == 0) {
+				dev_info(host->dev,
+					 "msdc_sd: MSDCPLL %lu -> %lu Hz (req=%u Hz)\n",
+					 cur_pll, clk_get_rate(msdcpll), hz);
+			}
+		}
+	}
+
 	if (clk_get_parent(mux) != target) {
 		if (clk_set_parent(mux, target) == 0) {
 			host->src_clk_freq = clk_get_rate(host->src_clk);
@@ -1017,6 +1058,10 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 				 "msdc_sd: mux msdc30_1_sel -> msdcpll_d2 (%u Hz) timing=%u req=%u\n",
 				 host->src_clk_freq, timing, hz);
 		}
+	} else {
+		unsigned long rate = clk_get_rate(host->src_clk);
+		if (rate > 0)
+			host->src_clk_freq = rate;
 	}
 }
 
@@ -3005,11 +3050,13 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	ret = kstrtoul(buf, 0, &val);
 	if (ret)
 		return ret;
-	if (val != 1)
-		return -EINVAL;
-
 	pm_runtime_get_sync(dev);
-	ret = mmc_sd_force_reprobe_max(mmc);
+	if (val == 1)
+		ret = mmc_sd_force_reprobe_max(mmc);
+	else if (val >= 96 && val <= 200)
+		ret = mmc_sd_reprobe_at_hz(mmc, (u32)(val * 1000000UL + (val <= 180 ? 1000000UL : 0UL)));
+	else
+		ret = -EINVAL;
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
 	if (ret)

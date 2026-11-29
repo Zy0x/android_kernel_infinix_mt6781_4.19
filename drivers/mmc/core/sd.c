@@ -1278,9 +1278,15 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 	}
 	sd_tier_retries = 0;
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		if (host->f_max > 110000000) {
-			pr_warn("%s: SDR104 192MHz unstable -> stepping to SDR104 96MHz (msdcpll_d2/2, ~45 MB/s)\n",
-				mmc_hostname(host));
+		if (host->f_max > 135000000) {
+			pr_warn("%s: SDR104 %uMHz unstable -> stepping to SDR104 130MHz (Integer-N MSDCPLL 520M/4, ~60 MB/s)\n",
+				mmc_hostname(host), host->f_max / 1000000);
+			host->f_max = 131000000;
+			return true;
+		}
+		if (host->f_max > 105000000) {
+			pr_warn("%s: SDR104 %uMHz unstable -> stepping to SDR104 96MHz (msdcpll_d2/2, ~44 MB/s)\n",
+				mmc_hostname(host), host->f_max / 1000000);
 			host->f_max = 100000000;
 			return true;
 		}
@@ -1318,7 +1324,7 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	 * tier (~45 MB/s raw / 77 MB/s burst): lock strongly (8 retries / 10s decay) so
 	 * transient thermal bursts never collapse it to 48 MHz HS.
 	 */
-	if ((host->caps & MMC_CAP_UHS_SDR104) && host->f_max <= 110000000) {
+	if ((host->caps & MMC_CAP_UHS_SDR104) && host->f_max <= 135000000) {
 		max_retries = 8;
 		decay_window = 10 * HZ;
 	}
@@ -1383,6 +1389,45 @@ int mmc_sd_force_reprobe_max(struct mmc_host *host)
 	return err;
 }
 EXPORT_SYMBOL_GPL(mmc_sd_force_reprobe_max);
+
+int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
+{
+	int err;
+
+	if (!host || target_hz < 50000000 || target_hz > 208000000)
+		return -EINVAL;
+
+	mmc_claim_host(host);
+	if (!host->card || !mmc_card_sd(host->card) ||
+	    host->bus_ops != &mmc_sd_ops) {
+		mmc_release_host(host);
+		return -ENODEV;
+	}
+
+	if (!sd_saved_f_max) {
+		sd_saved_uhs_caps = host->caps & (MMC_CAP_UHS_SDR104 |
+						  MMC_CAP_UHS_SDR50 |
+						  MMC_CAP_UHS_DDR50 |
+						  MMC_CAP_UHS_SDR25 |
+						  MMC_CAP_UHS_SDR12);
+		sd_saved_f_max = host->f_max;
+	}
+	host->caps |= sd_saved_uhs_caps;
+	host->f_max = target_hz;
+	sd_tier_retries = 0;
+
+	pr_info("%s: live reprobe UHS target=%u Hz (sdr104=%d) via 120ms POR\n",
+		mmc_hostname(host), host->f_max,
+		!!(host->caps & MMC_CAP_UHS_SDR104));
+
+	mmc_power_cycle(host, host->card->ocr);
+	err = mmc_sd_init_card(host, host->card->ocr, host->card);
+	if (!err)
+		mmc_card_clr_suspended(host->card);
+	mmc_release_host(host);
+	return err;
+}
+EXPORT_SYMBOL_GPL(mmc_sd_reprobe_at_hz);
 
 /*
  * Starting point for SD card init.
