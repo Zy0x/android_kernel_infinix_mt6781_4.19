@@ -299,6 +299,7 @@ _copy_match:
 			goto _output_error;
 		}
 
+#ifdef CONFIG_KMSAN
 		/* costs ~1%; silence an msan warning when offset == 0 */
 		/*
 		 * note : when partialDecoding, there is no guarantee that
@@ -310,6 +311,7 @@ _copy_match:
 
 			LZ4_write32(op, (U32)offset);
 		}
+#endif
 
 		if (length == ML_MASK) {
 			unsigned int s;

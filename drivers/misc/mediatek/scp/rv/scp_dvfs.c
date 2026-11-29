@@ -790,12 +790,12 @@ void mt_scp_dvfs_state_dump(void)
 	if (dvfs.vlp_support) {
 		slp_pwr_ctrl = readl(SCP_SLP_PWR_CTRL);
 		power_status = readl(SCP_POWER_STATUS);
-		pr_info("scp status: %s, cpu-off config: %s, power status: %s\n",
+		pr_debug("scp status: %s, cpu-off config: %s, power status: %s\n",
 			scp_status,
 			((slp_pwr_ctrl & R_CPU_OFF) == R_CPU_OFF) ? "enable" : "disable",
 			((power_status & POW_ON) == POW_ON) ? "on" : "off");
 	} else {
-		pr_info("scp status: %s\n", scp_status);
+		pr_debug("scp status: %s\n", scp_status);
 	}
 }
 
