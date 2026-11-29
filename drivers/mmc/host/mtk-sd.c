@@ -2070,6 +2070,13 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		}
 		if (!IS_ERR_OR_NULL(host->pinctrl) && !IS_ERR_OR_NULL(host->pins_default))
 			pinctrl_select_state(host->pinctrl, host->pins_default);
+		/* R1.108: Reset retune-storm & edge-force state on Cold POR so post-POR
+		 * UHS tuning never falsely triggers -EIO and drops 96MHz -> 48MHz.
+		 */
+		host->retune_burst_cnt = 0;
+		host->retune_window_jiffies = jiffies;
+		host->edge_force_mode = 0;
+		host->last_tune_sclk = 0;
 		break;
 	default:
 		break;
@@ -2608,7 +2615,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	 * or narrows it (< 18 taps), scan ckgen=0 to slide the data eye back to
 	 * dead-center and lock whichever (ckgen, edge, tap) has widest margin.
 	 */
-	if (is_ext_sd && (len1 < 18 || tap1 < 8 || tap1 > 24)) {
+	if (is_ext_sd && (len1 < 22 || tap1 < 10 || tap1 > 22)) {
 		msdc_scan_64tap_ckgen(host, mmc, opcode, 0, &r0, &f0);
 		use_fall0 = msdc_pick_edge(host, cur_sclk, r0, f0, &tap0, &len0);
 		if (msdc_eye_score(tap0, len0) > msdc_eye_score(tap1, len1)) {
