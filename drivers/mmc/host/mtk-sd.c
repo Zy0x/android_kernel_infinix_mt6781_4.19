@@ -1983,6 +1983,7 @@ static void msdc_init_hw(struct msdc_host *host)
 		clk_disable_unprepare(clk_get_parent(host->src_clk));
 	writel(0x403c0046, host->base + MSDC_PATCH_BIT);
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 1);
+	host->active_ckgen_dly = 1;
 
 	if (host->src_clk_cg)
 		clk_prepare_enable(host->src_clk_cg);
@@ -2252,7 +2253,7 @@ static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
 	struct msdc_delay_phase delay_phase = { 0, };
 
 	if (delay == 0) {
-		dev_err(host->dev, "phase error: [map:%x]\n", delay);
+		dev_dbg(host->dev, "phase error: [map:%x]\n", delay);
 		delay_phase.final_phase = final_phase;
 		return delay_phase;
 	}
@@ -2268,7 +2269,7 @@ static struct msdc_delay_phase get_best_delay(struct msdc_host *host, u32 delay)
 
 	/* Pure dead-center eye-lock across full pass window for symmetric thermal margin */
 	final_phase = (start_final + len_final / 2) % PAD_DELAY_MAX;
-	dev_info(host->dev, "phase: [map:%x] [maxlen:%d] [final:%d]\n",
+	dev_dbg(host->dev, "phase: [map:%x] [maxlen:%d] [final:%d]\n",
 		 delay, len_final, final_phase);
 
 	delay_phase.maxlen = len_final;
@@ -2672,26 +2673,29 @@ static bool msdc_pick_edge(struct msdc_host *host, u32 cur_sclk,
 	return use_fall;
 }
 
-static int msdc_eye_score(u8 tap, u8 len)
+static int msdc_eye_score(struct msdc_delay_phase p, u8 tap, u8 len)
 {
-	int dist;
+	int dist, clip_pen = 0;
 
 	if (tap == 0xff || len == 0)
 		return -1000;
 	dist = (tap > 16) ? (tap - 16) : (16 - tap);
-	return ((int)len * 16) - dist;
+	if (len < PAD_DELAY_MAX && (p.start == 0 || p.start + len >= PAD_DELAY_MAX))
+		clip_pen = 48; /* Prefer unclipped centered eye over tap-0/31 clipped edge */
+	return ((int)len * 16) - dist - clip_pen;
 }
 
 static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 {
 	struct msdc_host *host = mmc_priv(mmc);
-	struct msdc_delay_phase r1, f1, r0, f0;
+	struct msdc_delay_phase r1, f1, rc, fc, win_p;
 	struct msdc_delay_phase final_rise_delay, final_fall_delay;
-	u8 tap1 = 0xff, len1 = 0, tap0 = 0xff, len0 = 0;
-	u8 final_delay, final_maxlen, chosen_ckgen = 1;
-	bool use_fall1, use_fall0, use_fall;
+	u8 tap1 = 0xff, len1 = 0, tapc = 0xff, lenc = 0;
+	u8 final_delay, final_maxlen, base_ckgen, chosen_ckgen;
+	bool use_fall1, use_fallc, use_fall;
 	u32 cur_sclk = mmc->actual_clock;
 	bool is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
+	int best_score;
 
 	if (cur_sclk != host->last_tune_sclk) {
 		host->last_tune_sclk = cur_sclk;
@@ -2713,31 +2717,73 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		}
 	}
 
-	/* Pass 1: standard ckgen_dly=1 */
-	msdc_scan_64tap_ckgen(host, mmc, opcode, 1, &r1, &f1);
+	/* Pass 1: start from last good ckgen_dly (default 1) to avoid needless clock-gate toggles */
+	base_ckgen = (is_ext_sd && host->active_ckgen_dly <= 8) ? host->active_ckgen_dly : 1;
+	if (!is_ext_sd)
+		base_ckgen = 1;
+	chosen_ckgen = base_ckgen;
+	msdc_scan_64tap_ckgen(host, mmc, opcode, base_ckgen, &r1, &f1);
 	use_fall1 = msdc_pick_edge(host, cur_sclk, r1, f1, &tap1, &len1);
 	final_rise_delay = r1;
 	final_fall_delay = f1;
 	use_fall = use_fall1;
 	final_delay = tap1;
 	final_maxlen = len1;
+	win_p = use_fall1 ? f1 : r1;
+	best_score = msdc_eye_score(win_p, tap1, len1);
 
 	/*
-	 * Adaptive ckgen_dly eye-centering for external SD:
-	 * When thermal drift (45-48C) clips the ckgen=1 eye near tap 0 (tap < 8)
-	 * or narrows it (< 18 taps), scan ckgen=0 to slide the data eye back to
-	 * dead-center and lock whichever (ckgen, edge, tap) has widest margin.
+	 * Directional adaptive CKGEN eye-centering for external SD (R1.120):
+	 * On MT6781 MSDC1, higher CKGEN_MSDC_DLY_SEL shifts the eye RIGHT (+taps);
+	 * lower shifts it LEFT (-taps). When thermal load (60C SoC / 41C bat) clips
+	 * the eye against tap 0 (start==0, tap<11), step CKGEN upward (3, then 6)
+	 * to re-center the eye to 24-32/32 taps without wasting toggles on ckgen=0.
 	 */
-	if (is_ext_sd && (len1 < 22 || tap1 < 10 || tap1 > 22)) {
-		msdc_scan_64tap_ckgen(host, mmc, opcode, 0, &r0, &f0);
-		use_fall0 = msdc_pick_edge(host, cur_sclk, r0, f0, &tap0, &len0);
-		if (msdc_eye_score(tap0, len0) > msdc_eye_score(tap1, len1)) {
-			chosen_ckgen = 0;
-			final_rise_delay = r0;
-			final_fall_delay = f0;
-			use_fall = use_fall0;
-			final_delay = tap0;
-			final_maxlen = len0;
+	if (is_ext_sd && len1 < 22) {
+		bool left_clipped = (len1 > 0 && win_p.start == 0 && tap1 < 12);
+		bool right_clipped = (len1 > 0 && (win_p.start + len1 >= PAD_DELAY_MAX) && tap1 > 20);
+		u8 cands[3];
+		int ncands = 0, ci;
+
+		if (left_clipped) {
+			cands[ncands++] = (base_ckgen < 3) ? 3 : 6;
+			if (cands[0] < 6)
+				cands[ncands++] = 6;
+			if (base_ckgen != 1)
+				cands[ncands++] = 1;
+		} else if (right_clipped) {
+			cands[ncands++] = 0;
+			if (base_ckgen != 1)
+				cands[ncands++] = 1;
+		} else if (len1 < 16) {
+			if (base_ckgen != 1)
+				cands[ncands++] = 1;
+			cands[ncands++] = 3;
+			cands[ncands++] = 0;
+		}
+
+		for (ci = 0; ci < ncands; ci++) {
+			struct msdc_delay_phase cp;
+			int sc;
+
+			if (cands[ci] == base_ckgen)
+				continue;
+			msdc_scan_64tap_ckgen(host, mmc, opcode, cands[ci], &rc, &fc);
+			use_fallc = msdc_pick_edge(host, cur_sclk, rc, fc, &tapc, &lenc);
+			cp = use_fallc ? fc : rc;
+			sc = msdc_eye_score(cp, tapc, lenc);
+			if (sc > best_score) {
+				best_score = sc;
+				chosen_ckgen = cands[ci];
+				final_rise_delay = rc;
+				final_fall_delay = fc;
+				use_fall = use_fallc;
+				final_delay = tapc;
+				final_maxlen = lenc;
+				/* Stop early once we hit a wide centered eye (>=24 taps) */
+				if (lenc >= 24 && cp.start > 0 && (cp.start + lenc < PAD_DELAY_MAX || lenc == PAD_DELAY_MAX))
+					break;
+			}
 		}
 	}
 
@@ -2788,7 +2834,7 @@ static int msdc_execute_tuning(struct mmc_host *mmc, u32 opcode)
 	struct msdc_host *host = mmc_priv(mmc);
 	int ret;
 	u32 tune_reg = host->dev_comp->pad_tune_reg;
-	dev_info(host->dev, "%s\n", __func__);
+	dev_dbg(host->dev, "%s\n", __func__);
 	if (host->dev_comp->data_tune && host->dev_comp->async_fifo) {
 		ret = msdc_tune_together(mmc, opcode);
 		if (host->hs400_mode) {
