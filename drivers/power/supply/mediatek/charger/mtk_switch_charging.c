@@ -504,32 +504,41 @@ static void swchg_select_cv(struct charger_manager *info)
 	{
 		static u32 ir_cv_uv = 4450000;
 
-		/* R1.107 Unblocked Ohm-Law Fast-CV on RT9471 (zero-chatter):
-		 * Previously vbat_mv < 4438/4442 never triggered after RT9759 handoff (4444mV),
-		 * trapping RT9471 at 4450mV for 35+ min. With ~35mOhm pin-to-cell drop,
-		 * 4470mV @ >620mA (cell <=4447mV) & 4460mV @ >460mA (cell <=4443mV) cuts
-		 * the 98->100% CV tail down to ~5-8 min with zero chemical overvoltage.
+		/* R1.126 ESR-Calibrated Fast-CV on RT9471 (zero-chatter, 81.3mOhm real ESR):
+		 * Compensates ~50% of measured 81.3mOhm pack+BMS ESR so real internal cell
+		 * stays strictly <= 4442mV at every step:
+		 * - 4480mV @ >520mA (real cell <= 4437mV)
+		 * - 4470mV @ >340mA (real cell <= 4442mV)
+		 * - 4460mV @ >230mA (real cell <= 4441mV)
+		 * - 4450mV @ <=210mA or vbat >= 4468mV (clean settle -> autocut 3/3 >= 99.3% OCV)
 		 */
 		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
 		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 50 &&
-		    constant_voltage >= 4450000 && constant_voltage < 4470000) {
+		    constant_voltage >= 4450000 && constant_voltage < 4480000) {
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
 
-			if (vbat_mv >= 4464) {
+			if (vbat_mv >= 4468) {
 				ir_cv_uv = 4450000;
+			} else if (ir_cv_uv >= 4480000) {
+				if (ibat_ma <= 460 || vbat_mv >= 4464)
+					ir_cv_uv = 4470000;
 			} else if (ir_cv_uv >= 4470000) {
-				if (ibat_ma <= 520 || vbat_mv >= 4460)
+				if (ibat_ma > 560 && vbat_mv < 4460)
+					ir_cv_uv = 4480000;
+				else if (ibat_ma <= 300 || vbat_mv >= 4464)
 					ir_cv_uv = 4460000;
 			} else if (ir_cv_uv >= 4460000) {
-				if (ibat_ma > 640 && vbat_mv < 4452)
+				if (ibat_ma > 380 && vbat_mv < 4460)
 					ir_cv_uv = 4470000;
-				else if (ibat_ma <= 390 || vbat_mv >= 4462)
+				else if (ibat_ma <= 210 || vbat_mv >= 4464)
 					ir_cv_uv = 4450000;
 			} else {
-				if (ibat_ma > 620 && vbat_mv < 4454)
+				if (ibat_ma > 520 && vbat_mv < 4462)
+					ir_cv_uv = 4480000;
+				else if (ibat_ma > 340 && vbat_mv < 4462)
 					ir_cv_uv = 4470000;
-				else if (ibat_ma > 460 && vbat_mv < 4456)
+				else if (ibat_ma > 230 && vbat_mv < 4460)
 					ir_cv_uv = 4460000;
 			}
 			constant_voltage = ir_cv_uv;

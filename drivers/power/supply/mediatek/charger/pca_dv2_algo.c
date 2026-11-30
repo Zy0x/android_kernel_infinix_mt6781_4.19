@@ -833,17 +833,22 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.124 Continuous Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
-		 * Replaces R1.107 vbat_adc<4458 / vbat_true<4470 cliff (which collapsed
-		 * vbat_ircmp 50->0mV at 62% SOC due to +50mV PMIC trace offset and froze
-		 * ITA at 1.65A). Using conservative eff_rbat=20mOhm (actual pack+BMS is
-		 * ~45-55mOhm) capped at +70mV (pin max 4540mV, real cell <= 4445mV),
-		 * quantized in 10mV steps with 5mV hysteresis for smooth natural taper.
+		 * R1.126 Calibrated Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
+		 * Measured X698 pack+BMS+trace ESR is ~81.3mOhm (76mV @ 935mA step).
+		 * Using eff_rbat=45mOhm (~55% of real ESR) capped at +120mV (<48C) /
+		 * +80mV (48-49C) holds full CC deep to ~74-76% SOC while guaranteeing
+		 * real jellyroll voltage stays <= 4443mV across the entire 5.6A->0.6A
+		 * sweep, quantized in 10mV steps with 5mV hysteresis.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 20U);
-		u32 vclamp = (bat_t < 50 && ibat >= 600) ? 70U : 0U;
+		u32 eff_rbat = max_t(u32, data->r_bat, 45U);
+		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
+
+		if (bat_t < 48 && ibat >= 600)
+			vclamp = 120U;
+		else if (bat_t < 50 && ibat >= 600)
+			vclamp = 80U;
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
@@ -980,20 +985,50 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 1050)) {
 				ita = 0U;
 			} else {
-				/* R1.125: use direct RT9759 vbat_adc (avoids +50mV PMIC offset) so full 2750mA holds deeper into CC */
+				/*
+				 * R1.126 Precision Thermal-Gated >5A CC + Adapter-Aware Auto-Scaling:
+				 * - 33W RFC (ita_max <= 3000): 2920mA ITA (~5.50-5.60A IBAT, 80mA TA OCP margin)
+				 * - 45W+ PD-PPS (ita_max >= 3300): 3000mA ITA (~5.65A IBAT, zero TA thermal sag)
+				 * - Thermal ladder: <=46C peak, 47C 2650mA, 48C 2400mA, 49C 2050mA, 50C 1650mA
+				 * - Live RT9759 tdie guard (60C->2600mA, 65C->2300mA) & hard BMS anti-OCCP
+				 *   feedback clamp at IBAT >= 5650mA (pack BMS trips at 5.8-6.0A).
+				 */
 				int vbat_adc_lmt = vbat_true;
+				int ibat_adc_lmt = ibat_ma;
+				int tdie = 0;
+				u32 ta_peak_ita = (data->ta_auth_data.ita_max >= 3300U) ? 3000U : 2920U;
 				u32 safe_ita;
-				u32 therm_ita = 2750U;
+				u32 therm_ita = ta_peak_ita;
 
 				__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc_lmt);
-				safe_ita = (data->vta_setting >= 10000 || vbat_adc_lmt >= 4465) ? 2500U : 2750U;
+				__dv2_get_adc(info, PCA_ADCCHAN_IBAT, &ibat_adc_lmt);
+				if (data->is_dvchg_en[DV2_DVCHG_MASTER])
+					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
+							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				/* R1.113 Option 1 Sweet Spot: full 2750mA up to 47C, 2400mA @ 48-49C, 1900mA @ 50C (hard cutoff 51C) */
+				safe_ita = (data->vta_setting >= 10200U || vbat_adc_lmt >= 4560) ? 2650U : ta_peak_ita;
+
 				if (bat_t >= 50)
-					therm_ita = 1900U;
+					therm_ita = 1650U;
+				else if (bat_t >= 49)
+					therm_ita = 2050U;
 				else if (bat_t >= 48)
 					therm_ita = 2400U;
+				else if (bat_t >= 47)
+					therm_ita = 2650U;
+
+				if (tdie >= 65)
+					therm_ita = min_t(u32, therm_ita, 2300U);
+				else if (tdie >= 60)
+					therm_ita = min_t(u32, therm_ita, 2600U);
+
 				safe_ita = min_t(u32, safe_ita, therm_ita);
+
+				if (ibat_adc_lmt >= 5720)
+					safe_ita = min_t(u32, safe_ita, 2750U);
+				else if (ibat_adc_lmt >= 5650)
+					safe_ita = min_t(u32, safe_ita, 2850U);
+
 				ita = min_t(u32, ita, safe_ita);
 			}
 		}
@@ -1134,8 +1169,10 @@ static int __dv2_set_dvchg_protection(struct dv2_algo_info *info, bool dual)
 		return ret;
 	}
 
-	/* VBATOVP */
-	vbatovp = percent(desc->vbat_cv + desc->ircmp_vclamp,
+	/* VBATOVP (R1.126: ensure 10% headroom above +120mV Hyper IR-Comp peak) */
+	vbatovp = percent(desc->vbat_cv +
+			  max_t(u32, desc->ircmp_vclamp,
+				g_lynx_hyper_charge ? 120U : 0U),
 			  DV2_VBATOVP_RATIO);
 	ret = prop_chgalgo_set_vbatovp(data->pca_dvchg[DV2_DVCHG_MASTER],
 				       vbatovp);
