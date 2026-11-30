@@ -38,7 +38,7 @@ static int pmic_ipi_to_sspm(struct pmic_ipi_cmds *ipi_cmd)
 		return ret;
 	}
 	if (sspm_pmic_ack) {
-		pr_notice("[PMIC] IPI fail, ackdata=%d\n", sspm_pmic_ack);
+		pr_debug("[PMIC] IPI fail, ackdata=%d\n", sspm_pmic_ack);
 		return sspm_pmic_ack;
 	}
 	return 0;

@@ -940,6 +940,7 @@ static bool mmc_sd_card_using_v18(struct mmc_card *card)
 static int sd_tier_retries;
 static u32 sd_saved_uhs_caps;
 static u32 sd_saved_f_max;
+static unsigned long sd_stepdown_jiffies;
 static bool mmc_sd_step_down_tier(struct mmc_host *host);
 
 int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
@@ -1210,10 +1211,22 @@ static int _mmc_sd_resume(struct mmc_host *host)
 		goto out;
 
 	/*
-	 * Keep locked on the highest verified zero-error speed tier instead of blindly
-	 * bouncing back into a warm-failing tier every 180s. Explicit max-tier reprobe
-	 * remains available anytime via /sys/devices/platform/externdevice/sd_reprobe.
+	 * R1.121 Smart Auto-Promote on Resume:
+	 * If external SD previously stepped down from SDR104 to 48 MHz 3.3V HS during
+	 * a hot burst, restore our proven 96 MHz SDR104 tier (~44 MB/s, 32/32 FALL eye)
+	 * on system resume after >= 120s cooldown. Zero extra POR cycles since resume
+	 * already power-cycles and re-initializes the card cleanly.
 	 */
+	if (sd_saved_uhs_caps &&
+	    !(host->caps & MMC_CAP_UHS_SDR104) &&
+	    time_after(jiffies, sd_stepdown_jiffies + 120 * HZ)) {
+		host->caps |= sd_saved_uhs_caps;
+		host->f_max = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
+			      ? sd_saved_f_max : 100000000;
+		sd_tier_retries = 0;
+		pr_info("%s: Auto-promoting SD back to 96MHz SDR104 on resume (f_max=%u)\n",
+			mmc_hostname(host), host->f_max);
+	}
 
 	mmc_power_up(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
@@ -1286,6 +1299,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		}
 		pr_warn("%s: SDR104 96MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
 			mmc_hostname(host));
+		sd_stepdown_jiffies = jiffies;
 		host->f_max = 200000000;
 		host->caps &= ~(MMC_CAP_UHS_SDR104 | MMC_CAP_UHS_SDR50 |
 				MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 |

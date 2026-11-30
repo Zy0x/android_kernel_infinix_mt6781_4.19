@@ -174,7 +174,7 @@ unsigned short pmic_set_register_value(PMU_FLAGS_LIST_ENUM flagname,
 	ret = pmic_config_interface((unsigned int)(pFlag->offset), val,
 		(unsigned int)(pFlag->mask), (unsigned int)(pFlag->shift));
 	if (ret != 0) {
-		pr_info("[%s] error ret: %d when set Reg[0x%x]=0x%x\n",
+		pr_debug("[%s] error ret: %d when set Reg[0x%x]=0x%x\n",
 			__func__, ret, (pFlag->offset), val);
 		return ret;
 	}
@@ -213,7 +213,7 @@ unsigned short pmic_set_register_value_nolock(PMU_FLAGS_LIST_ENUM flagname,
 	ret = pmic_config_interface_nolock((unsigned int)(pFlag->offset), val,
 		(unsigned int)(pFlag->mask), (unsigned int)(pFlag->shift));
 	if (ret != 0) {
-		pr_info("[%s] error ret: %d when set Reg[0x%x]=0x%x\n",
+		pr_debug("[%s] error ret: %d when set Reg[0x%x]=0x%x\n",
 			__func__, ret, (pFlag->offset), val);
 		return ret;
 	}
@@ -479,7 +479,7 @@ static int pmic_ipi_reg_write(void *context, const void *data,
 	}
 	ret = pmic_ipi_config_interface(reg, val, 0xFFFF, 0, 1);
 	if (ret) {
-		pr_info("[%s]fail with ret=%d, reg=0x%x val=0x%x\n",
+		pr_debug("[%s]fail with ret=%d, reg=0x%x val=0x%x\n",
 			__func__, ret, reg, val);
 		return -EINVAL;
 	}
@@ -511,7 +511,7 @@ static int pmic_ipi_reg_update_bits(void *context, unsigned int reg,
 
 	ret = pmic_ipi_config_interface(reg, val, mask, 0, 1);
 	if (ret) {
-		pr_info("[%s]fail with ret=%d, reg=0x%x mask=0x%x val=0x%x\n",
+		pr_debug("[%s]fail with ret=%d, reg=0x%x mask=0x%x val=0x%x\n",
 			__func__, ret, reg, mask, val);
 		return -EINVAL;
 	}
