@@ -1211,15 +1211,15 @@ static int _mmc_sd_resume(struct mmc_host *host)
 		goto out;
 
 	/*
-	 * R1.121 Smart Auto-Promote on Resume:
+	 * R1.121/R1.122 Smart Auto-Promote on Resume:
 	 * If external SD previously stepped down from SDR104 to 48 MHz 3.3V HS during
 	 * a hot burst, restore our proven 96 MHz SDR104 tier (~44 MB/s, 32/32 FALL eye)
-	 * on system resume after >= 120s cooldown. Zero extra POR cycles since resume
+	 * on system resume after >= 60s cooldown. Zero extra POR cycles since resume
 	 * already power-cycles and re-initializes the card cleanly.
 	 */
 	if (sd_saved_uhs_caps &&
 	    !(host->caps & MMC_CAP_UHS_SDR104) &&
-	    time_after(jiffies, sd_stepdown_jiffies + 120 * HZ)) {
+	    time_after(jiffies, sd_stepdown_jiffies + 60 * HZ)) {
 		host->caps |= sd_saved_uhs_caps;
 		host->f_max = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
 			      ? sd_saved_f_max : 100000000;
