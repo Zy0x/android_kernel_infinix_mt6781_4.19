@@ -622,6 +622,9 @@ boost_write(struct cgroup_subsys_state *css, struct cftype *cft,
 }
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
+static unsigned int user_uclamp_min_floor[BOOSTGROUPS_COUNT];
+static u64 user_uclamp_pct_floor[BOOSTGROUPS_COUNT];
+
 static void cpu_util_update_eff(struct cgroup_subsys_state *css)
 {
 	struct cgroup_subsys_state *top_css = css;
@@ -732,6 +735,10 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 	rcu_read_lock();
 
 	st = css_st(of_css(of));
+	if (clamp_id == UCLAMP_MIN && st->idx >= 0 && st->idx < BOOSTGROUPS_COUNT) {
+		user_uclamp_min_floor[st->idx] = req.util;
+		user_uclamp_pct_floor[st->idx] = req.percent;
+	}
 	if (st->uclamp_req[clamp_id].value != req.util)
 		uclamp_se_set(&st->uclamp_req[clamp_id], req.util, false);
 
@@ -992,6 +999,12 @@ int uclamp_min_for_perf_idx(int idx, int min_value)
 
 	mutex_lock(&uclamp_mutex);
 	rcu_read_lock();
+
+	if (idx >= 0 && idx < BOOSTGROUPS_COUNT &&
+	    min_value < (int)user_uclamp_min_floor[idx]) {
+		min_value = (int)user_uclamp_min_floor[idx];
+		percent = (s64)user_uclamp_pct_floor[idx] << SCHED_CAPACITY_SHIFT;
+	}
 
 	if (st->uclamp_req[UCLAMP_MIN].value != min_value)
 		uclamp_se_set(&st->uclamp_req[UCLAMP_MIN], min_value, false);
