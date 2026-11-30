@@ -38,6 +38,7 @@
  * (default: 6ms * (1 + ilog(ncpus)), units: nanoseconds)
  */
 unsigned int sysctl_sched_latency			= 8000000ULL;
+unsigned int sysctl_sched_burst_priority		= 1;
 unsigned int normalized_sysctl_sched_latency		= 8000000ULL;
 
 /*
@@ -3988,11 +3989,24 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int initial)
 		unsigned long thresh = sysctl_sched_latency;
 
 		/*
-		 * Halve their sleep time's effect, to allow
-		 * for a gentler effect of sleepers:
+		 * Virtues R1.129 Zero-KABI BORE-Inspired Interactive Burst Priority:
+		 * Short interactive bursts (<2ms: 120Hz UI/touch/audio/frame) receive
+		 * full latency credit; heavy CPU batch hogs (>12ms: dex2oat/sync)
+		 * receive 1/4 credit so background batch work cannot stutter 120Hz UI.
 		 */
-		if (sched_feat(GENTLE_FAIR_SLEEPERS))
+		if (sysctl_sched_burst_priority && entity_is_task(se)) {
+			u64 last_burst = (se->sum_exec_runtime >= se->prev_sum_exec_runtime) ?
+					 (se->sum_exec_runtime - se->prev_sum_exec_runtime) : 0;
+
+			if (last_burst < 2000000ULL)
+				thresh = sysctl_sched_latency;
+			else if (last_burst > 12000000ULL)
+				thresh = sysctl_sched_latency >> 2;
+			else if (sched_feat(GENTLE_FAIR_SLEEPERS))
+				thresh >>= 1;
+		} else if (sched_feat(GENTLE_FAIR_SLEEPERS)) {
 			thresh >>= 1;
+		}
 
 		vruntime -= thresh;
 	}
@@ -7962,6 +7976,15 @@ wakeup_preempt_entity(struct sched_entity *curr, struct sched_entity *se)
 		return -1;
 
 	gran = wakeup_gran(se);
+	if (sysctl_sched_burst_priority && entity_is_task(se) && entity_is_task(curr)) {
+		u64 se_burst = (se->sum_exec_runtime >= se->prev_sum_exec_runtime) ?
+			       (se->sum_exec_runtime - se->prev_sum_exec_runtime) : 0;
+		u64 curr_burst = (curr->sum_exec_runtime >= curr->prev_sum_exec_runtime) ?
+				 (curr->sum_exec_runtime - curr->prev_sum_exec_runtime) : 0;
+
+		if (se_burst < 2000000ULL && curr_burst > 8000000ULL)
+			gran >>= 1;
+	}
 	if (vdiff > gran)
 		return 1;
 
