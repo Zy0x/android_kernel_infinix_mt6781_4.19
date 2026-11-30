@@ -520,6 +520,7 @@ struct binder_proc {
 	int deferred_work;
 	bool is_dead;
 	bool is_frozen;
+	bool oneway_spam_detection_enabled;
 	bool sync_recv;
 	bool async_recv;
 	wait_queue_head_t freeze_wait;
@@ -5341,6 +5342,18 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			ret = -EFAULT;
 			goto err;
 		}
+		break;
+	}
+	case BINDER_ENABLE_ONEWAY_SPAM_DETECTION: {
+		u32 enable;
+
+		if (copy_from_user(&enable, ubuf, sizeof(enable))) {
+			ret = -EFAULT;
+			goto err;
+		}
+		binder_inner_proc_lock(proc);
+		proc->oneway_spam_detection_enabled = (bool)enable;
+		binder_inner_proc_unlock(proc);
 		break;
 	}
 	default:

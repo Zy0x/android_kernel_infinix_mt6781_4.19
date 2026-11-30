@@ -79,9 +79,22 @@ static int gc_thread_func(void *data)
 		 * invalidated soon after by user update or deletion.
 		 * So, I'd like to wait some time to collect dirty segments.
 		 */
-		if (sbi->gc_mode == GC_URGENT) {
+		if (sbi->gc_mode == GC_URGENT_HIGH ||
+		    sbi->gc_mode == GC_URGENT_MID) {
 			wait_ms = gc_th->urgent_sleep_time;
-			down_write(&sbi->gc_lock);
+			if (sbi->gc_mode == GC_URGENT_HIGH) {
+				down_write(&sbi->gc_lock);
+				goto do_gc;
+			}
+			if (!down_write_trylock(&sbi->gc_lock)) {
+				stat_other_skip_bggc_count(sbi);
+				goto next;
+			}
+			if (!is_idle(sbi, GC_TIME)) {
+				up_write(&sbi->gc_lock);
+				stat_io_skip_bggc_count(sbi);
+				goto next;
+			}
 			goto do_gc;
 		}
 
@@ -201,8 +214,12 @@ static int select_gc_type(struct f2fs_sb_info *sbi, int gc_type)
 		gc_mode = sbi->am.atgc_enabled ? GC_AT : GC_CB;
 		break;
 	case GC_IDLE_GREEDY:
-	case GC_URGENT:
+	case GC_URGENT_HIGH:
 		gc_mode = GC_GREEDY;
+		break;
+	case GC_URGENT_LOW:
+	case GC_URGENT_MID:
+		gc_mode = sbi->am.atgc_enabled ? GC_AT : GC_GREEDY;
 		break;
 	}
 	return gc_mode;
@@ -235,7 +252,7 @@ static void select_policy(struct f2fs_sb_info *sbi, int gc_type,
 	 * foreground GC and urgent GC cases.
 	 */
 	if (gc_type != FG_GC &&
-			(sbi->gc_mode != GC_URGENT) &&
+			(sbi->gc_mode != GC_URGENT_HIGH && sbi->gc_mode != GC_URGENT_MID) &&
 			p->max_search > sbi->max_victim_search)
 		p->max_search = sbi->max_victim_search;
 

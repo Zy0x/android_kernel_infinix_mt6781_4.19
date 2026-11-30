@@ -2789,12 +2789,15 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 			total_high_wmark += high_wmark_pages(zone);
 		}
 
-		if (unlikely(pgdatfile + pgdatfree <= total_high_wmark)) {
-			/*
-			 * Force SCAN_ANON if there are enough inactive
-			 * anonymous pages on the LRU in eligible zones.
-			 * Otherwise, the small LRU gets thrashed.
-			 */
+		/*
+		 * Virtues R1.128 Working-Set File Cache Anti-Thrashing Shield:
+		 * Keep at least 160MB (40960 pages) of hot file/code cache protected
+		 * during normal reclaim (sc->priority > 2) when inactive anon pages
+		 * are available for fast ZRAM swap-out, eliminating UI/TikTok/game
+		 * refault stutter under heavy RAM pressure.
+		 */
+		if (unlikely(pgdatfile + pgdatfree <= total_high_wmark ||
+			     (sc->priority > 2 && pgdatfile < 40960UL))) {
 			if (!inactive_list_is_low(lruvec, false, sc, false) &&
 			    lruvec_lru_size(lruvec, LRU_INACTIVE_ANON, sc->reclaim_idx)
 					>> sc->priority) {
