@@ -164,13 +164,41 @@ void f2fs_stop_gc_thread(struct f2fs_sb_info *sbi)
 	sbi->gc_thread = NULL;
 }
 
+void f2fs_init_atgc_management(struct f2fs_sb_info *sbi)
+{
+	struct atgc_management *am = &sbi->am;
+
+	am->candidate_ratio = DEF_GC_THREAD_CANDIDATE_RATIO;
+	am->max_candidate_count = DEF_GC_THREAD_MAX_CANDIDATE_COUNT;
+	am->age_weight = DEF_GC_THREAD_AGE_WEIGHT;
+	am->age_threshold = DEF_GC_THREAD_AGE_THRESHOLD;
+
+	/* Auto-enable ATGC on standard single-segment-per-section RW mounts */
+	if (sbi->segs_per_sec == 1 && !f2fs_readonly(sbi->sb)) {
+		set_opt(sbi, ATGC);
+		am->atgc_enabled = 1;
+	} else if (test_opt(sbi, ATGC) && sbi->segs_per_sec == 1) {
+		am->atgc_enabled = 1;
+	} else {
+		am->atgc_enabled = 0;
+	}
+}
+
 static int select_gc_type(struct f2fs_sb_info *sbi, int gc_type)
 {
-	int gc_mode = (gc_type == BG_GC) ? GC_CB : GC_GREEDY;
+	int gc_mode;
+
+	if (gc_type == BG_GC)
+		gc_mode = sbi->am.atgc_enabled ? GC_AT : GC_CB;
+	else
+		gc_mode = GC_GREEDY;
 
 	switch (sbi->gc_mode) {
 	case GC_IDLE_CB:
 		gc_mode = GC_CB;
+		break;
+	case GC_IDLE_AT:
+		gc_mode = sbi->am.atgc_enabled ? GC_AT : GC_CB;
 		break;
 	case GC_IDLE_GREEDY:
 	case GC_URGENT:
@@ -185,8 +213,13 @@ static void select_policy(struct f2fs_sb_info *sbi, int gc_type,
 {
 	struct dirty_seglist_info *dirty_i = DIRTY_I(sbi);
 
+	p->min_mtime = SIT_I(sbi)->min_mtime;
+	p->max_mtime = SIT_I(sbi)->max_mtime;
+	p->age_threshold = sbi->am.age_threshold;
+	p->age_weight = sbi->am.age_weight;
+
 	if (p->alloc_mode == SSR) {
-		p->gc_mode = GC_GREEDY;
+		p->gc_mode = sbi->am.atgc_enabled ? GC_AT : GC_GREEDY;
 		p->dirty_segmap = dirty_i->dirty_segmap[type];
 		p->max_search = dirty_i->nr_dirty[type];
 		p->ofs_unit = 1;
@@ -217,12 +250,12 @@ static void select_policy(struct f2fs_sb_info *sbi, int gc_type,
 static unsigned int get_max_cost(struct f2fs_sb_info *sbi,
 				struct victim_sel_policy *p)
 {
-	/* SSR allocates in a segment unit */
+	/* SSR allocates in a segment unit (AT_SSR uses scaled UINT_MAX) */
 	if (p->alloc_mode == SSR)
-		return sbi->blocks_per_seg;
+		return (p->gc_mode == GC_AT) ? UINT_MAX : sbi->blocks_per_seg;
 	if (p->gc_mode == GC_GREEDY)
 		return 2 * sbi->blocks_per_seg * p->ofs_unit;
-	else if (p->gc_mode == GC_CB)
+	else if (p->gc_mode == GC_CB || p->gc_mode == GC_AT)
 		return UINT_MAX;
 	else /* No other gc_mode */
 		return 0;
@@ -279,15 +312,64 @@ static unsigned int get_cb_cost(struct f2fs_sb_info *sbi, unsigned int segno)
 	return UINT_MAX - ((100 * (100 - u) * age) / (100 + u));
 }
 
+static unsigned int get_atgc_cost(struct f2fs_sb_info *sbi,
+			unsigned int segno, struct victim_sel_policy *p)
+{
+	struct sit_info *sit_i = SIT_I(sbi);
+	struct seg_entry *se = get_seg_entry(sbi, segno);
+	unsigned long long mtime = se->mtime;
+	unsigned int vblocks;
+	unsigned int u, age = 0, weight = min_t(unsigned int, p->age_weight, 100);
+	unsigned int score;
+
+	if (mtime < sit_i->min_mtime)
+		sit_i->min_mtime = mtime;
+	if (mtime > sit_i->max_mtime)
+		sit_i->max_mtime = mtime;
+
+	if (sit_i->max_mtime > sit_i->min_mtime)
+		age = 100 - (unsigned int)div64_u64(
+			100 * (mtime - sit_i->min_mtime),
+			sit_i->max_mtime - sit_i->min_mtime);
+
+	if (p->alloc_mode == SSR) {
+		/*
+		 * AT_SSR: prefer sparser segments that are younger/warmer
+		 * (avoid stuffing hot writes into aged static cold segments).
+		 */
+		vblocks = se->ckpt_valid_blocks;
+		u = (vblocks * 100) >> sbi->log_blocks_per_seg;
+		/* Lower cost = sparser + younger (hot-with-hot clustering) */
+		return (weight * age + (100 - weight) * u) * 100;
+	}
+
+	/* LFS BG_GC (GC_AT): reclaim aged cold sparse segments, spare hot segments */
+	vblocks = get_valid_blocks(sbi, segno, true);
+	u = (vblocks * 100) >> sbi->log_blocks_per_seg;
+
+	/* Penalize segments younger than age_threshold to reduce hot write amp */
+	if (sit_i->max_mtime > mtime &&
+	    (sit_i->max_mtime - mtime) < p->age_threshold)
+		age >>= 1;
+
+	score = weight * age + (100 - weight) * (100 - u);
+	return UINT_MAX - score * 100;
+}
+
 static inline unsigned int get_gc_cost(struct f2fs_sb_info *sbi,
 			unsigned int segno, struct victim_sel_policy *p)
 {
-	if (p->alloc_mode == SSR)
+	if (p->alloc_mode == SSR) {
+		if (p->gc_mode == GC_AT)
+			return get_atgc_cost(sbi, segno, p);
 		return get_seg_entry(sbi, segno)->ckpt_valid_blocks;
+	}
 
 	/* alloc_mode == LFS */
 	if (p->gc_mode == GC_GREEDY)
 		return get_valid_blocks(sbi, segno, true);
+	else if (p->gc_mode == GC_AT)
+		return get_atgc_cost(sbi, segno, p);
 	else
 		return get_cb_cost(sbi, segno);
 }

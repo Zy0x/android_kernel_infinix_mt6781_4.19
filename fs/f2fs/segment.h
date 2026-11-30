@@ -146,6 +146,7 @@ enum {
 enum {
 	GC_CB = 0,
 	GC_GREEDY,
+	GC_AT,
 	ALLOC_NEXT,
 	FLUSH_DEVICE,
 	MAX_GC_POLICY,
@@ -172,6 +173,10 @@ struct victim_sel_policy {
 	unsigned int ofs_unit;		/* bitmap search unit */
 	unsigned int min_cost;		/* minimum cost */
 	unsigned int min_segno;		/* segment # having min. cost */
+	unsigned long long min_mtime;	/* min segment mtime */
+	unsigned long long max_mtime;	/* max segment mtime */
+	unsigned int age_threshold;	/* ATGC age threshold (s) */
+	unsigned int age_weight;	/* ATGC age weight (0..100) */
 };
 
 struct seg_entry {

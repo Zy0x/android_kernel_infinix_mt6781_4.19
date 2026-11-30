@@ -26,6 +26,7 @@ enum {
 	DCC_INFO,	/* struct discard_cmd_control */
 	NM_INFO,	/* struct f2fs_nm_info */
 	F2FS_SBI,	/* struct f2fs_sb_info */
+	ATGC_INFO,	/* struct atgc_management */
 #ifdef CONFIG_F2FS_STAT_FS
 	STAT_INFO,      /* struct f2fs_stat_info */
 #endif
@@ -57,6 +58,8 @@ static unsigned char *__struct_ptr(struct f2fs_sb_info *sbi, int struct_type)
 		return (unsigned char *)SM_I(sbi);
 	else if (struct_type == DCC_INFO)
 		return (unsigned char *)SM_I(sbi)->dcc_info;
+	else if (struct_type == ATGC_INFO)
+		return (unsigned char *)&sbi->am;
 	else if (struct_type == NM_INFO)
 		return (unsigned char *)NM_I(sbi);
 	else if (struct_type == F2FS_SBI || struct_type == RESERVED_BLOCKS)
@@ -370,9 +373,26 @@ out:
 			sbi->gc_mode = GC_IDLE_CB;
 		else if (t == GC_IDLE_GREEDY)
 			sbi->gc_mode = GC_IDLE_GREEDY;
+		else if (t == GC_IDLE_AT)
+			sbi->gc_mode = GC_IDLE_AT;
 		else
 			sbi->gc_mode = GC_NORMAL;
 		return count;
+	}
+	if (!strcmp(a->attr.name, "atgc_enabled")) {
+		if (t && sbi->segs_per_sec == 1) {
+			sbi->am.atgc_enabled = 1;
+			set_opt(sbi, ATGC);
+		} else {
+			sbi->am.atgc_enabled = 0;
+			clear_opt(sbi, ATGC);
+		}
+		return count;
+	}
+	if (!strcmp(a->attr.name, "atgc_age_weight") ||
+	    !strcmp(a->attr.name, "atgc_candidate_ratio")) {
+		if (t > 100)
+			return -EINVAL;
 	}
 
 	if (!strcmp(a->attr.name, "iostat_enable")) {
@@ -524,6 +544,10 @@ F2FS_RW_ATTR(GC_THREAD, f2fs_gc_kthread, gc_min_sleep_time, min_sleep_time);
 F2FS_RW_ATTR(GC_THREAD, f2fs_gc_kthread, gc_max_sleep_time, max_sleep_time);
 F2FS_RW_ATTR(GC_THREAD, f2fs_gc_kthread, gc_no_gc_sleep_time, no_gc_sleep_time);
 F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, gc_idle, gc_mode);
+F2FS_RW_ATTR(ATGC_INFO, atgc_management, atgc_enabled, atgc_enabled);
+F2FS_RW_ATTR(ATGC_INFO, atgc_management, atgc_age_threshold, age_threshold);
+F2FS_RW_ATTR(ATGC_INFO, atgc_management, atgc_age_weight, age_weight);
+F2FS_RW_ATTR(ATGC_INFO, atgc_management, atgc_candidate_ratio, candidate_ratio);
 F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, gc_urgent, gc_mode);
 F2FS_RW_ATTR(SM_INFO, f2fs_sm_info, reclaim_segments, rec_prefree_segments);
 F2FS_RW_ATTR(SM_INFO, f2fs_sm_info, main_blkaddr, main_blkaddr);
@@ -613,6 +637,10 @@ static struct attribute *f2fs_attrs[] = {
 	ATTR_LIST(gc_max_sleep_time),
 	ATTR_LIST(gc_no_gc_sleep_time),
 	ATTR_LIST(gc_idle),
+	ATTR_LIST(atgc_enabled),
+	ATTR_LIST(atgc_age_threshold),
+	ATTR_LIST(atgc_age_weight),
+	ATTR_LIST(atgc_candidate_ratio),
 	ATTR_LIST(gc_urgent),
 	ATTR_LIST(reclaim_segments),
 	ATTR_LIST(main_blkaddr),

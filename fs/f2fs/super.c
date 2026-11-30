@@ -86,6 +86,7 @@ enum {
 	Opt_gc_background,
 	Opt_disable_roll_forward,
 	Opt_norecovery,
+	Opt_atgc,
 	Opt_discard,
 	Opt_nodiscard,
 	Opt_noheap,
@@ -153,6 +154,7 @@ static match_table_t f2fs_tokens = {
 	{Opt_gc_background, "background_gc=%s"},
 	{Opt_disable_roll_forward, "disable_roll_forward"},
 	{Opt_norecovery, "norecovery"},
+	{Opt_atgc, "atgc"},
 	{Opt_discard, "discard"},
 	{Opt_nodiscard, "nodiscard"},
 	{Opt_noheap, "no_heap"},
@@ -511,6 +513,9 @@ static int parse_options(struct super_block *sb, char *options, bool is_remount)
 			set_opt(sbi, NORECOVERY);
 			if (!f2fs_readonly(sb))
 				return -EINVAL;
+			break;
+		case Opt_atgc:
+			set_opt(sbi, ATGC);
 			break;
 		case Opt_discard:
 			set_opt(sbi, DISCARD);
@@ -1516,6 +1521,8 @@ static int f2fs_show_options(struct seq_file *seq, struct dentry *root)
 		seq_puts(seq, ",disable_roll_forward");
 	if (test_opt(sbi, NORECOVERY))
 		seq_puts(seq, ",norecovery");
+	if (test_opt(sbi, ATGC))
+		seq_puts(seq, ",atgc");
 	if (test_opt(sbi, DISCARD))
 		seq_puts(seq, ",discard");
 	else
@@ -3664,6 +3671,7 @@ try_onemore:
 			 err);
 		goto free_sm;
 	}
+	f2fs_init_atgc_management(sbi);
 	err = f2fs_build_node_manager(sbi);
 	if (err) {
 		f2fs_err(sbi, "Failed to initialize F2FS node manager (%d)",
