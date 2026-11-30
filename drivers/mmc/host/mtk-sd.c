@@ -495,6 +495,7 @@ struct msdc_host {
 	bool last_tune_used_fall;
 	u8 edge_force_mode; /* 0=auto, 1=force RISE, 2=force FALL after CRC err */
 	u8 active_ckgen_dly;
+	u8 hs_fall_edge; /* 0=RISE default, 1=FALL data edge for 25-48MHz SD_HS CRC recovery */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
 };
@@ -1065,6 +1066,51 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	}
 }
 
+/*
+ * Clock-gated MSDC_CKGEN_MSDC_DLY_SEL writer (MT6781 hardware requirement):
+ * Writing CKGEN delay with src_clk_cg running glitches the internal MSDC phase
+ * divider, causing all-zero 32-tap tuning maps and persistent -EILSEQ bursts.
+ */
+static void msdc_set_ckgen_dly(struct msdc_host *host, u8 ckgen_dly, bool force)
+{
+	u32 cur_dly, ckpdn;
+	unsigned long tmo;
+
+	sdr_get_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL,
+		      &cur_dly);
+	if (!force && cur_dly == ckgen_dly) {
+		host->active_ckgen_dly = ckgen_dly;
+		return;
+	}
+
+	ckpdn = readl(host->base + MSDC_CFG) & MSDC_CFG_CKPDN;
+	sdr_clr_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
+	if (host->src_clk_cg)
+		clk_disable_unprepare(host->src_clk_cg);
+	else
+		clk_disable_unprepare(clk_get_parent(host->src_clk));
+
+	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL,
+		      ckgen_dly);
+
+	if (host->src_clk_cg)
+		clk_prepare_enable(host->src_clk_cg);
+	else
+		clk_prepare_enable(clk_get_parent(host->src_clk));
+
+	tmo = jiffies + msecs_to_jiffies(20);
+	while (!(readl(host->base + MSDC_CFG) & MSDC_CFG_CKSTB) &&
+	       time_before(jiffies, tmo))
+		cpu_relax();
+
+	if (ckpdn)
+		sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
+
+	host->active_ckgen_dly = ckgen_dly;
+	msdc_reset_hw(host);
+	udelay(20);
+}
+
 static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 {
 	struct mmc_host *mmc = host->mmc;
@@ -1180,7 +1226,15 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 	 * tune result of hs200/200Mhz is not suitable for 50Mhz
 	 */
 	if (host->mmc->actual_clock <= 52000000) {
-		writel(host->def_tune_para.iocon, host->base + MSDC_IOCON);
+		u32 hs_iocon = host->def_tune_para.iocon;
+
+		if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
+			msdc_set_ckgen_dly(host, 1, false);
+			if (host->mmc->actual_clock >= 20000000 &&
+			    host->hs_fall_edge)
+				hs_iocon |= MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL;
+		}
+		writel(hs_iocon, host->base + MSDC_IOCON);
 		if (host->top_base) {
 			writel(host->def_tune_para.emmc_top_control,
 			       host->top_base + EMMC_TOP_CONTROL);
@@ -1636,11 +1690,23 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 
 			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
-				if (data->error == -EILSEQ &&
-				    host->mmc->actual_clock > 52000000 &&
-				    host->edge_force_mode == 0) {
-					/* Flip sampling edge on next retune instead of repeating broken edge */
-					host->edge_force_mode = host->last_tune_used_fall ? 1 : 2;
+				if (data->error == -EILSEQ) {
+					if (host->mmc->actual_clock > 105000000 &&
+					    host->edge_force_mode == 0) {
+						/* High-tier SDR104 (>105MHz): flip sampling edge on next retune */
+						host->edge_force_mode = host->last_tune_used_fall ? 1 : 2;
+					} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
+						   host->mmc->actual_clock >= 20000000 &&
+						   host->mmc->actual_clock <= 52000000) {
+						/* 25-48MHz 3.3V SD_HS: self-heal DATA sampling edge immediately */
+						host->hs_fall_edge ^= 1;
+						if (host->hs_fall_edge)
+							sdr_set_bits(host->base + MSDC_IOCON,
+								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+						else
+							sdr_clr_bits(host->base + MSDC_IOCON,
+								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+					}
 				}
 				dev_warn_ratelimited(host->dev,
 					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u\n",
@@ -2122,6 +2188,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		host->retune_window_jiffies = jiffies;
 		host->edge_force_mode = 0;
 		host->last_tune_sclk = 0;
+		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
+			msdc_set_ckgen_dly(host, 1, true);
 		break;
 	default:
 		break;
@@ -2546,9 +2614,7 @@ static void msdc_scan_64tap_ckgen(struct msdc_host *host, struct mmc_host *mmc,
 	u32 rise_delay = 0, fall_delay = 0;
 	int i, ret;
 
-	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, ckgen_dly);
-	msdc_reset_hw(host);
-	udelay(20);
+	msdc_set_ckgen_dly(host, ckgen_dly, false);
 
 	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_INT_DAT_LATCH_CK_SEL,
 		      host->latch_ck);
@@ -2583,9 +2649,11 @@ static bool msdc_pick_edge(struct msdc_host *host, u32 cur_sclk,
 {
 	bool use_fall;
 
-	if (host->edge_force_mode == 1 && rise_d.final_phase != 0xff && rise_d.maxlen >= 8) {
+	if (host->edge_force_mode == 1 && rise_d.final_phase != 0xff &&
+	    rise_d.maxlen >= 16 && (fall_d.maxlen < 24 || rise_d.maxlen >= fall_d.maxlen)) {
 		use_fall = false;
-	} else if (host->edge_force_mode == 2 && fall_d.final_phase != 0xff && fall_d.maxlen >= 8) {
+	} else if (host->edge_force_mode == 2 && fall_d.final_phase != 0xff &&
+		   fall_d.maxlen >= 16 && (rise_d.maxlen < 24 || fall_d.maxlen >= rise_d.maxlen)) {
 		use_fall = true;
 	} else if (cur_sclk > 110000000 && rise_d.final_phase != 0xff && rise_d.maxlen >= 12) {
 		/* MT6781 192MHz SDR104: prioritize RISE edge (>=12 taps) to avoid FALL DMA CRC storms */
@@ -2673,8 +2741,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		}
 	}
 
-	host->active_ckgen_dly = chosen_ckgen;
-	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, chosen_ckgen);
+	msdc_set_ckgen_dly(host, chosen_ckgen, false);
 
 	if (final_maxlen == 0 || final_delay == 0xff) {
 		sdr_clr_bits(host->base + MSDC_IOCON,
@@ -2712,6 +2779,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			 final_maxlen, chosen_ckgen);
 		return -EIO;
 	}
+	host->hs_fall_edge = 0;
 	return 0;
 }
 
@@ -3445,6 +3513,8 @@ static void msdc_restore_reg(struct msdc_host *host)
 	 * like msdc_set_mclk().
 	 */
 	writel(host->save_para.msdc_cfg, host->base + MSDC_CFG);
+	/* Restore MSDC_PATCH_BIT (CKGEN delay) while src_clk_cg is gated to prevent divider glitch */
+	writel(host->save_para.patch_bit0, host->base + MSDC_PATCH_BIT);
 	if (host->src_clk_cg)
 		clk_prepare_enable(host->src_clk_cg);
 	else
@@ -3458,8 +3528,6 @@ static void msdc_restore_reg(struct msdc_host *host)
 
 	writel(host->save_para.iocon, host->base + MSDC_IOCON);
 	writel(host->save_para.sdc_cfg, host->base + SDC_CFG);
-
-	writel(host->save_para.patch_bit0, host->base + MSDC_PATCH_BIT);
 	writel(host->save_para.patch_bit1, host->base + MSDC_PATCH_BIT1);
 	writel(host->save_para.patch_bit2, host->base + MSDC_PATCH_BIT2);
 	writel(host->save_para.pad_ds_tune, host->base + PAD_DS_TUNE);
