@@ -407,6 +407,7 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	/* determine the expected residency time, round up */
 	data->next_timer_us =
 		ktime_to_us(tick_nohz_get_sleep_length(&delta_next));
+	mtk_cpuidle_set_next_timer_us(data->next_timer_us);
 	get_iowait_load(&nr_iowaiters, &cpu_load);
 	data->bucket = which_bucket(data->next_timer_us, nr_iowaiters);
 
@@ -687,11 +688,16 @@ unsigned int get_menu_predict_us(void)
 	return data->predicted_us;
 }
 
+static DEFINE_PER_CPU(unsigned int, mtk_shared_next_timer_us);
+
+void mtk_cpuidle_set_next_timer_us(unsigned int next_timer_us)
+{
+	__this_cpu_write(mtk_shared_next_timer_us, next_timer_us);
+}
+
 unsigned int get_menu_next_timer_us(void)
 {
-	struct menu_device *data = this_cpu_ptr(&menu_devices);
-
-	return data->next_timer_us;
+	return __this_cpu_read(mtk_shared_next_timer_us);
 }
 
 static struct cpuidle_governor menu_governor = {

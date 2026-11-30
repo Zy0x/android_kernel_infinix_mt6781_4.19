@@ -10,4 +10,6 @@ extern void mcdi_heart_beat_log_dump(void);
 extern void mtk_idle_dump_cnt_in_interval(void);
 extern bool is_all_cpu_idle_criteria(void);
 
+extern void mtk_cpuidle_set_next_timer_us(unsigned int next_timer_us);
+
 #endif /* __MTK_MENU_H__ */
