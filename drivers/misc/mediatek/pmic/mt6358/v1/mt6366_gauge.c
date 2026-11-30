@@ -2224,9 +2224,19 @@ static int fgauge_get_nag_c_dltv(
 				int v_soc = gauge_dev->fg_cust_data->v_soc;
 
 				if (c_soc > 0 && v_soc > 0) {
-					if (c_soc - v_soc > 100)
-						rate_per_1000 = 122;
-					else if (v_soc - c_soc > 100)
+					int diff = c_soc - v_soc;
+
+					if (diff > 500)
+						rate_per_1000 = 155;
+					else if (diff > 250)
+						rate_per_1000 = 135;
+					else if (diff > 100)
+						rate_per_1000 = 120;
+					else if (diff < -500)
+						rate_per_1000 = 65;
+					else if (diff < -250)
+						rate_per_1000 = 75;
+					else if (diff < -100)
 						rate_per_1000 = 85;
 				}
 			}

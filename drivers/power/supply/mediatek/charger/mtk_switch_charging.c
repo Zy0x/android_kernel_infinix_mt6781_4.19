@@ -788,6 +788,8 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 	swchg_turn_on_charging(info);
 
 	charger_dev_is_charging_done(info->chg1_dev, &chg_done);
+	if (info->pe5.online)
+		chg_done = false;
 	if (!chg_done) {
 		static int full_sat_cnt;
 		static unsigned long sat_99_start_jiffies;

@@ -16,6 +16,7 @@
 #include <mt-plat/v1/prop_chgalgo_class.h>
 #include <mt-plat/v1/mtk_battery.h>
 #include "lynx_power.h"
+static bool g_dv2_cv_finished;
 
 #define PCA_DV2_ALGO_VERSION	"2.0.2_G"
 #define MS_TO_NS(msec)		((msec) * 1000 * 1000)
@@ -979,9 +980,13 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 1050)) {
 				ita = 0U;
 			} else {
-				/* R1.107: hold full 2750mA ITA until truly approaching CV (vbat >= 4465mV / vta >= 9950mV) */
-				u32 safe_ita = (data->vta_setting >= 9950 || vbat_true >= 4465) ? 2500U : 2750U;
+				/* R1.125: use direct RT9759 vbat_adc (avoids +50mV PMIC offset) so full 2750mA holds deeper into CC */
+				int vbat_adc_lmt = vbat_true;
+				u32 safe_ita;
 				u32 therm_ita = 2750U;
+
+				__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc_lmt);
+				safe_ita = (data->vta_setting >= 10000 || vbat_adc_lmt >= 4465) ? 2500U : 2750U;
 
 				/* R1.113 Option 1 Sweet Spot: full 2750mA up to 47C, 2400mA @ 48-49C, 1900mA @ 50C (hard cutoff 51C) */
 				if (bat_t >= 50)
@@ -2817,6 +2822,7 @@ static int __dv2_algo_cc_cv_with_ta_cc(struct dv2_algo_info *info)
 			}
 			goto cc_cv;
 		}
+		g_dv2_cv_finished = true;
 		PCA_INFO("finish dv2 charging\n");
 		goto err;
 	}
@@ -2908,6 +2914,7 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 			}
 			goto cc_cv;
 		}
+		g_dv2_cv_finished = true;
 		PCA_INFO("finish dv2 charging\n");
 		goto out;
 	}
@@ -3908,11 +3915,15 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 		u32 cur_soc = 0;
 		int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
+		if (g_dv2_cv_finished && vbat_ret == 0 && vbat_mv < 4300 &&
+		    soc_ret == 0 && cur_soc < 85)
+			g_dv2_cv_finished = false;
+
 		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
+		    !g_dv2_cv_finished &&
 		    bat_t < 48 &&
-		    (vbat_ret != 0 || vbat_mv < 4420) &&
-		    ((soc_ret == 0 && cur_soc < 92) ||
-		     (vbat_ret == 0 && vbat_mv < 4380))) {
+		    vbat_ret == 0 && vbat_mv < 4360 &&
+		    ((soc_ret == 0 && cur_soc < 90) || vbat_mv < 4340)) {
 			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
 				 cur_soc, vbat_mv, bat_t);
 			data->run_once = false;
@@ -3926,6 +3937,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 			data->notify &= ~DV2_RESET_NOTIFY;
 			data->run_once = false;
 			data->ta_ready = false;
+			g_dv2_cv_finished = false;
 			mutex_unlock(&data->notify_lock);
 		}
 	}
@@ -4306,6 +4318,9 @@ void lynx_dv2_rearm(void)
 	if (!info || !info->data || !g_lynx_hyper_charge ||
 	    lynx_is_bypass_effective())
 		return;
+	if (g_dv2_cv_finished && battery_get_bat_voltage() >= 4360)
+		return;
+	g_dv2_cv_finished = false;
 
 	bat_t = battery_get_bat_temperature();
 	if (bat_t >= 46)
