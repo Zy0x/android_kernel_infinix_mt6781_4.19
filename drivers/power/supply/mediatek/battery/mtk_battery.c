@@ -669,7 +669,7 @@ static int battery_get_property(struct power_supply *psy,
 			}
 		} else if (mt_get_charger_type() != CHARGER_UNKNOWN &&
 			   lynx_is_full_bypass_active() &&
-			   gm.ui_soc >= 98 && battery_get_bat_voltage() >= 4350) {
+			   gm.ui_soc >= 90 && battery_get_bat_voltage() >= 4350) {
 			gm.ui_soc = 100;
 			data->BAT_CAPACITY = 100;
 			val->intval = 100;

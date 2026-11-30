@@ -988,10 +988,10 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita = (data->vta_setting >= 9950 || vbat_true >= 4465) ? 2500U : 2750U;
 				u32 therm_ita = 2750U;
 
-				/* R1.106 Option A Hyper Unlocked: full 2750mA up to 46C, 2400mA @ 47-48C, 2000mA @ 49-50C */
-				if (bat_t >= 49)
-					therm_ita = 2000U;
-				else if (bat_t >= 47)
+				/* R1.113 Option 1 Sweet Spot: full 2750mA up to 47C, 2400mA @ 48-49C, 1900mA @ 50C (hard cutoff 51C) */
+				if (bat_t >= 50)
+					therm_ita = 1900U;
+				else if (bat_t >= 48)
 					therm_ita = 2400U;
 				safe_ita = min_t(u32, safe_ita, therm_ita);
 				ita = min_t(u32, ita, safe_ita);
@@ -3915,8 +3915,9 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 		    bat_t < 48 &&
-		    ((soc_ret == 0 && cur_soc < 95) ||
-		     (vbat_ret == 0 && vbat_mv < 4450))) {
+		    (vbat_ret != 0 || vbat_mv < 4420) &&
+		    ((soc_ret == 0 && cur_soc < 92) ||
+		     (vbat_ret == 0 && vbat_mv < 4380))) {
 			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
 				 cur_soc, vbat_mv, bat_t);
 			data->run_once = false;

@@ -906,7 +906,8 @@ int mtk_switch_chr_full(struct charger_manager *info)
 	info->polling_interval = CHARGING_FULL_INTERVAL;
 	if (lynx_is_full_bypass_active()) {
 		int uisoc = battery_get_uisoc();
-		if (uisoc >= 98) {
+		int vbat_mv = battery_get_bat_voltage();
+		if (uisoc >= 98 || (uisoc >= 90 && vbat_mv >= 4350)) {
 			mtk_switch_enter_hw_bypass(info);
 			return 0;
 		}
