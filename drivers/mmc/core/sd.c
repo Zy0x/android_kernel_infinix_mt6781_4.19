@@ -1218,11 +1218,11 @@ static int _mmc_sd_resume(struct mmc_host *host)
 	 * already power-cycles and re-initializes the card cleanly.
 	 */
 	if (sd_saved_uhs_caps &&
-	    !(host->caps & MMC_CAP_UHS_SDR104) &&
-	    time_after(jiffies, sd_stepdown_jiffies + 60 * HZ)) {
+	    (!(host->caps & MMC_CAP_UHS_SDR104) || host->f_max < 90000000) &&
+	    time_after(jiffies, sd_stepdown_jiffies + 180 * HZ)) {
 		host->caps |= sd_saved_uhs_caps;
 		host->f_max = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
-			      ? sd_saved_f_max : 100000000;
+			      ? sd_saved_f_max : 97000000;
 		sd_tier_retries = 0;
 		pr_info("%s: Auto-promoting SD back to 96MHz SDR104 on resume (f_max=%u)\n",
 			mmc_hostname(host), host->f_max);
@@ -1294,10 +1294,18 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		if (host->f_max > 105000000) {
 			pr_warn("%s: SDR104 %uMHz unstable -> stepping cleanly to SDR104 96MHz (32/32 taps, ~44 MB/s)\n",
 				mmc_hostname(host), host->f_max / 1000000);
-			host->f_max = 100000000;
+			sd_stepdown_jiffies = jiffies;
+			host->f_max = 97000000;
 			return true;
 		}
-		pr_warn("%s: SDR104 96MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
+		if (host->f_max > 85000000) {
+			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
+				mmc_hostname(host));
+			sd_stepdown_jiffies = jiffies;
+			host->f_max = 79000000;
+			return true;
+		}
+		pr_warn("%s: SDR104 78MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
 			mmc_hostname(host));
 		sd_stepdown_jiffies = jiffies;
 		host->f_max = 200000000;
@@ -1322,19 +1330,29 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 	return false;
 }
 
+bool mmc_sd_can_step_down(struct mmc_host *host)
+{
+	if (!host || !host->card || !mmc_card_sd(host->card))
+		return false;
+	return !!(host->caps & (MMC_CAP_UHS_SDR104 |
+				MMC_CAP_UHS_SDR50 |
+				MMC_CAP_UHS_DDR50));
+}
+EXPORT_SYMBOL_GPL(mmc_sd_can_step_down);
+
 static int mmc_sd_hw_reset(struct mmc_host *host)
 {
 	static unsigned long last_reset_jiffies;
-	int max_retries = 2;
+	int max_retries = 1;
 	unsigned long decay_window = 15 * HZ;
 
-	/* 96 MHz SDR104 (msdcpll_d2/2, 32/32-tap eye) is our proven zero-drop high-speed
-	 * tier (~45 MB/s raw / 77 MB/s burst): lock strongly (8 retries / 10s decay) so
-	 * transient thermal bursts never collapse it to 48 MHz HS.
+	/* R1.130 Zero-EIO SD Recovery: allow 1 clean 120ms POR retry at current speed
+	 * tier, then step down immediately (96 -> 78 -> 48 MHz) within the block layer
+	 * retry budget to eliminate 8s freezes and -EIO read failures during gaming.
 	 */
-	if ((host->caps & MMC_CAP_UHS_SDR104) && host->f_max <= 135000000) {
-		max_retries = 8;
-		decay_window = 10 * HZ;
+	if (host->caps & MMC_CAP_UHS_SDR104) {
+		max_retries = 1;
+		decay_window = 15 * HZ;
 	}
 
 	if (last_reset_jiffies &&

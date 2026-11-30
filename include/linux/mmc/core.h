@@ -206,6 +206,7 @@ int mmc_wait_for_cmd(struct mmc_host *host, struct mmc_command *cmd,
 int mmc_hw_reset(struct mmc_host *host);
 int mmc_sd_force_reprobe_max(struct mmc_host *host);
 int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz);
+bool mmc_sd_can_step_down(struct mmc_host *host);
 int mmc_sw_reset(struct mmc_host *host);
 void mmc_set_data_timeout(struct mmc_data *data, const struct mmc_card *card);
 

@@ -1040,8 +1040,11 @@ static int mmc_blk_reset(struct mmc_blk_data *md, struct mmc_host *host,
 {
 	int err;
 
-	if (md->reset_done & type)
-		return -EEXIST;
+	if (md->reset_done & type) {
+		if (!mmc_sd_can_step_down(host) || md->sd_step_resets >= 4)
+			return -EEXIST;
+		md->sd_step_resets++;
+	}
 
 	md->reset_done |= type;
 	err = mmc_hw_reset(host);
@@ -1067,6 +1070,7 @@ static int mmc_blk_reset(struct mmc_blk_data *md, struct mmc_host *host,
 static inline void mmc_blk_reset_success(struct mmc_blk_data *md, int type)
 {
 	md->reset_done &= ~type;
+	md->sd_step_resets = 0;
 }
 
 /*
@@ -1894,7 +1898,10 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 	struct mmc_card *card = mq->card;
 	u32 status;
 	u32 blocks;
+	u32 prev_fmax = card->host->f_max;
+	u32 prev_caps = card->host->caps;
 	int err;
+	int reset_err;
 
 	/*
 	 * Some errors the host driver might not have seen. Set the number of
@@ -1938,11 +1945,20 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 	}
 
 	/* Reset if the card is in a bad state */
-	if (!mmc_host_is_spi(mq->card->host) &&
-	    err && mmc_blk_reset(md, card->host, type)) {
-		pr_err("%s: recovery failed!\n", req->rq_disk->disk_name);
-		mqrq->retries = MMC_NO_RETRIES;
-		return;
+	if (!mmc_host_is_spi(mq->card->host) && err) {
+		prev_fmax = card->host->f_max;
+		prev_caps = card->host->caps;
+		reset_err = mmc_blk_reset(md, card->host, type);
+		if (reset_err) {
+			pr_err("%s: recovery failed!\n", req->rq_disk->disk_name);
+			mqrq->retries = MMC_NO_RETRIES;
+			return;
+		}
+		if (mmc_card_sd(card) &&
+		    (card->host->f_max != prev_fmax || card->host->caps != prev_caps)) {
+			mqrq->retries = 0;
+			return;
+		}
 	}
 
 	/*
@@ -1953,8 +1969,22 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 		return;
 
 	/* Reset before last retry */
-	if (mqrq->retries + 1 == MMC_MAX_RETRIES)
-		mmc_blk_reset(md, card->host, type);
+	if (mqrq->retries + 1 == MMC_MAX_RETRIES) {
+		prev_fmax = card->host->f_max;
+		prev_caps = card->host->caps;
+		reset_err = mmc_blk_reset(md, card->host, type);
+		if (!reset_err && mmc_card_sd(card)) {
+			if (card->host->f_max != prev_fmax ||
+			    card->host->caps != prev_caps) {
+				mqrq->retries = 0;
+				return;
+			}
+			if (mmc_sd_can_step_down(card->host) && md->sd_step_resets < 3) {
+				mqrq->retries = MMC_MAX_RETRIES - 2;
+				return;
+			}
+		}
+	}
 
 	/* Command errors fail fast, so use all MMC_MAX_RETRIES */
 	if (brq->sbc.error || brq->cmd.error)

@@ -1011,6 +1011,7 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	 *   143 MHz -> MSDCPLL 572M (msdcpll_d2=286M /2=143M, ~65 MB/s)
 	 *   130 MHz -> MSDCPLL 520M (msdcpll_d2=260M /2=130M, ~60 MB/s)
 	 *   117 MHz -> MSDCPLL 468M (msdcpll_d2=234M /2=117M, ~54 MB/s)
+	 *   78 MHz        -> MSDCPLL 312M (msdcpll_d2=156M /2=78M, ~36 MB/s)
 	 *   192/96/48 MHz -> MSDCPLL 384M (msdcpll_d2=192M /1,/2,/4)
 	 */
 	if (timing == MMC_TIMING_UHS_SDR104 && hz > 105000000 && hz < 185000000) {
@@ -1022,6 +1023,8 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 			want_pll = 520000000UL;      /* -> 130 MHz (/2) */
 		else
 			want_pll = 468000000UL;      /* -> 117 MHz (/2) */
+	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 70000000 && hz <= 85000000) {
+		want_pll = 312000000UL;              /* -> 78 MHz (/2) */
 	}
 
 	target = __clk_lookup("msdcpll_d2");
@@ -2703,11 +2706,11 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
 	} else if (is_ext_sd && cur_sclk > 52000000) {
-		/* Retune-storm breaker: >12 retunes in 2s escalates cleanly to 120ms POR */
+		/* Retune-storm breaker: >6 retunes in 2s escalates cleanly to 120ms POR */
 		if (time_after(jiffies, host->retune_window_jiffies + 2 * HZ)) {
 			host->retune_window_jiffies = jiffies;
 			host->retune_burst_cnt = 1;
-		} else if (++host->retune_burst_cnt > 12) {
+		} else if (++host->retune_burst_cnt > 6) {
 			dev_warn(host->dev,
 				 "retune-storm breaker (%u retunes in 2s at sclk=%u) -> escalating to POR\n",
 				 host->retune_burst_cnt, cur_sclk);
@@ -3167,7 +3170,7 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	pm_runtime_get_sync(dev);
 	if (val == 1)
 		ret = mmc_sd_force_reprobe_max(mmc);
-	else if (val >= 96 && val <= 200)
+	else if (val >= 78 && val <= 200)
 		ret = mmc_sd_reprobe_at_hz(mmc, (u32)(val * 1000000UL + (val <= 180 ? 1000000UL : 0UL)));
 	else
 		ret = -EINVAL;
