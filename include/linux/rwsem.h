@@ -50,6 +50,9 @@ struct rw_semaphore {
          * compatibility with our vendors */
         /* count for waiters preempt to queue in wait list */
 	long m_count;
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	u32 write_seq;
+#endif
 };
 
 /*
@@ -97,13 +100,32 @@ static inline int rwsem_is_locked(struct rw_semaphore *sem)
 #define __RWSEM_TURBO_OWNER_INIT(lock_name)
 #endif
 
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+#define __RWSEM_WRITE_SEQ_INIT(lock_name)	, .write_seq = 0
+static inline void rwsem_write_seq_begin(struct rw_semaphore *sem)
+{
+	WRITE_ONCE(sem->write_seq, sem->write_seq + 1);
+	smp_wmb();
+}
+static inline void rwsem_write_seq_end(struct rw_semaphore *sem)
+{
+	smp_wmb();
+	WRITE_ONCE(sem->write_seq, sem->write_seq + 1);
+}
+#else
+#define __RWSEM_WRITE_SEQ_INIT(lock_name)
+static inline void rwsem_write_seq_begin(struct rw_semaphore *sem) {}
+static inline void rwsem_write_seq_end(struct rw_semaphore *sem) {}
+#endif
+
 #define __RWSEM_INITIALIZER(name)				\
 	{ __RWSEM_INIT_COUNT(name),				\
 	  .wait_list = LIST_HEAD_INIT((name).wait_list),	\
 	  .wait_lock = __RAW_SPIN_LOCK_UNLOCKED(name.wait_lock)	\
 	  __RWSEM_OPT_INIT(name)				\
 	  __RWSEM_DEP_MAP_INIT(name),				\
-	  __RWSEM_TURBO_OWNER_INIT(name)}
+	  __RWSEM_TURBO_OWNER_INIT(name)			\
+	  __RWSEM_WRITE_SEQ_INIT(name)}
 
 #define DECLARE_RWSEM(name) \
 	struct rw_semaphore name = __RWSEM_INITIALIZER(name)

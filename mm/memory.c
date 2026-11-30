@@ -63,6 +63,9 @@
 #include <linux/elf.h>
 #include <linux/gfp.h>
 #include <linux/migrate.h>
+#include <linux/vmacache.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <linux/string.h>
 #include <linux/dma-debug.h>
 #include <linux/debugfs.h>
@@ -4799,3 +4802,336 @@ void ptlock_free(struct page *page)
 	kmem_cache_free(page_ptl_cachep, page->ptl);
 }
 #endif
+
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+struct spf_stat_counters {
+	unsigned long anon_write;
+	unsigned long anon_read;
+	unsigned long file_read;
+	unsigned long fallback;
+};
+
+static DEFINE_PER_CPU(struct spf_stat_counters, spf_stats);
+
+static inline bool spf_seq_valid(struct mm_struct *mm, u32 seq)
+{
+	smp_rmb();
+	return likely(READ_ONCE(mm->mmap_sem.write_seq) == seq);
+}
+
+static struct vm_area_struct *spf_find_vma(struct mm_struct *mm,
+					   unsigned long addr, u32 seq)
+{
+	struct task_struct *curr = current;
+	struct vm_area_struct *vma = NULL;
+	int i;
+
+	/* Fast path: lockless per-thread vmacache (zero shared cachelines) */
+	if (likely(curr->vmacache.seqnum == READ_ONCE(mm->vmacache_seqnum))) {
+		for (i = 0; i < VMACACHE_SIZE; i++) {
+			struct vm_area_struct *cand = READ_ONCE(curr->vmacache.vmas[i]);
+			if (!cand)
+				continue;
+			if (READ_ONCE(cand->vm_mm) == mm &&
+			    addr >= READ_ONCE(cand->vm_start) &&
+			    addr < READ_ONCE(cand->vm_end))
+				return cand;
+		}
+	}
+
+	/* Slow path: non-blocking trylock on mm_rb_lock */
+	if (!spin_trylock(&mm->mm_rb_lock))
+		return NULL;
+
+	if (likely(READ_ONCE(mm->mmap_sem.write_seq) == seq)) {
+		struct rb_node *rb_node = mm->mm_rb.rb_node;
+		while (rb_node) {
+			struct vm_area_struct *tmp =
+				rb_entry(rb_node, struct vm_area_struct, vm_rb);
+			if (addr < tmp->vm_start) {
+				rb_node = rb_node->rb_left;
+			} else if (addr >= tmp->vm_end) {
+				rb_node = rb_node->rb_right;
+			} else {
+				vma = tmp;
+				break;
+			}
+		}
+	}
+	spin_unlock(&mm->mm_rb_lock);
+
+	if (vma && spf_seq_valid(mm, seq))
+		vmacache_update(addr, vma);
+
+	return vma;
+}
+
+static inline pmd_t *spf_walk_pmd(struct mm_struct *mm, unsigned long addr,
+				  pmd_t *pmdval_out)
+{
+	pgd_t *pgd;
+	p4d_t *p4d;
+	pud_t *pud;
+	pmd_t *pmd;
+	pmd_t pmdval;
+
+	pgd = pgd_offset(mm, addr);
+	if (unlikely(pgd_none(*pgd)))
+		return NULL;
+	p4d = p4d_offset(pgd, addr);
+	if (unlikely(p4d_none(*p4d)))
+		return NULL;
+	pud = pud_offset(p4d, addr);
+	if (unlikely(pud_none(*pud) || pud_trans_huge(*pud)))
+		return NULL;
+	pmd = pmd_offset(pud, addr);
+	pmdval = READ_ONCE(*pmd);
+	if (unlikely(pmd_none(pmdval) || pmd_trans_huge(pmdval) ||
+		     pmd_devmap(pmdval) || pmd_bad(pmdval)))
+		return NULL;
+	*pmdval_out = pmdval;
+	return pmd;
+}
+
+vm_fault_t handle_speculative_fault(struct mm_struct *mm,
+				    unsigned long address,
+				    unsigned int flags,
+				    unsigned long req_vm_flags)
+{
+	unsigned long addr = address & PAGE_MASK;
+	struct vm_area_struct *vma;
+	unsigned long vma_flags, vma_start, vma_end, vma_pgoff;
+	const struct vm_operations_struct *vma_ops;
+	struct file *vma_file;
+	struct anon_vma *anon_vma;
+	pgprot_t vma_prot;
+	bool is_write = !!(flags & FAULT_FLAG_WRITE);
+	u32 seq;
+	pmd_t *pmd, pmdval;
+	pte_t *ptep, orig_pte, entry;
+	spinlock_t *ptl;
+
+	seq = READ_ONCE(mm->mmap_sem.write_seq);
+	if (unlikely(seq & 1))
+		goto out_fallback;
+	smp_rmb();
+
+	rcu_read_lock();
+	vma = spf_find_vma(mm, addr, seq);
+	if (unlikely(!vma)) {
+		rcu_read_unlock();
+		goto out_fallback;
+	}
+
+	vma_start = READ_ONCE(vma->vm_start);
+	vma_end = READ_ONCE(vma->vm_end);
+	vma_flags = READ_ONCE(vma->vm_flags);
+	vma_prot = READ_ONCE(vma->vm_page_prot);
+	vma_ops = READ_ONCE(vma->vm_ops);
+	vma_file = READ_ONCE(vma->vm_file);
+	vma_pgoff = READ_ONCE(vma->vm_pgoff);
+	anon_vma = READ_ONCE(vma->anon_vma);
+
+	if (unlikely(!spf_seq_valid(mm, seq))) {
+		rcu_read_unlock();
+		goto out_fallback;
+	}
+
+	/* Verify address bounds, access permissions, and exclude special/uffd VMAs */
+	if (unlikely(addr < vma_start || addr >= vma_end ||
+		     !(vma_flags & req_vm_flags) ||
+		     (vma_flags & (VM_HUGETLB | VM_SPECIAL | VM_UFFD_MISSING)))) {
+		rcu_read_unlock();
+		goto out_fallback;
+	}
+
+	/* Check existing PMD & PTE under rcu_read_lock_sched (HAVE_RCU_TABLE_FREE) */
+	rcu_read_lock_sched();
+	pmd = spf_walk_pmd(mm, addr, &pmdval);
+	if (unlikely(!pmd)) {
+		rcu_read_unlock_sched();
+		rcu_read_unlock();
+		goto out_fallback;
+	}
+	orig_pte = READ_ONCE(*pte_offset_map(pmd, addr));
+	if (!pte_none(orig_pte)) {
+		rcu_read_unlock_sched();
+		rcu_read_unlock();
+		goto out_fallback;
+	}
+
+	/* Path A1: Anonymous READ minor fault -> shared zero page (zero alloc!) */
+	if (!vma_ops && anon_vma && !is_write) {
+		ptep = pte_offset_map_lock(mm, pmd, addr, &ptl);
+		if (unlikely(!spf_seq_valid(mm, seq) || !pte_none(*ptep))) {
+			pte_unmap_unlock(ptep, ptl);
+			rcu_read_unlock_sched();
+			rcu_read_unlock();
+			goto out_fallback;
+		}
+		entry = pte_mkspecial(pfn_pte(my_zero_pfn(addr), vma_prot));
+		set_pte_at(mm, addr, ptep, entry);
+		update_mmu_cache(vma, addr, ptep);
+		pte_unmap_unlock(ptep, ptl);
+		rcu_read_unlock_sched();
+		rcu_read_unlock();
+		this_cpu_inc(spf_stats.anon_read);
+		return 0;
+	}
+
+	rcu_read_unlock_sched();
+
+	/* Path A2: Anonymous WRITE minor fault -> zeroed 4KB page */
+	if (!vma_ops && anon_vma && is_write) {
+		struct page *page;
+		struct mem_cgroup *memcg = NULL;
+
+		rcu_read_unlock();
+
+		page = alloc_pages(GFP_HIGHUSER_MOVABLE | __GFP_ZERO, 0);
+		if (unlikely(!page))
+			goto out_fallback;
+
+		if (unlikely(mem_cgroup_try_charge(page, mm, GFP_KERNEL,
+						   &memcg, false))) {
+			put_page(page);
+			goto out_fallback;
+		}
+		__SetPageUptodate(page);
+
+		entry = mk_pte(page, vma_prot);
+		if (vma_flags & VM_WRITE)
+			entry = pte_mkwrite(pte_mkdirty(entry));
+
+		rcu_read_lock_sched();
+		pmd = spf_walk_pmd(mm, addr, &pmdval);
+		if (unlikely(!pmd)) {
+			rcu_read_unlock_sched();
+			mem_cgroup_cancel_charge(page, memcg, false);
+			put_page(page);
+			goto out_fallback;
+		}
+		ptep = pte_offset_map_lock(mm, pmd, addr, &ptl);
+		if (unlikely(!spf_seq_valid(mm, seq) || !pte_none(*ptep))) {
+			pte_unmap_unlock(ptep, ptl);
+			rcu_read_unlock_sched();
+			mem_cgroup_cancel_charge(page, memcg, false);
+			put_page(page);
+			goto out_fallback;
+		}
+		inc_mm_counter_fast(mm, MM_ANONPAGES);
+		page_add_new_anon_rmap(page, vma, addr, false);
+		mem_cgroup_commit_charge(page, memcg, false, false);
+		lru_cache_add_active_or_unevictable(page, vma);
+		set_pte_at(mm, addr, ptep, entry);
+		update_mmu_cache(vma, addr, ptep);
+		pte_unmap_unlock(ptep, ptl);
+		rcu_read_unlock_sched();
+		this_cpu_inc(spf_stats.anon_write);
+		return 0;
+	}
+
+	/* Path B: File-backed READ-ONLY page-cache hit (DEX/SO/Assets in RAM) */
+	if (!is_write && vma_file && vma_ops && vma_ops->fault == filemap_fault) {
+		pgoff_t pgoff = ((addr - vma_start) >> PAGE_SHIFT) + vma_pgoff;
+		struct address_space *mapping;
+		struct page *page;
+		pgoff_t size;
+
+		if (unlikely(!get_file_rcu(vma_file))) {
+			rcu_read_unlock();
+			goto out_fallback;
+		}
+		if (unlikely(!spf_seq_valid(mm, seq))) {
+			rcu_read_unlock();
+			fput(vma_file);
+			goto out_fallback;
+		}
+		rcu_read_unlock();
+
+		mapping = vma_file->f_mapping;
+		page = find_get_page(mapping, pgoff);
+		if (!page) {
+			fput(vma_file);
+			goto out_fallback;
+		}
+		if (unlikely(!PageUptodate(page) || PageHWPoison(page) ||
+			     PageCompound(page) || !trylock_page(page))) {
+			put_page(page);
+			fput(vma_file);
+			goto out_fallback;
+		}
+
+		size = round_up(i_size_read(mapping->host), PAGE_SIZE) >> PAGE_SHIFT;
+		if (unlikely(page->mapping != mapping || page->index != pgoff ||
+			     !PageUptodate(page) || pgoff >= size)) {
+			unlock_page(page);
+			put_page(page);
+			fput(vma_file);
+			goto out_fallback;
+		}
+
+		entry = mk_pte(page, vma_prot);
+		if (!(vma_flags & VM_SHARED))
+			entry = pte_wrprotect(entry);
+
+		rcu_read_lock_sched();
+		pmd = spf_walk_pmd(mm, addr, &pmdval);
+		if (unlikely(!pmd)) {
+			rcu_read_unlock_sched();
+			unlock_page(page);
+			put_page(page);
+			fput(vma_file);
+			goto out_fallback;
+		}
+		ptep = pte_offset_map_lock(mm, pmd, addr, &ptl);
+		if (unlikely(!spf_seq_valid(mm, seq) || !pte_none(*ptep))) {
+			pte_unmap_unlock(ptep, ptl);
+			rcu_read_unlock_sched();
+			unlock_page(page);
+			put_page(page);
+			fput(vma_file);
+			goto out_fallback;
+		}
+		inc_mm_counter_fast(mm, mm_counter_file(page));
+		page_add_file_rmap(page, false);
+		set_pte_at(mm, addr, ptep, entry);
+		update_mmu_cache(vma, addr, ptep);
+		pte_unmap_unlock(ptep, ptl);
+		rcu_read_unlock_sched();
+		unlock_page(page);
+		fput(vma_file);
+		this_cpu_inc(spf_stats.file_read);
+		return 0;
+	}
+
+	rcu_read_unlock();
+out_fallback:
+	this_cpu_inc(spf_stats.fallback);
+	return VM_FAULT_RETRY;
+}
+
+static int spf_stats_show(struct seq_file *m, void *v)
+{
+	unsigned long aw = 0, ar = 0, fr = 0, fb = 0;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct spf_stat_counters *c = per_cpu_ptr(&spf_stats, cpu);
+		aw += READ_ONCE(c->anon_write);
+		ar += READ_ONCE(c->anon_read);
+		fr += READ_ONCE(c->file_read);
+		fb += READ_ONCE(c->fallback);
+	}
+	seq_printf(m, "spf_anon_write: %lu\nspf_anon_read: %lu\nspf_file_read: %lu\nspf_total_hits: %lu\nspf_fallback: %lu\n",
+		   aw, ar, fr, aw + ar + fr, fb);
+	return 0;
+}
+
+static int __init spf_stats_proc_init(void)
+{
+	proc_create_single("spf_stats", 0444, NULL, spf_stats_show);
+	return 0;
+}
+late_initcall(spf_stats_proc_init);
+#endif /* CONFIG_SPECULATIVE_PAGE_FAULT */

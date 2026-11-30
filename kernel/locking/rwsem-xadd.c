@@ -96,6 +96,9 @@ void __init_rwsem(struct rw_semaphore *sem, const char *name,
 #ifdef CONFIG_MTK_TASK_TURBO
 	sem->turbo_owner = NULL;
 #endif
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	sem->write_seq = 0;
+#endif
 }
 
 EXPORT_SYMBOL(__init_rwsem);

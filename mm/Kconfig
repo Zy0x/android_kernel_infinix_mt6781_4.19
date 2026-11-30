@@ -825,3 +825,14 @@ config LRU_GEN_STATS
 	help
 	  Do not enable this option unless you plan to look at historical stats
 	  from debugfs for tuning or troubleshooting.
+
+config SPECULATIVE_PAGE_FAULT
+	bool "Speculative page faults"
+	depends on ARM64 && SMP && HAVE_RCU_TABLE_FREE && MMU
+	default n
+	help
+	  Try to handle anonymous and file page-cache minor page faults
+	  speculatively without acquiring mm->mmap_sem, serialized via a
+	  lockless rwsem write sequence counter, RCU-freed VMAs, and per-PTE
+	  spinlock verification. Eliminates mmap_sem contention on multi-core
+	  Android multitasking and gaming workloads.

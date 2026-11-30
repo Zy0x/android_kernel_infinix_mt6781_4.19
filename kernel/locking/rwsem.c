@@ -74,6 +74,7 @@ void __sched down_write(struct rw_semaphore *sem)
 
 	LOCK_CONTENDED(sem, __down_write_trylock, __down_write);
 	rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 }
 
 EXPORT_SYMBOL(down_write);
@@ -92,6 +93,7 @@ int __sched down_write_killable(struct rw_semaphore *sem)
 	}
 
 	rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 	return 0;
 }
 
@@ -107,6 +109,7 @@ int down_write_trylock(struct rw_semaphore *sem)
 	if (ret == 1) {
 		rwsem_acquire(&sem->dep_map, 0, 1, _RET_IP_);
 		rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 	}
 
 	return ret;
@@ -135,6 +138,7 @@ void up_write(struct rw_semaphore *sem)
 	rwsem_release(&sem->dep_map, 1, _RET_IP_);
 	DEBUG_RWSEMS_WARN_ON(sem->owner != current);
 
+	rwsem_write_seq_end(sem);
 	rwsem_clear_owner(sem);
 #ifdef CONFIG_MTK_TASK_TURBO
 	rwsem_stop_turbo_inherit(sem);
@@ -152,6 +156,7 @@ void downgrade_write(struct rw_semaphore *sem)
 	lock_downgrade(&sem->dep_map, _RET_IP_);
 	DEBUG_RWSEMS_WARN_ON(sem->owner != current);
 
+	rwsem_write_seq_end(sem);
 	rwsem_set_reader_owned(sem);
 #ifdef CONFIG_MTK_TASK_TURBO
 	rwsem_stop_turbo_inherit(sem);
@@ -181,6 +186,7 @@ void _down_write_nest_lock(struct rw_semaphore *sem, struct lockdep_map *nest)
 
 	LOCK_CONTENDED(sem, __down_write_trylock, __down_write);
 	rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 }
 
 EXPORT_SYMBOL(_down_write_nest_lock);
@@ -202,6 +208,7 @@ void down_write_nested(struct rw_semaphore *sem, int subclass)
 
 	LOCK_CONTENDED(sem, __down_write_trylock, __down_write);
 	rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 }
 
 EXPORT_SYMBOL(down_write_nested);
@@ -217,6 +224,7 @@ int __sched down_write_killable_nested(struct rw_semaphore *sem, int subclass)
 	}
 
 	rwsem_set_owner(sem);
+	rwsem_write_seq_begin(sem);
 	return 0;
 }
 

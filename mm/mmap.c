@@ -571,10 +571,16 @@ void __vma_link_rb(struct mm_struct *mm, struct vm_area_struct *vma,
 	 * immediately update the gap to the correct value. Finally we
 	 * rebalance the rbtree after all augmented values have been set.
 	 */
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_lock(&mm->mm_rb_lock);
+#endif
 	rb_link_node(&vma->vm_rb, rb_parent, rb_link);
 	vma->rb_subtree_gap = 0;
 	vma_gap_update(vma);
 	vma_rb_insert(vma, &mm->mm_rb);
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_unlock(&mm->mm_rb_lock);
+#endif
 }
 
 static void __vma_link_file(struct vm_area_struct *vma)
@@ -650,7 +656,13 @@ static __always_inline void __vma_unlink_common(struct mm_struct *mm,
 {
 	struct vm_area_struct *next;
 
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_lock(&mm->mm_rb_lock);
+#endif
 	vma_rb_erase_ignore(vma, &mm->mm_rb, ignore);
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_unlock(&mm->mm_rb_lock);
+#endif
 	next = vma->vm_next;
 	if (has_prev)
 		prev->vm_next = next;
@@ -2621,12 +2633,18 @@ detach_vmas_to_be_unmapped(struct mm_struct *mm, struct vm_area_struct *vma,
 
 	insertion_point = (prev ? &prev->vm_next : &mm->mmap);
 	vma->vm_prev = NULL;
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_lock(&mm->mm_rb_lock);
+#endif
 	do {
 		vma_rb_erase(vma, &mm->mm_rb);
 		mm->map_count--;
 		tail_vma = vma;
 		vma = vma->vm_next;
 	} while (vma && vma->vm_start < end);
+#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
+	spin_unlock(&mm->mm_rb_lock);
+#endif
 	*insertion_point = vma;
 	if (vma) {
 		vma->vm_prev = prev;
