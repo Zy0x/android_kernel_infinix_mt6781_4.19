@@ -832,32 +832,27 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.107 55-60m Fast-CV Dynamic IR Compensation for RT9759:
-		 * Uses both RT9759 direct VBAT ADC & PMIC vbat_true so IR-comp does not
-		 * prematurely collapse to 0mV at 48C / 80% SOC (which sagged RT9759 Vbat
-		 * to 4.430V and added ~12 min to 80->98%). Real cell stays <= 4.448V:
-		 * - bat_t < 50 & IBAT >= 2000mA: up to +50mV (pin max 4520mV)
-		 * - bat_t < 50 & IBAT >= 1100mA: up to +30mV (pin max 4500mV)
-		 * - Otherwise: 0mV (exact 4470mV pure CV)
+		 * R1.124 Continuous Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
+		 * Replaces R1.107 vbat_adc<4458 / vbat_true<4470 cliff (which collapsed
+		 * vbat_ircmp 50->0mV at 62% SOC due to +50mV PMIC trace offset and froze
+		 * ITA at 1.65A). Using conservative eff_rbat=20mOhm (actual pack+BMS is
+		 * ~45-55mOhm) capped at +70mV (pin max 4540mV, real cell <= 4445mV),
+		 * quantized in 10mV steps with 5mV hysteresis for smooth natural taper.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		int vbat_true = battery_get_bat_voltage();
-		int vbat_adc = 0;
 		u32 eff_rbat = max_t(u32, data->r_bat, 20U);
-		u32 vclamp = 0;
+		u32 vclamp = (bat_t < 50 && ibat >= 600) ? 70U : 0U;
+		u32 raw_ircmp, quant;
 
-		if (__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc) < 0)
-			vbat_adc = vbat_true;
-
-		if (bat_t < 50 && ibat >= 2000 && vbat_adc < 4458 &&
-		    (vbat_true < 4470 || (data->vbat_ircmp > 30 && vbat_true < 4478)))
-			vclamp = 50;
-		else if (bat_t < 50 && ibat >= 1100 && vbat_adc < 4460 &&
-			 (vbat_true < 4466 || (data->vbat_ircmp > 0 && vbat_true < 4474)))
-			vclamp = 30;
 		desc->ircmp_vclamp = vclamp;
-		ircmp = div1000((u32)max(ibat, 0) * eff_rbat);
-		data->vbat_ircmp = min(vclamp, ircmp);
+		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
+		quant = (raw_ircmp / 10U) * 10U;
+		if (vclamp == 0U)
+			data->vbat_ircmp = 0;
+		else if (quant > data->vbat_ircmp)
+			data->vbat_ircmp = quant;
+		else if (raw_ircmp + 5U < data->vbat_ircmp)
+			data->vbat_ircmp = quant;
 	} else {
 		ircmp = div1000(ibat * data->r_bat);
 		if (data->state == DV2_ALGO_CC_CV)
@@ -900,7 +895,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 		goto out;
 	}
 	data->vbat_cv = cv;
-	data->cv_lower_bound = data->vbat_cv - DV2_CV_LOWER_BOUND_GAP;
+	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 20U : DV2_CV_LOWER_BOUND_GAP);
 out:
 	PCA_INFO("vbat_cv(org,jeita,no_ircmp,low_bound)=%d(%d,%d,%d,%d)\n",
 		 data->vbat_cv, desc->vbat_cv, data->jeita_vbat_cv,
