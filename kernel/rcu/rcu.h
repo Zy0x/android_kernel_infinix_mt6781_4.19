@@ -236,14 +236,18 @@ static inline bool __rcu_reclaim(const char *rn, struct rcu_head *head)
 		rcu_lock_release(&rcu_callback_map);
 		return true;
 	} else {
-		rcu_callback_t f = head->func;
+		bool is_lazy = IS_ENABLED(CONFIG_RCU_LAZY) && (offset & 1UL);
+		rcu_callback_t f = is_lazy ?
+			(rcu_callback_t)(offset & ~1UL) : head->func;
 
+		if (is_lazy)
+			head->func = f;
 		RCU_TRACE(trace_rcu_invoke_callback(rn, head);)
 		check_start_time(ts);
 		f(head);
 		check_process_time("rcu_reclaim %ps", ts, f);
 		rcu_lock_release(&rcu_callback_map);
-		return false;
+		return is_lazy;
 	}
 }
 

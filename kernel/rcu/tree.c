@@ -3002,7 +3002,13 @@ __call_rcu(struct rcu_head *head, rcu_callback_t func,
 		WRITE_ONCE(head->func, rcu_leak_callback);
 		return;
 	}
-	head->func = func;
+	if (IS_ENABLED(CONFIG_RCU_LAZY) && lazy &&
+	    !__is_kfree_rcu_offset((unsigned long)func)) {
+		WARN_ON_ONCE((unsigned long)func & 1UL);
+		head->func = (rcu_callback_t)((unsigned long)func | 1UL);
+	} else {
+		head->func = func;
+	}
 	head->next = NULL;
 	local_irq_save(flags);
 	rdp = this_cpu_ptr(rsp->rda);
@@ -3115,6 +3121,14 @@ void kfree_call_rcu(struct rcu_head *head,
 	__call_rcu(head, func, rcu_state_p, -1, 1);
 }
 EXPORT_SYMBOL_GPL(kfree_call_rcu);
+
+#ifdef CONFIG_RCU_LAZY
+void call_rcu_lazy(struct rcu_head *head, rcu_callback_t func)
+{
+	__call_rcu(head, func, rcu_state_p, -1, 1);
+}
+EXPORT_SYMBOL_GPL(call_rcu_lazy);
+#endif
 
 /*
  * Because a context switch is a grace period for RCU-sched and RCU-bh,

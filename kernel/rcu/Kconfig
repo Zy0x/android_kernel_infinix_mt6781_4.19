@@ -247,4 +247,14 @@ config RCU_NOCB_CPU
 	  Say Y here if you want to help to debug reduced OS jitter.
 	  Say N here if you are unsure.
 
+config RCU_LAZY
+	bool "RCU callback lazy invocation (call_rcu_lazy)"
+	depends on RCU_FAST_NO_HZ && PREEMPT_RCU
+	default n
+	help
+	  Enable call_rcu_lazy() using low-bit function pointer tagging to batch
+	  non-critical slab-free callbacks (dentry, inode, file, cred) during
+	  dyntick-idle up to rcu_idle_lazy_gp_delay (6s), reducing idle CPU
+	  wakeups and power consumption without impacting active workloads.
+
 endmenu # "RCU Subsystem"
