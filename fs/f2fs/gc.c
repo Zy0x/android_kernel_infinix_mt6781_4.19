@@ -353,8 +353,28 @@ static unsigned int get_atgc_cost(struct f2fs_sb_info *sbi,
 		/*
 		 * AT_SSR: prefer sparser segments that are younger/warmer
 		 * (avoid stuffing hot writes into aged static cold segments).
+		 * Must reject full segments so change_curseg()/__next_free_blkoff()
+		 * never overflows to next_blkoff == sbi->blocks_per_seg.
 		 */
+		unsigned long *ckpt_map = (unsigned long *)se->ckpt_valid_map;
+		unsigned long *cur_map = (unsigned long *)se->cur_valid_map;
+		int entries = SIT_VBLOCK_MAP_SIZE / sizeof(unsigned long);
+		int i;
+		bool has_free = false;
+
 		vblocks = se->ckpt_valid_blocks;
+		if (vblocks >= sbi->blocks_per_seg)
+			return UINT_MAX;
+
+		for (i = 0; i < entries; i++) {
+			if ((ckpt_map[i] | cur_map[i]) != ~0UL) {
+				has_free = true;
+				break;
+			}
+		}
+		if (!has_free)
+			return UINT_MAX;
+
 		u = (vblocks * 100) >> sbi->log_blocks_per_seg;
 		/* Lower cost = sparser + younger (hot-with-hot clustering) */
 		return (weight * age + (100 - weight) * u) * 100;
@@ -362,6 +382,8 @@ static unsigned int get_atgc_cost(struct f2fs_sb_info *sbi,
 
 	/* LFS BG_GC (GC_AT): reclaim aged cold sparse segments, spare hot segments */
 	vblocks = get_valid_blocks(sbi, segno, true);
+	if (vblocks >= sbi->blocks_per_seg * p->ofs_unit)
+		return UINT_MAX;
 	u = (vblocks * 100) >> sbi->log_blocks_per_seg;
 
 	/* Penalize segments younger than age_threshold to reduce hot write amp */
