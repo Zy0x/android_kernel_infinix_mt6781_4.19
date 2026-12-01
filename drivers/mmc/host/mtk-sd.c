@@ -1694,9 +1694,9 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
 				if (data->error == -EILSEQ) {
-					if (host->mmc->actual_clock > 105000000 &&
+					if (host->mmc->actual_clock > 52000000 &&
 					    host->edge_force_mode == 0) {
-						/* High-tier SDR104 (>105MHz): flip sampling edge on next retune */
+						/* SDR104/SDR50 (>52MHz): flip sampling edge on next retune */
 						host->edge_force_mode = host->last_tune_used_fall ? 1 : 2;
 					} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
 						   host->mmc->actual_clock >= 20000000 &&
@@ -2663,6 +2663,15 @@ static bool msdc_pick_edge(struct msdc_host *host, u32 cur_sclk,
 	} else if (cur_sclk > 110000000 && rise_d.final_phase != 0xff && rise_d.maxlen >= 12) {
 		/* MT6781 192MHz SDR104: prioritize RISE edge (>=12 taps) to avoid FALL DMA CRC storms */
 		use_fall = false;
+	} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
+		   cur_sclk > 52000000 && cur_sclk <= 105000000 &&
+		   fall_d.final_phase != 0xff && fall_d.maxlen >= 18) {
+		/*
+		 * Mid-tier 78-96 MHz external SDR104: 64-byte CMD19 tuning can report
+		 * a false 32/32 RISE window that fails 96-block CMD18 DMA after POR
+		 * or thermal drift, whereas FALL (>=18 taps) stays DMA-clean.
+		 */
+		use_fall = true;
 	} else {
 		use_fall = msdc_fall_edge_better(rise_d, fall_d);
 	}
