@@ -1210,20 +1210,20 @@
 				pinmux = <0x5601>;
 				input-enable;
 				bias-pull-up = <0x66>;
-				drive-strength = <0x04>;
+				drive-strength = <0x03>;
 			};
 
 			pins_dat {
 				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
 				input-enable;
 				bias-pull-up = <0x66>;
-				drive-strength = <0x04>;
+				drive-strength = <0x03>;
 			};
 
 			pins_clk {
 				pinmux = <0x5501>;
 				bias-pull-up = <0x66>;
-				drive-strength = <0x04>;
+				drive-strength = <0x03>;
 			};
 		};
 
