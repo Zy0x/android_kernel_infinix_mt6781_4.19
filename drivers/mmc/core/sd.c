@@ -1346,12 +1346,11 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	int max_retries = 1;
 	unsigned long decay_window = 15 * HZ;
 
-	/* R1.130 Zero-EIO SD Recovery: allow 1 clean 120ms POR retry at current speed
-	 * tier, then step down immediately (96 -> 78 -> 48 MHz) within the block layer
-	 * retry budget to eliminate 8s freezes and -EIO read failures during gaming.
+	/* R1.131 Zero-EIO SD Recovery: 96 MHz escapes after 1 POR to 78 MHz (~36 MB/s),
+	 * while 78 MHz gets 2 POR retries before falling to 48 MHz HS (~22 MB/s).
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		max_retries = 1;
+		max_retries = (host->f_max <= 85000000) ? 2 : 1;
 		decay_window = 15 * HZ;
 	}
 

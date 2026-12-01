@@ -2191,6 +2191,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
 		host->edge_force_mode = 0;
+		host->hs_fall_edge = 0;
 		host->last_tune_sclk = 0;
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
 			msdc_set_ckgen_dly(host, 1, true);
@@ -2758,11 +2759,11 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			cands[ncands++] = 0;
 			if (base_ckgen != 1)
 				cands[ncands++] = 1;
-		} else if (len1 < 16) {
+		} else if (len1 < 18) {
 			if (base_ckgen != 1)
 				cands[ncands++] = 1;
 			cands[ncands++] = 3;
-			cands[ncands++] = 0;
+			cands[ncands++] = 6;
 		}
 
 		for (ci = 0; ci < ncands; ci++) {
