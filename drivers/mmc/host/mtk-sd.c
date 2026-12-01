@@ -2653,9 +2653,18 @@ static bool msdc_pick_edge(struct msdc_host *host, u32 cur_sclk,
 			   u8 *tap_out, u8 *len_out)
 {
 	bool use_fall;
+	bool ext_mid_sdr104 = !(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
+			      cur_sclk > 52000000 && cur_sclk <= 105000000;
 
+	/*
+	 * On 78-96 MHz external SDR104, CMD19 often reports a false 31-32/32 RISE
+	 * eye that fails multi-block CMD18 DMA. Only allow forced RISE fallback if
+	 * the FALL eye itself actually collapsed (<12 taps).
+	 */
 	if (host->edge_force_mode == 1 && rise_d.final_phase != 0xff &&
-	    rise_d.maxlen >= 16 && (fall_d.maxlen < 24 || rise_d.maxlen >= fall_d.maxlen)) {
+	    rise_d.maxlen >= 16 &&
+	    (ext_mid_sdr104 ? (fall_d.maxlen < 12)
+			    : (fall_d.maxlen < 24 || rise_d.maxlen >= fall_d.maxlen))) {
 		use_fall = false;
 	} else if (host->edge_force_mode == 2 && fall_d.final_phase != 0xff &&
 		   fall_d.maxlen >= 16 && (rise_d.maxlen < 24 || fall_d.maxlen >= rise_d.maxlen)) {

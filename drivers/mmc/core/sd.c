@@ -940,6 +940,7 @@ static bool mmc_sd_card_using_v18(struct mmc_card *card)
 static int sd_tier_retries;
 static u32 sd_saved_uhs_caps;
 static u32 sd_saved_f_max;
+static bool sd_96m_demoted;
 static unsigned long sd_stepdown_jiffies;
 static bool mmc_sd_step_down_tier(struct mmc_host *host);
 
@@ -1218,14 +1219,19 @@ static int _mmc_sd_resume(struct mmc_host *host)
 	 * already power-cycles and re-initializes the card cleanly.
 	 */
 	if (sd_saved_uhs_caps &&
-	    (!(host->caps & MMC_CAP_UHS_SDR104) || host->f_max < 90000000) &&
+	    (!(host->caps & MMC_CAP_UHS_SDR104) ||
+	     (!sd_96m_demoted && host->f_max < 90000000)) &&
 	    time_after(jiffies, sd_stepdown_jiffies + 180 * HZ)) {
+		u32 ceiling = sd_96m_demoted ? 79000000 : 97000000;
+		u32 target = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
+			     ? sd_saved_f_max : ceiling;
+		if (target > ceiling)
+			target = ceiling;
 		host->caps |= sd_saved_uhs_caps;
-		host->f_max = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
-			      ? sd_saved_f_max : 97000000;
+		host->f_max = target;
 		sd_tier_retries = 0;
-		pr_info("%s: Auto-promoting SD back to 96MHz SDR104 on resume (f_max=%u)\n",
-			mmc_hostname(host), host->f_max);
+		pr_info("%s: Auto-promoting SD back to %uMHz SDR104 on resume (f_max=%u)\n",
+			mmc_hostname(host), target / 1000000, host->f_max);
 	}
 
 	mmc_power_up(host, host->card->ocr);
@@ -1301,6 +1307,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		if (host->f_max > 85000000) {
 			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
 				mmc_hostname(host));
+			sd_96m_demoted = true;
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 79000000;
 			return true;
@@ -1400,6 +1407,7 @@ int mmc_sd_force_reprobe_max(struct mmc_host *host)
 		host->caps |= sd_saved_uhs_caps;
 		host->f_max = sd_saved_f_max;
 	}
+	sd_96m_demoted = false;
 	sd_tier_retries = 0;
 
 	pr_info("%s: force reprobe max UHS tier (f_max=%u sdr104=%d) via 120ms POR\n",
@@ -1439,6 +1447,7 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 	}
 	host->caps |= sd_saved_uhs_caps;
 	host->f_max = target_hz;
+	sd_96m_demoted = (target_hz <= 85000000);
 	sd_tier_retries = 0;
 
 	pr_info("%s: live reprobe UHS target=%u Hz (sdr104=%d) via 120ms POR\n",
