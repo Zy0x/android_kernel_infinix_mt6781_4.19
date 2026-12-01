@@ -833,21 +833,21 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.133 Anti-VOUTOVP Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
-		 * R1.132 telemetry proved +120mV vclamp (vbat_cv=4590mV) drove VBAT to 4573mV
-		 * and tripped RT9759 VOUTOVP 8x around 85-88% SOC. Capping vclamp at +60mV
-		 * (vbat_cv <= 4530mV) with eff_rbat=30mOhm eliminates VOUTOVP completely while
-		 * keeping 2:1 Direct Charge Pump active seamlessly down to ~93-95% SOC.
+		 * R1.134 Sweet-Spot Anti-VOUTOVP Ohm-Law IR Compensation (Zero-Cliff):
+		 * R1.132 ran 4550mV (+80mV) cleanly with 0 errors and only tripped VOUTOVP at
+		 * 4573mV when +120mV pushed vbat_cv=4590mV. Capping vclamp at +75mV (4545mV CV,
+		 * 28mV margin under 4573mV) with eff_rbat=35mOhm holds high CC deeper while
+		 * eliminating VOUTOVP and carrying 2:1 Direct Charge smoothly to ~94-95% SOC.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 30U);
+		u32 eff_rbat = max_t(u32, data->r_bat, 35U);
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
 		if (bat_t < 49 && ibat >= 600)
-			vclamp = 60U;
+			vclamp = 75U;
 		else if (bat_t < 50 && ibat >= 600)
-			vclamp = 40U;
+			vclamp = 50U;
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
@@ -985,17 +985,16 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				ita = 0U;
 			} else {
 				/*
-				 * R1.126 Precision Thermal-Gated >5A CC + Adapter-Aware Auto-Scaling:
-				 * - 33W RFC (ita_max <= 3000): 2920mA ITA (~5.50-5.60A IBAT, 80mA TA OCP margin)
-				 * - 45W+ PD-PPS (ita_max >= 3300): 3000mA ITA (~5.65A IBAT, zero TA thermal sag)
-				 * - Thermal ladder: <=46C peak, 47C 2650mA, 48C 2400mA, 49C 2050mA, 50C 1650mA
+				 * R1.134 High-Throughput <48C 3000mA ITA CC + Adapter-Aware Auto-Scaling:
+				 * - 33W RFC / 45W+ PD-PPS (ita_max >= 3000): 3000mA ITA (<48C peak unthrottled)
+				 * - Thermal ladder: <48C (<=47C) 3000mA, 48C 2400mA, 49C 2050mA, 50C 1650mA
 				 * - Live RT9759 tdie guard (60C->2600mA, 65C->2300mA) & hard BMS anti-OCCP
 				 *   feedback clamp at IBAT >= 5650mA (pack BMS trips at 5.8-6.0A).
 				 */
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
-				u32 ta_peak_ita = (data->ta_auth_data.ita_max >= 3300U) ? 3000U : 2920U;
+				u32 ta_peak_ita = (data->ta_auth_data.ita_max >= 3000U) ? 3000U : 2920U;
 				u32 safe_ita;
 				u32 therm_ita = ta_peak_ita;
 
@@ -1005,7 +1004,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				safe_ita = (data->vta_setting >= 10250U || vbat_adc_lmt >= 4545) ? 2650U : ta_peak_ita;
+				safe_ita = (data->vta_setting >= 10300U || vbat_adc_lmt >= 4555) ? 2650U : ta_peak_ita;
 
 				if (bat_t >= 50)
 					therm_ita = 1650U;
@@ -1013,8 +1012,6 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					therm_ita = 2050U;
 				else if (bat_t >= 48)
 					therm_ita = 2400U;
-				else if (bat_t >= 47)
-					therm_ita = 2650U;
 
 				if (tdie >= 65)
 					therm_ita = min_t(u32, therm_ita, 2300U);
@@ -1168,10 +1165,10 @@ static int __dv2_set_dvchg_protection(struct dv2_algo_info *info, bool dual)
 		return ret;
 	}
 
-	/* VBATOVP (R1.133: clean 10% headroom above Hyper IR-Comp peak) */
+	/* VBATOVP (R1.134: clean 10% headroom above +75mV Hyper IR-Comp peak) */
 	vbatovp = percent(desc->vbat_cv +
 			  max_t(u32, desc->ircmp_vclamp,
-				g_lynx_hyper_charge ? 80U : 0U),
+				g_lynx_hyper_charge ? 85U : 0U),
 			  DV2_VBATOVP_RATIO);
 	ret = prop_chgalgo_set_vbatovp(data->pca_dvchg[DV2_DVCHG_MASTER],
 				       vbatovp);
@@ -3839,7 +3836,9 @@ static int __dv2_algo_threadfn(void *param)
 			__dv2_dump_charging_info(info);
 			if (data->state == DV2_ALGO_CC_CV &&
 			    auth_data->support_cc && !data->force_ta_cv)
-				polling_interval = desc->polling_interval;
+				polling_interval = g_lynx_hyper_charge ?
+					min_t(u32, desc->polling_interval, 3000U) :
+					desc->polling_interval;
 			else
 				polling_interval =
 					DV2_ALGO_INIT_POLLING_INTERVAL;
@@ -4359,7 +4358,7 @@ void lynx_dv2_rearm(void)
 	g_dv2_cv_finished = false;
 
 	bat_t = battery_get_bat_temperature();
-	if (bat_t >= 46)
+	if (bat_t >= 48)
 		return;
 
 	data = info->data;

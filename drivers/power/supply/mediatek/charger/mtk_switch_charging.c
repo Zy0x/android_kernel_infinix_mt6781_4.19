@@ -366,7 +366,7 @@ hyper_check:
 			else if (bat_t >= 49 && pdata->input_current_limit > target_aicr)
 				pdata->input_current_limit = target_aicr;
 			if (uisoc < 96 || battery_get_bat_voltage() < 4320) {
-				if (bat_t >= 47)
+				if (bat_t >= 48)
 					pdata->charging_current_limit = min_t(u32, pdata->charging_current_limit, target_ichg);
 				else if (pdata->charging_current_limit < target_ichg)
 					pdata->charging_current_limit = target_ichg;
