@@ -495,6 +495,7 @@ struct msdc_host {
 	bool last_tune_used_fall;
 	u8 edge_force_mode; /* 0=auto, 1=force RISE, 2=force FALL after CRC err */
 	u8 active_ckgen_dly;
+	u8 last_tune_tap;
 	u8 hs_fall_edge; /* 0=RISE default, 1=FALL data edge for 25-48MHz SD_HS CRC recovery */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
@@ -1011,6 +1012,8 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	 *   143 MHz -> MSDCPLL 572M (msdcpll_d2=286M /2=143M, ~65 MB/s)
 	 *   130 MHz -> MSDCPLL 520M (msdcpll_d2=260M /2=130M, ~60 MB/s)
 	 *   117 MHz -> MSDCPLL 468M (msdcpll_d2=234M /2=117M, ~54 MB/s)
+	 *   91 MHz        -> MSDCPLL 364M (msdcpll_d2=182M /2=91M, ~42 MB/s)
+	 *   84.5 MHz      -> MSDCPLL 338M (msdcpll_d2=169M /2=84.5M, ~40 MB/s)
 	 *   78 MHz        -> MSDCPLL 312M (msdcpll_d2=156M /2=78M, ~36 MB/s)
 	 *   192/96/48 MHz -> MSDCPLL 384M (msdcpll_d2=192M /1,/2,/4)
 	 */
@@ -1023,7 +1026,11 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 			want_pll = 520000000UL;      /* -> 130 MHz (/2) */
 		else
 			want_pll = 468000000UL;      /* -> 117 MHz (/2) */
-	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 70000000 && hz <= 85000000) {
+	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 89000000 && hz <= 93000000) {
+		want_pll = 364000000UL;              /* -> 91 MHz (/2) */
+	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 82000000 && hz < 89000000) {
+		want_pll = 338000000UL;              /* -> 84.5 MHz (/2) */
+	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 70000000 && hz < 82000000) {
 		want_pll = 312000000UL;              /* -> 78 MHz (/2) */
 	}
 
@@ -2718,9 +2725,14 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	u32 cur_sclk = mmc->actual_clock;
 	bool is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
 	int best_score;
+	u32 prev_sclk = host->last_tune_sclk;
+	u8 prev_ckgen = host->active_ckgen_dly;
+	u8 prev_tap = host->last_tune_tap;
+	bool prev_fall = host->last_tune_used_fall;
 
 	if (cur_sclk != host->last_tune_sclk) {
 		host->last_tune_sclk = cur_sclk;
+		host->last_tune_tap = 0xff;
 		host->edge_force_mode = 0;
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
@@ -2740,7 +2752,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	}
 
 	/* Pass 1: start from last good ckgen_dly (default 1) to avoid needless clock-gate toggles */
-	base_ckgen = (is_ext_sd && host->active_ckgen_dly <= 8) ? host->active_ckgen_dly : 1;
+	base_ckgen = (is_ext_sd && host->active_ckgen_dly <= 15) ? host->active_ckgen_dly : 1;
 	if (!is_ext_sd)
 		base_ckgen = 1;
 	chosen_ckgen = base_ckgen;
@@ -2755,33 +2767,42 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	best_score = msdc_eye_score(win_p, tap1, len1);
 
 	/*
-	 * Directional adaptive CKGEN eye-centering for external SD (R1.120):
-	 * On MT6781 MSDC1, higher CKGEN_MSDC_DLY_SEL shifts the eye RIGHT (+taps);
-	 * lower shifts it LEFT (-taps). When thermal load (60C SoC / 41C bat) clips
-	 * the eye against tap 0 (start==0, tap<11), step CKGEN upward (3, then 6)
-	 * to re-center the eye to 24-32/32 taps without wasting toggles on ckgen=0.
+	 * Directional adaptive CKGEN eye-centering for external SD (R1.139):
+	 * On MT6781 MSDC1, higher CKGEN_MSDC_DLY_SEL (0..15) shifts the eye RIGHT (+taps);
+	 * lower shifts it LEFT (-taps). Sweep up to ckgen=15 when thermal phase drift
+	 * clips the eye on tap 0, or downward when right-clipped.
 	 */
 	if (is_ext_sd && len1 < 22) {
 		bool left_clipped = (len1 > 0 && win_p.start == 0 && tap1 < 12);
 		bool right_clipped = (len1 > 0 && (win_p.start + len1 >= PAD_DELAY_MAX) && tap1 > 20);
-		u8 cands[3];
+		u8 cands[5];
 		int ncands = 0, ci;
 
 		if (left_clipped) {
-			cands[ncands++] = (base_ckgen < 3) ? 3 : 6;
-			if (cands[0] < 6)
-				cands[ncands++] = 6;
-			if (base_ckgen != 1)
+			u8 s1 = (base_ckgen + 3 <= 15) ? (base_ckgen + 3) : 15;
+			u8 s2 = (s1 + 3 <= 15) ? (s1 + 3) : 15;
+			u8 s3 = (s2 + 3 <= 15) ? (s2 + 3) : 15;
+			if (s1 != base_ckgen)
+				cands[ncands++] = s1;
+			if (s2 != s1 && s2 != base_ckgen)
+				cands[ncands++] = s2;
+			if (s3 != s2 && s3 != base_ckgen)
+				cands[ncands++] = s3;
+			if (base_ckgen > 6)
 				cands[ncands++] = 1;
 		} else if (right_clipped) {
+			if (base_ckgen >= 3)
+				cands[ncands++] = base_ckgen - 3;
 			cands[ncands++] = 0;
 			if (base_ckgen != 1)
 				cands[ncands++] = 1;
 		} else if (len1 < 18) {
-			if (base_ckgen != 1)
-				cands[ncands++] = 1;
-			cands[ncands++] = 3;
-			cands[ncands++] = 6;
+			static const u8 wide_cands[5] = {1, 3, 6, 9, 12};
+			int wi;
+			for (wi = 0; wi < 5; wi++) {
+				if (wide_cands[wi] != base_ckgen)
+					cands[ncands++] = wide_cands[wi];
+			}
 		}
 
 		for (ci = 0; ci < ncands; ci++) {
@@ -2820,21 +2841,43 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		return -EIO;
 	}
 
-	host->last_tune_used_fall = use_fall;
-	if (!use_fall) {
-		sdr_clr_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-		dev_info(host->dev,
-			 "eye-lock: edge=RISE tap=%u len=%u ckgen=%u (fall len=%u sclk=%u force=%u)\n",
-			 final_delay, final_rise_delay.maxlen, chosen_ckgen,
-			 final_fall_delay.maxlen, cur_sclk, host->edge_force_mode);
-	} else {
-		sdr_set_bits(host->base + MSDC_IOCON,
-			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-		dev_info(host->dev,
-			 "eye-lock: edge=FALL tap=%u len=%u ckgen=%u (rise len=%u sclk=%u force=%u)\n",
-			 final_delay, final_fall_delay.maxlen, chosen_ckgen,
-			 final_rise_delay.maxlen, cur_sclk, host->edge_force_mode);
+	{
+		bool eye_changed = !is_ext_sd ||
+				   chosen_ckgen != prev_ckgen ||
+				   final_delay != prev_tap ||
+				   use_fall != prev_fall ||
+				   final_maxlen < 16 ||
+				   host->edge_force_mode != 0 ||
+				   cur_sclk != prev_sclk;
+		host->last_tune_used_fall = use_fall;
+		host->last_tune_tap = final_delay;
+		if (!use_fall) {
+			sdr_clr_bits(host->base + MSDC_IOCON,
+				     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+			if (eye_changed)
+				dev_info(host->dev,
+					 "eye-lock: edge=RISE tap=%u len=%u ckgen=%u (fall len=%u sclk=%u force=%u)\n",
+					 final_delay, final_rise_delay.maxlen, chosen_ckgen,
+					 final_fall_delay.maxlen, cur_sclk, host->edge_force_mode);
+			else
+				dev_dbg(host->dev,
+					"eye-lock: edge=RISE tap=%u len=%u ckgen=%u (fall len=%u sclk=%u force=%u)\n",
+					final_delay, final_rise_delay.maxlen, chosen_ckgen,
+					final_fall_delay.maxlen, cur_sclk, host->edge_force_mode);
+		} else {
+			sdr_set_bits(host->base + MSDC_IOCON,
+				     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+			if (eye_changed)
+				dev_info(host->dev,
+					 "eye-lock: edge=FALL tap=%u len=%u ckgen=%u (rise len=%u sclk=%u force=%u)\n",
+					 final_delay, final_fall_delay.maxlen, chosen_ckgen,
+					 final_rise_delay.maxlen, cur_sclk, host->edge_force_mode);
+			else
+				dev_dbg(host->dev,
+					"eye-lock: edge=FALL tap=%u len=%u ckgen=%u (rise len=%u sclk=%u force=%u)\n",
+					final_delay, final_fall_delay.maxlen, chosen_ckgen,
+					final_rise_delay.maxlen, cur_sclk, host->edge_force_mode);
+		}
 	}
 
 	msdc_set_cmd_delay(host, final_delay);
@@ -3465,8 +3508,14 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	 * 96 MHz SDR104 (32/32 taps, 44 MB/s, 8GB 0-drop) on boot without burning 3x
 	 * failed 192MHz PORs during boot storm (manual echo 156/192 > sd_reprobe still works).
 	 */
-	if (!(mmc->caps & MMC_CAP_NONREMOVABLE) && mmc->f_max > 100000000)
-		mmc->f_max = 100000000;
+	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		if (mmc->f_max > 100000000)
+			mmc->f_max = 100000000;
+		/* R1.139: Proactive 45s thermal re-centering & 256KB burst cap (no 1MB rail droop) */
+		mmc->retune_period = 45;
+		mmc->max_req_size = 256 * 1024;
+		mmc->max_blk_count = mmc->max_req_size / 512;
+	}
 	ret = mmc_add_host(mmc);
 
 	if (ret)
