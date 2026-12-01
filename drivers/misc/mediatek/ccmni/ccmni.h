@@ -237,6 +237,9 @@ struct arphdr_in {
 	unsigned char ar_tip[4];
 };
 
+void ccmni_pm_suspend(int md_id);
+void ccmni_pm_resume(int md_id);
+
 /***********************ccmni debug function*****************************/
 #define CCMNI_DBG_MSG(idx, fmt, args...) \
 	pr_debug("[ccci%d/net]" fmt, (idx+1), ##args)

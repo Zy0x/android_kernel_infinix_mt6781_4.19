@@ -1827,6 +1827,59 @@ static struct ccmni_ch *ccmni_get_ch(int md_id, int ccmni_idx)
 	return &ctlb->ccmni_inst[ccmni_idx]->ch;
 }
 
+void ccmni_pm_suspend(int md_id)
+{
+	int i;
+	struct ccmni_ctl_block *ctlb;
+	struct ccmni_instance *ccmni;
+	struct net_device *dev;
+
+	if (md_id < 0 || md_id >= MAX_MD_NUM)
+		return;
+	ctlb = ccmni_ctl_blk[md_id];
+	if (!ctlb || !ctlb->ccci_ops)
+		return;
+
+	for (i = 0; i < ctlb->ccci_ops->ccmni_num; i++) {
+		ccmni = ctlb->ccmni_inst[i];
+		if (!ccmni || !ccmni->dev)
+			continue;
+		dev = ccmni->dev;
+		if (netif_running(dev)) {
+			netif_tx_lock_bh(dev);
+			netif_device_detach(dev);
+			netif_tx_unlock_bh(dev);
+		}
+	}
+}
+
+void ccmni_pm_resume(int md_id)
+{
+	int i;
+	struct ccmni_ctl_block *ctlb;
+	struct ccmni_instance *ccmni;
+	struct net_device *dev;
+
+	if (md_id < 0 || md_id >= MAX_MD_NUM)
+		return;
+	ctlb = ccmni_ctl_blk[md_id];
+	if (!ctlb || !ctlb->ccci_ops)
+		return;
+
+	for (i = 0; i < ctlb->ccci_ops->ccmni_num; i++) {
+		ccmni = ctlb->ccmni_inst[i];
+		if (!ccmni || !ccmni->dev)
+			continue;
+		dev = ccmni->dev;
+		netif_tx_lock_bh(dev);
+		if (atomic_read(&ccmni->usage) > 0)
+			netif_device_attach(dev);
+		else
+			set_bit(__LINK_STATE_PRESENT, &dev->state);
+		netif_tx_unlock_bh(dev);
+	}
+}
+
 struct ccmni_dev_ops ccmni_ops = {
 	.skb_alloc_size = 1600,
 	.init = &ccmni_init,

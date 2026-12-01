@@ -2481,12 +2481,25 @@ static int dpmaif_tx_release(unsigned char q_num, unsigned short budget)
 static int dpmaif_wait_resume_done(void)
 {
 	int cnt = 0;
+	int max_cnt;
+
+	if (likely(atomic_read(&dpmaif_ctrl->suspend_flag) != 1))
+		return 0;
+
+	/*
+	 * Never burn milliseconds in an unrelaxed spin loop inside
+	 * atomic/softirq/irq-disabled context (e.g. NET_TX_SOFTIRQ):
+	 * bail out promptly so qdisc/ksoftirqd never starves hotplug or WDT.
+	 */
+	max_cnt = (in_atomic() || irqs_disabled() || in_interrupt())
+		  ? 2000 : 160000;
 
 	while (atomic_read(&dpmaif_ctrl->suspend_flag) == 1) {
+		cpu_relax();
 		cnt++;
-		if (cnt >= 1600000) {
+		if (cnt >= max_cnt) {
 			CCCI_NORMAL_LOG(-1, TAG,
-				"[%s] warning: suspend_flag = 1; (cnt: %d)",
+				"[%s] warning: suspend_flag = 1; (cnt: %d)\n",
 				__func__, cnt);
 			return -1;
 		}
@@ -2494,7 +2507,7 @@ static int dpmaif_wait_resume_done(void)
 
 	if (cnt)
 		CCCI_NORMAL_LOG(-1, TAG,
-			"[%s] suspend_flag = 0; (cnt: %d)",
+			"[%s] suspend_flag = 0; (cnt: %d)\n",
 			__func__, cnt);
 
 	return 0;
@@ -2625,10 +2638,12 @@ static void dpmaif_tx_done(struct work_struct *work)
 	int ret;
 	unsigned int L2TISAR0;
 
-	if (dpmaif_wait_resume_done() < 0)
+	if (dpmaif_wait_resume_done() < 0) {
 		queue_delayed_work(hif_ctrl->txq[txq->index].worker,
 				&hif_ctrl->txq[txq->index].dpmaif_tx_work,
-				msecs_to_jiffies(1000 / HZ));
+				msecs_to_jiffies(5));
+		return;
+	}
 
 	/* This is used to avoid race condition which may cause KE */
 	if (dpmaif_ctrl->dpmaif_state != HIFDPMAIF_STATE_PWRON) {
@@ -2857,7 +2872,7 @@ static int dpmaif_tx_send_skb(unsigned char hif_id, int qno,
 		return 0;
 
 	if (dpmaif_wait_resume_done() < 0)
-		return -EBUSY;
+		return blocking ? -EBUSY : -CCCI_ERR_HIF_NOT_POWER_ON;
 
 	if (skb->mark & UIDMASK) {
 		g_dp_uid_mask_count++;

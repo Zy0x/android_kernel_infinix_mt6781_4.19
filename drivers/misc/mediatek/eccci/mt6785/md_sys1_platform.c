@@ -53,6 +53,9 @@
 #endif
 #include "modem_secure_base.h"
 #include "hif/ccci_hif_dpmaif.h"
+#if IS_ENABLED(CONFIG_MTK_NET_CCMNI)
+#include "drivers/misc/mediatek/ccmni/ccmni.h"
+#endif
 
 static struct ccci_clk_node clk_table[] = {
 	{ NULL,	"scp-sys-md1-main"},
@@ -841,7 +844,12 @@ int ccci_modem_suspend(struct platform_device *dev, pm_message_t state)
 {
 	struct ccci_modem *md = (struct ccci_modem *)dev->dev.platform_data;
 
-	CCCI_DEBUG_LOG(md->index, TAG, "%s\n", __func__);
+	if (md) {
+		CCCI_DEBUG_LOG(md->index, TAG, "%s\n", __func__);
+#if IS_ENABLED(CONFIG_MTK_NET_CCMNI)
+		ccmni_pm_suspend(md->index);
+#endif
+	}
 	return 0;
 }
 
@@ -849,7 +857,12 @@ int ccci_modem_resume(struct platform_device *dev)
 {
 	struct ccci_modem *md = (struct ccci_modem *)dev->dev.platform_data;
 
-	CCCI_DEBUG_LOG(md->index, TAG, "%s\n", __func__);
+	if (md) {
+		CCCI_DEBUG_LOG(md->index, TAG, "%s\n", __func__);
+#if IS_ENABLED(CONFIG_MTK_NET_CCMNI)
+		ccmni_pm_resume(md->index);
+#endif
+	}
 	return 0;
 }
 

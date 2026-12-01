@@ -281,10 +281,15 @@ int ccmni_send_pkt(int md_id, int ccmni_idx, void *data, int is_ack)
 #endif
 	if (ret) {
 		skb_pull(skb, sizeof(struct ccci_header));
-		/* undo header, in next retry,
-		 * we'll reserve header again
+		/* Non-recoverable / suspended HIF must drop cleanly instead
+		 * of returning NETDEV_TX_BUSY and trapping Qdisc in a loop.
 		 */
-		ret = CCMNI_ERR_TX_BUSY;
+		if (ret == -ENODEV || ret == -CCCI_ERR_HIF_NOT_POWER_ON ||
+		    ret == -CCCI_ERR_INVALID_QUEUE_INDEX ||
+		    ret == -CCCI_ERR_INVALID_LOGIC_CHANNEL_ID)
+			ret = CCMNI_ERR_MD_NO_READY;
+		else
+			ret = CCMNI_ERR_TX_BUSY;
 	} else {
 		ret = CCMNI_ERR_TX_OK;
 	}
