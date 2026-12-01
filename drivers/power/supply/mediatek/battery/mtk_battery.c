@@ -675,9 +675,9 @@ static int battery_get_property(struct power_supply *psy,
 			val->intval = 100;
 		} else {
 			val->intval = battery_get_soc();
-			/* True 100% Gemuk Gate (R1.107): aligned with empirical 98.5-100% real SOC
-			 * (VBAT >= 4445mV & IBAT <= 480mA, ~0.09C on 5000mAh) so UI never gets stuck
-			 * 20+ min at 99% once real cell is already 99%+ full.
+			/* True 100% Gemuk Gate (R1.133): aligned with OCV >= 4433.8mV saturation
+			 * (VBAT >= 4445mV & IBAT <= 240mA, ~0.049C on 4890mAh) so UI holds 99% cleanly
+			 * until kernel_autocut completes full-gemuk saturation.
 			 */
 			if (val->intval >= 100 &&
 			    mt_get_charger_type() != CHARGER_UNKNOWN &&
@@ -686,7 +686,7 @@ static int battery_get_property(struct power_supply *psy,
 				int sat_vbat = battery_get_bat_voltage();
 				int sat_ibat_ma = battery_get_bat_current() / 10;
 
-				if (sat_ibat_ma > 480 || sat_vbat < 4445)
+				if (sat_ibat_ma > 240 || sat_vbat < 4445)
 					val->intval = 99;
 			}
 		}

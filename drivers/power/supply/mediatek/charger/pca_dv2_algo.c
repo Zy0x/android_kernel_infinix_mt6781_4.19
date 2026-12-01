@@ -833,22 +833,21 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.126 Calibrated Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
-		 * Measured X698 pack+BMS+trace ESR is ~81.3mOhm (76mV @ 935mA step).
-		 * Using eff_rbat=45mOhm (~55% of real ESR) capped at +120mV (<48C) /
-		 * +80mV (48-49C) holds full CC deep to ~74-76% SOC while guaranteeing
-		 * real jellyroll voltage stays <= 4443mV across the entire 5.6A->0.6A
-		 * sweep, quantized in 10mV steps with 5mV hysteresis.
+		 * R1.133 Anti-VOUTOVP Ohm-Law IR Compensation (Zero-Cliff, Zero-Chatter):
+		 * R1.132 telemetry proved +120mV vclamp (vbat_cv=4590mV) drove VBAT to 4573mV
+		 * and tripped RT9759 VOUTOVP 8x around 85-88% SOC. Capping vclamp at +60mV
+		 * (vbat_cv <= 4530mV) with eff_rbat=30mOhm eliminates VOUTOVP completely while
+		 * keeping 2:1 Direct Charge Pump active seamlessly down to ~93-95% SOC.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 45U);
+		u32 eff_rbat = max_t(u32, data->r_bat, 30U);
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 48 && ibat >= 600)
-			vclamp = 120U;
+		if (bat_t < 49 && ibat >= 600)
+			vclamp = 60U;
 		else if (bat_t < 50 && ibat >= 600)
-			vclamp = 80U;
+			vclamp = 40U;
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
@@ -1006,7 +1005,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				safe_ita = (data->vta_setting >= 10200U || vbat_adc_lmt >= 4560) ? 2650U : ta_peak_ita;
+				safe_ita = (data->vta_setting >= 10250U || vbat_adc_lmt >= 4545) ? 2650U : ta_peak_ita;
 
 				if (bat_t >= 50)
 					therm_ita = 1650U;
@@ -1169,10 +1168,10 @@ static int __dv2_set_dvchg_protection(struct dv2_algo_info *info, bool dual)
 		return ret;
 	}
 
-	/* VBATOVP (R1.126: ensure 10% headroom above +120mV Hyper IR-Comp peak) */
+	/* VBATOVP (R1.133: clean 10% headroom above Hyper IR-Comp peak) */
 	vbatovp = percent(desc->vbat_cv +
 			  max_t(u32, desc->ircmp_vclamp,
-				g_lynx_hyper_charge ? 120U : 0U),
+				g_lynx_hyper_charge ? 80U : 0U),
 			  DV2_VBATOVP_RATIO);
 	ret = prop_chgalgo_set_vbatovp(data->pca_dvchg[DV2_DVCHG_MASTER],
 				       vbatovp);
