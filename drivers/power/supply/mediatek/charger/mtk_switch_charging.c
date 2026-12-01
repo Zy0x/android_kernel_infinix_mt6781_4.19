@@ -514,25 +514,29 @@ static void swchg_select_cv(struct charger_manager *info)
 		    constant_voltage >= 4450000 && constant_voltage < 4480000) {
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
+			/* R1.138: Match 80mOhm calibrated ESR so loaded terminal voltage
+			 * does not trip premature CV drops at 87-94% while IBAT > 380mA.
+			 */
+			int ocv_est_mv = vbat_mv - (ibat_ma > 0 ? (ibat_ma * 80) / 1000 : 0);
 
 			if (vbat_mv < 4380) {
 				ir_cv_uv = 4480000;
 			} else if (ir_cv_uv >= 4480000) {
-				if (ibat_ma <= 480 || vbat_mv >= 4470)
+				if (ibat_ma <= 500 || ocv_est_mv >= 4435)
 					ir_cv_uv = 4470000;
 			} else if (ir_cv_uv >= 4470000) {
-				if (vbat_mv < 4410 && ibat_ma > 680)
+				if (vbat_mv < 4410 && ibat_ma > 700)
 					ir_cv_uv = 4480000;
-				else if (ibat_ma <= 320 || vbat_mv >= 4468)
+				else if (ibat_ma <= 360 || ocv_est_mv >= 4438)
 					ir_cv_uv = 4460000;
 			} else if (ir_cv_uv >= 4460000) {
-				if (vbat_mv < 4405 && ibat_ma > 680)
+				if (vbat_mv < 4405 && ibat_ma > 700)
 					ir_cv_uv = 4470000;
-				else if (ibat_ma <= 210 || vbat_mv >= 4464)
+				else if (ibat_ma <= 260 || ocv_est_mv >= 4440)
 					ir_cv_uv = 4450000;
 			} else {
 				ir_cv_uv = 4450000;
-				if (vbat_mv < 4395 && ibat_ma > 680)
+				if (vbat_mv < 4395 && ibat_ma > 700)
 					ir_cv_uv = 4460000;
 			}
 			constant_voltage = ir_cv_uv;
@@ -818,22 +822,29 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 			sat_99_start_jiffies = 0;
 		}
 
-		if (uisoc >= 99 && ibat_ma >= 0 &&
-		    (((vbat >= 4446 && ibat_ma <= 230) && ocv_est_mv >= 4432) ||
-		     (vbat >= 4448 && ibat_ma <= 185) ||
-		     (sat_99_start_jiffies &&
-		      time_after(jiffies, sat_99_start_jiffies + 240 * HZ)))) {
-			full_sat_cnt++;
-			chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ocv_est=%dmV ibat=%dmA watchdog=%d\n",
-				full_sat_cnt, uisoc, real_soc, vbat, ocv_est_mv, ibat_ma,
-				sat_99_start_jiffies && time_after(jiffies, sat_99_start_jiffies + 240 * HZ));
-			if (full_sat_cnt >= 3) {
-				chg_done = true;
+		{
+			unsigned long sat_wait =
+				(real_soc >= 10000 && ocv_est_mv >= 4434) ?
+				(90 * HZ) : (240 * HZ);
+			bool sat_wdog = sat_99_start_jiffies &&
+					time_after(jiffies, sat_99_start_jiffies + sat_wait);
+
+			if (uisoc >= 99 && ibat_ma >= 0 &&
+			    (((vbat >= 4446 && ibat_ma <= 230) && ocv_est_mv >= 4432) ||
+			     (vbat >= 4448 && ibat_ma <= 185) ||
+			     sat_wdog)) {
+				full_sat_cnt++;
+				chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ocv_est=%dmV ibat=%dmA watchdog=%d\n",
+					full_sat_cnt, uisoc, real_soc, vbat, ocv_est_mv, ibat_ma,
+					sat_wdog);
+				if (full_sat_cnt >= 3) {
+					chg_done = true;
+					full_sat_cnt = 0;
+					sat_99_start_jiffies = 0;
+				}
+			} else {
 				full_sat_cnt = 0;
-				sat_99_start_jiffies = 0;
 			}
-		} else {
-			full_sat_cnt = 0;
 		}
 	}
 

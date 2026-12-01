@@ -833,14 +833,13 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.134 Sweet-Spot Anti-VOUTOVP Ohm-Law IR Compensation (Zero-Cliff):
-		 * R1.132 ran 4550mV (+80mV) cleanly with 0 errors and only tripped VOUTOVP at
-		 * 4573mV when +120mV pushed vbat_cv=4590mV. Capping vclamp at +75mV (4545mV CV,
-		 * 28mV margin under 4573mV) with eff_rbat=35mOhm holds high CC deeper while
-		 * eliminating VOUTOVP and carrying 2:1 Direct Charge smoothly to ~94-95% SOC.
+		 * R1.138 Precision 5mV / 58mOhm Anti-VOUTOVP IR Compensation:
+		 * Real path resistance from RT9759 to cell is ~80-87mOhm (R1.137 audit);
+		 * 58mOhm holds +75mV vclamp (4545mV CV, 28mV safely below 4573mV VOUTOVP)
+		 * down to ~90% (~1.35A), stepping smoothly in 5mV increments toward ~95%.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 35U);
+		u32 eff_rbat = max_t(u32, data->r_bat, 58U);
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
@@ -851,12 +850,12 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
-		quant = (raw_ircmp / 10U) * 10U;
+		quant = (raw_ircmp / 5U) * 5U;
 		if (vclamp == 0U)
 			data->vbat_ircmp = 0;
 		else if (quant > data->vbat_ircmp)
 			data->vbat_ircmp = quant;
-		else if (raw_ircmp + 5U < data->vbat_ircmp)
+		else if (raw_ircmp + 3U < data->vbat_ircmp)
 			data->vbat_ircmp = quant;
 	} else {
 		ircmp = div1000(ibat * data->r_bat);
@@ -900,7 +899,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 		goto out;
 	}
 	data->vbat_cv = cv;
-	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 20U : DV2_CV_LOWER_BOUND_GAP);
+	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 12U : DV2_CV_LOWER_BOUND_GAP);
 out:
 	PCA_INFO("vbat_cv(org,jeita,no_ircmp,low_bound)=%d(%d,%d,%d,%d)\n",
 		 data->vbat_cv, desc->vbat_cv, data->jeita_vbat_cv,
@@ -980,23 +979,53 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
 			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
 			 */
-			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 1050) ||
-			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 1050)) {
+			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 850) ||
+			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 850)) {
 				ita = 0U;
 			} else {
 				/*
-				 * R1.134 High-Throughput <48C 3000mA ITA CC + Adapter-Aware Auto-Scaling:
-				 * - 33W RFC / 45W+ PD-PPS (ita_max >= 3000): 3000mA ITA (<48C peak unthrottled)
-				 * - Thermal ladder: <48C (<=47C) 3000mA, 48C 2400mA, 49C 2050mA, 50C 1650mA
-				 * - Live RT9759 tdie guard (60C->2600mA, 65C->2300mA) & hard BMS anti-OCCP
-				 *   feedback clamp at IBAT >= 5650mA (pack BMS trips at 5.8-6.0A).
+				 * R1.138 Smooth Thermal Slope + 1C Hysteresis (Anti-Overshoot/Sawtooth):
+				 * Replaces <48C 3000->2400 cliff with gradual 46-50C slope to avoid 49C Hot
+				 * overshoot while keeping higher average CC current; upward recovery needs 1C cooler.
 				 */
+				static int hyper_therm_tier;
+				static const u32 tier_up_cool[6] = { 0, 44, 45, 46, 47, 48 };
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
+				int req_tier = 0;
 				u32 ta_peak_ita = (data->ta_auth_data.ita_max >= 3000U) ? 3000U : 2920U;
 				u32 safe_ita;
-				u32 therm_ita = ta_peak_ita;
+				u32 therm_ita;
+
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 44)
+					hyper_therm_tier = 0;
+
+				if (bat_t >= 50)
+					req_tier = 5;
+				else if (bat_t >= 49)
+					req_tier = 4;
+				else if (bat_t >= 48)
+					req_tier = 3;
+				else if (bat_t >= 47)
+					req_tier = 2;
+				else if (bat_t >= 46)
+					req_tier = 1;
+
+				if (req_tier > hyper_therm_tier)
+					hyper_therm_tier = req_tier;
+				else if (hyper_therm_tier > 0 &&
+					 bat_t <= (int)tier_up_cool[hyper_therm_tier])
+					hyper_therm_tier--;
+
+				switch (hyper_therm_tier) {
+				case 5:  therm_ita = 1650U; break;
+				case 4:  therm_ita = 2050U; break;
+				case 3:  therm_ita = 2350U; break;
+				case 2:  therm_ita = 2550U; break;
+				case 1:  therm_ita = 2750U; break;
+				default: therm_ita = ta_peak_ita; break;
+				}
 
 				__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc_lmt);
 				__dv2_get_adc(info, PCA_ADCCHAN_IBAT, &ibat_adc_lmt);
@@ -1005,13 +1034,6 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
 				safe_ita = (data->vta_setting >= 10300U || vbat_adc_lmt >= 4555) ? 2650U : ta_peak_ita;
-
-				if (bat_t >= 50)
-					therm_ita = 1650U;
-				else if (bat_t >= 49)
-					therm_ita = 2050U;
-				else if (bat_t >= 48)
-					therm_ita = 2400U;
 
 				if (tdie >= 65)
 					therm_ita = min_t(u32, therm_ita, 2300U);
@@ -2846,28 +2868,35 @@ static int __dv2_algo_cc_cv_with_ta_cc(struct dv2_algo_info *info)
 		goto err;
 	}
 
-	if (data->ita_measure < data->idvchg_term) {
-		if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
-			ret = __dv2_check_slave_dvchg_off(info);
-			if (ret < 0) {
-				PCA_INFO("slave off fail(%d)\n", ret);
-				goto err;
+	{
+		u32 eff_term = (g_lynx_hyper_charge &&
+				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
+			       min_t(u32, data->idvchg_term, 400U) :
+			       data->idvchg_term;
+
+		if (data->ita_measure < eff_term) {
+			if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
+				ret = __dv2_check_slave_dvchg_off(info);
+				if (ret < 0) {
+					PCA_INFO("slave off fail(%d)\n", ret);
+					goto err;
+				}
+				goto cc_cv_cc;
 			}
-			goto cc_cv;
+			g_dv2_cv_finished = true;
+			PCA_INFO("finish dv2 charging\n");
+			goto err;
 		}
-		g_dv2_cv_finished = true;
-		PCA_INFO("finish dv2 charging\n");
-		goto err;
-	}
-cc_cv:
-	ita_lmt = __dv2_get_ita_lmt(info);
-	/* Consider AICR is decreased */
-	ita_lmt = min(ita_lmt, data->is_swchg_en ?
-		      (data->idvchg_cc + data->aicr_setting) : data->idvchg_cc);
-	if (ita_lmt < data->idvchg_term) {
-		PCA_INFO("ita_lmt(%d) < idvchg_term(%d)\n", ita_lmt,
-			 data->idvchg_term);
-		goto err;
+cc_cv_cc:
+		ita_lmt = __dv2_get_ita_lmt(info);
+		/* Consider AICR is decreased */
+		ita_lmt = min(ita_lmt, data->is_swchg_en ?
+			      (data->idvchg_cc + data->aicr_setting) : data->idvchg_cc);
+		if (ita_lmt < eff_term) {
+			PCA_INFO("ita_lmt(%d) < idvchg_term(%d)\n", ita_lmt,
+				 eff_term);
+			goto err;
+		}
 	}
 
 	if (vbat >= data->vbat_cv) {
@@ -2936,27 +2965,34 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		sinfo.hardreset_ta = auth_data->support_meas_cap;
 		goto out;
 	}
-	if (data->ita_measure <= data->idvchg_term) {
-		if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
-			PCA_INFO("Turn off slave dvchg, ita_meas:%d, i_term:%d\n",
-				data->ita_measure, data->idvchg_term);
-			ret = __dv2_check_slave_dvchg_off(info);
-			if (ret < 0) {
-				PCA_INFO("slave off fail(%d)\n", ret);
-				goto out;
+	{
+		u32 eff_term = (g_lynx_hyper_charge &&
+				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
+			       min_t(u32, data->idvchg_term, 400U) :
+			       data->idvchg_term;
+
+		if (data->ita_measure <= eff_term) {
+			if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
+				PCA_INFO("Turn off slave dvchg, ita_meas:%d, i_term:%d\n",
+					data->ita_measure, eff_term);
+				ret = __dv2_check_slave_dvchg_off(info);
+				if (ret < 0) {
+					PCA_INFO("slave off fail(%d)\n", ret);
+					goto out;
+				}
+				goto cc_cv;
 			}
-			goto cc_cv;
+			g_dv2_cv_finished = true;
+			PCA_INFO("finish dv2 charging\n");
+			goto out;
 		}
-		g_dv2_cv_finished = true;
-		PCA_INFO("finish dv2 charging\n");
-		goto out;
-	}
 cc_cv:
-	idvchg_lmt = __dv2_get_idvchg_lmt(info);
-	if (idvchg_lmt < data->idvchg_term) {
-		PCA_INFO("idvchg_lmt(%d) < idvchg_term(%d)\n", idvchg_lmt,
-			 data->idvchg_term);
-		goto out;
+		idvchg_lmt = __dv2_get_idvchg_lmt(info);
+		if (idvchg_lmt < eff_term) {
+			PCA_INFO("idvchg_lmt(%d) < idvchg_term(%d)\n", idvchg_lmt,
+				 eff_term);
+			goto out;
+		}
 	}
 
 	if (vbat >= data->vbat_cv) {
@@ -2984,6 +3020,28 @@ cc_cv:
 			 idvchg_lmt);
 	} else if (data->is_vbat_over_cv)
 		data->is_vbat_over_cv = false;
+
+	/*
+	 * R1.138 Anti-VBUSHIGHERR / VOUTOVP Headroom Clamp:
+	 * Prevents vta_setting from floating +400mV above measured vta when TA runs
+	 * in CC-limited mode (caught at 86% SOC in R1.137: vta_set=10029mV vs meas~9600mV
+	 * snapping Vbus to 10020mV > 2.19*Vbat as current tapered).
+	 */
+	if (g_lynx_hyper_charge) {
+		u32 vta_cap_meas = (data->vta_measure > 0) ?
+			(data->vta_measure + 200U) : auth_data->vcap_max;
+		u32 vta_cap_vbat = (vbat > 0) ?
+			((u32)vbat * 2U + 420U) : auth_data->vcap_max;
+		u32 vta_safe_cap = min(vta_cap_meas, vta_cap_vbat);
+
+		if (auth_data->vta_step > 0)
+			vta_safe_cap = (vta_safe_cap / auth_data->vta_step) *
+				       auth_data->vta_step;
+		if (vta_safe_cap < auth_data->vcap_min)
+			vta_safe_cap = auth_data->vcap_min;
+		if (vta > vta_safe_cap)
+			vta = vta_safe_cap;
+	}
 
 	ret = __dv2_set_ta_cap_cv(info, vta, ita);
 	if (ret < 0) {
@@ -3943,37 +4001,53 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 	}
 
 	PCA_DBG("run once(%d)\n", data->run_once);
-	if (data->run_once) {
-		int vbat_mv = 0;
-		int vbat_ret = __dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_mv);
-		int bat_t = battery_get_bat_temperature();
-		u32 cur_soc = 0;
-		int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
+	{
+		static u8 dv2_rearm_cnt;
+		static unsigned long dv2_last_rearm_jiffies;
 
-		if (g_dv2_cv_finished && vbat_ret == 0 && vbat_mv < 4300 &&
-		    soc_ret == 0 && cur_soc < 85)
-			g_dv2_cv_finished = false;
+		if (data->run_once) {
+			int vbat_mv = 0;
+			int vbat_ret = __dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_mv);
+			int bat_t = battery_get_bat_temperature();
+			u32 cur_soc = 0;
+			int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
-		if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
-		    !g_dv2_cv_finished &&
-		    bat_t < 48 &&
-		    vbat_ret == 0 && vbat_mv < 4360 &&
-		    ((soc_ret == 0 && cur_soc < 90) || vbat_mv < 4340)) {
-			PCA_INFO("hyper charge: auto re-arming DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
-				 cur_soc, vbat_mv, bat_t);
-			data->run_once = false;
-			data->ta_ready = false;
-		} else if (!(data->notify & DV2_RESET_NOTIFY)) {
-			rdy = false;
-			goto out;
-		} else {
-			mutex_lock(&data->notify_lock);
-			PCA_INFO("run once but detach/hardreset happened\n");
-			data->notify &= ~DV2_RESET_NOTIFY;
-			data->run_once = false;
-			data->ta_ready = false;
-			g_dv2_cv_finished = false;
-			mutex_unlock(&data->notify_lock);
+			if (g_dv2_cv_finished && vbat_ret == 0 && vbat_mv < 4300 &&
+			    soc_ret == 0 && cur_soc < 85) {
+				g_dv2_cv_finished = false;
+				dv2_rearm_cnt = 0;
+			}
+			if (soc_ret == 0 && cur_soc < 80)
+				dv2_rearm_cnt = 0;
+
+			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
+			    !g_dv2_cv_finished &&
+			    bat_t < 46 &&
+			    vbat_ret == 0 && vbat_mv < 4440 &&
+			    soc_ret == 0 && cur_soc < 93 &&
+			    dv2_rearm_cnt < 2 &&
+			    (!dv2_last_rearm_jiffies ||
+			     time_after(jiffies, dv2_last_rearm_jiffies + 30 * HZ))) {
+				dv2_rearm_cnt++;
+				dv2_last_rearm_jiffies = jiffies;
+				PCA_INFO("hyper charge: safe re-arm #%u DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
+					 dv2_rearm_cnt, cur_soc, vbat_mv, bat_t);
+				data->run_once = false;
+				data->ta_ready = false;
+			} else if (!(data->notify & DV2_RESET_NOTIFY)) {
+				rdy = false;
+				goto out;
+			} else {
+				mutex_lock(&data->notify_lock);
+				PCA_INFO("run once but detach/hardreset happened\n");
+				data->notify &= ~DV2_RESET_NOTIFY;
+				data->run_once = false;
+				data->ta_ready = false;
+				g_dv2_cv_finished = false;
+				dv2_rearm_cnt = 0;
+				dv2_last_rearm_jiffies = 0;
+				mutex_unlock(&data->notify_lock);
+			}
 		}
 	}
 

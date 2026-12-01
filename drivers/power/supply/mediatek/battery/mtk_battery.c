@@ -685,8 +685,13 @@ static int battery_get_property(struct power_supply *psy,
 			    !lynx_is_full_bypass_active()) {
 				int sat_vbat = battery_get_bat_voltage();
 				int sat_ibat_ma = battery_get_bat_current() / 10;
+				int sat_ocv_mv = sat_vbat -
+					(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
 
-				if (sat_ibat_ma > 240 || sat_vbat < 4445)
+				if (sat_vbat < 4445 ||
+				    (sat_ibat_ma > 240 &&
+				     !(sat_vbat >= 4450 && sat_ibat_ma <= 260 &&
+				       sat_ocv_mv >= 4434)))
 					val->intval = 99;
 			}
 		}
