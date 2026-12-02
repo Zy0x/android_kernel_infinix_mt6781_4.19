@@ -505,10 +505,10 @@ static void swchg_select_cv(struct charger_manager *info)
 		static u32 ir_cv_uv = 4500000;
 		static u8 cv_step_cnt;
 
-		/* R1.143 Monotonic Anti-Chatter Fast-CV on RT9471 (4500 -> 4450mV):
-		 * Keeps 80mOhm ESR-compensated terminal target higher at 88-95% while true
-		 * OCV remains safely <= 4440mV, stepping monotonically down to 4450mV for
-		 * saturated 100% AutoCut without sluggish 750mA crawl.
+		/* R1.146 Monotonic Anti-Chatter Fast-CV on RT9471 (4500 -> 4450mV):
+		 * Keeps 80mOhm ESR-compensated terminal target higher through 95% while
+		 * true OCV remains safely <= 4444mV, stepping monotonically down to 4450mV
+		 * before 200mA IEOC for saturated 100% AutoCut without sluggish 650mA crawl.
 		 */
 		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
 		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 56 &&
@@ -521,7 +521,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				ir_cv_uv = 4500000;
 				cv_step_cnt = 0;
 			} else if (ir_cv_uv >= 4500000) {
-				if (ibat_ma > 0 && (ibat_ma <= 700 || ocv_est_mv >= 4430)) {
+				if (ibat_ma > 0 && (ibat_ma <= 550 || ocv_est_mv >= 4436)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4490000;
 						cv_step_cnt = 0;
@@ -533,7 +533,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4410 && ibat_ma > 700) {
 					ir_cv_uv = 4500000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 580 || ocv_est_mv >= 4433)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 460 || ocv_est_mv >= 4439)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4480000;
 						cv_step_cnt = 0;
@@ -545,7 +545,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4410 && ibat_ma > 700) {
 					ir_cv_uv = 4490000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 460 || ocv_est_mv >= 4436)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 380 || ocv_est_mv >= 4441)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4470000;
 						cv_step_cnt = 0;
@@ -557,7 +557,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4410 && ibat_ma > 700) {
 					ir_cv_uv = 4480000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 340 || ocv_est_mv >= 4438)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 300 || ocv_est_mv >= 4443)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4460000;
 						cv_step_cnt = 0;
@@ -569,7 +569,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4405 && ibat_ma > 700) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 250 || ocv_est_mv >= 4440)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 240 || ocv_est_mv >= 4444)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;

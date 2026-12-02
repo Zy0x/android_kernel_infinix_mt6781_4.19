@@ -833,13 +833,15 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.138 Precision 5mV / 58mOhm Anti-VOUTOVP IR Compensation:
-		 * Real path resistance from RT9759 to cell is ~80-87mOhm (R1.137 audit);
-		 * 58mOhm holds +75mV vclamp (4545mV CV, 28mV safely below 4573mV VOUTOVP)
-		 * down to ~90% (~1.35A), stepping smoothly in 5mV increments toward ~95%.
+		 * R1.146 25mOhm Proportional Anti-92%-Kickout IR Compensation:
+		 * Holds full +65mV vclamp (vbat_cv = 4535mV) for IBAT >= 2600mA (0-83%,
+		 * zero speed loss), then tapers vbat_cv proportionally (4530mV @ 2.4A,
+		 * 4520mV @ 2.0A / 90-92%, 4510mV @ 1.6A / 93%, 4500mV @ 1.2A / 94-95%,
+		 * 4490mV @ 0.8A / 96%) keeping >= 36mV headroom below RT9759's 4556mV
+		 * ceiling so DV2 runs uninterrupted through 95%.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 58U);
+		u32 eff_rbat = max_t(u32, data->r_bat, 25U);
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
