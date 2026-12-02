@@ -3511,8 +3511,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
 		if (mmc->f_max > 100000000)
 			mmc->f_max = 100000000;
-		/* R1.139: Proactive 45s thermal re-centering & 256KB burst cap (no 1MB rail droop) */
-		mmc->retune_period = 45;
+		/* R1.141: 256KB ext-SD burst cap (no 1MB rail droop); retune stays CRC-driven */
 		mmc->max_req_size = 256 * 1024;
 		mmc->max_blk_count = mmc->max_req_size / 512;
 	}

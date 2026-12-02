@@ -3022,16 +3022,23 @@ cc_cv:
 		data->is_vbat_over_cv = false;
 
 	/*
-	 * R1.138 Anti-VBUSHIGHERR / VOUTOVP Headroom Clamp:
-	 * Prevents vta_setting from floating +400mV above measured vta when TA runs
-	 * in CC-limited mode (caught at 86% SOC in R1.137: vta_set=10029mV vs meas~9600mV
-	 * snapping Vbus to 10020mV > 2.19*Vbat as current tapered).
+	 * R1.141 Cable-Aware Anti-VBUSHIGHERR / VOUTOVP Headroom Clamp:
+	 * Accounts for I_ta * R_cable voltage drop across the USB cable so 3.0A CC
+	 * ramps unthrottled from 0%, while blocking vta overshoot during CV taper.
 	 */
 	if (g_lynx_hyper_charge) {
 		u32 vta_cap_meas = (data->vta_measure > 0) ?
 			(data->vta_measure + 200U) : auth_data->vcap_max;
+		u32 cable_r = (data->r_cable > 0) ?
+			clamp_t(u32, data->r_cable, 220U, 450U) : 300U;
+		u32 eff_ita = (vbat >= 4380) ?
+			(data->ita_measure + 300U) :
+			max_t(u32, data->ita_measure, idvchg_lmt);
+		u32 vbus_headroom = 240U + div1000(eff_ita * 180U);
+		u32 cable_drop = div1000(eff_ita * cable_r);
 		u32 vta_cap_vbat = (vbat > 0) ?
-			((u32)vbat * 2U + 420U) : auth_data->vcap_max;
+			((u32)vbat * 2U + vbus_headroom + cable_drop) :
+			auth_data->vcap_max;
 		u32 vta_safe_cap = min(vta_cap_meas, vta_cap_vbat);
 
 		if (auth_data->vta_step > 0)

@@ -1304,16 +1304,8 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 			host->f_max = 97000000;
 			return true;
 		}
-		if (host->f_max > 89000000) {
-			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 84.5MHz (~40 MB/s)\n",
-				mmc_hostname(host));
-			sd_96m_demoted = true;
-			sd_stepdown_jiffies = jiffies;
-			host->f_max = 86000000;
-			return true;
-		}
-		if (host->f_max > 80000000) {
-			pr_warn("%s: SDR104 84.5MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
+		if (host->f_max > 85000000) {
+			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
 				mmc_hostname(host));
 			sd_96m_demoted = true;
 			sd_stepdown_jiffies = jiffies;
@@ -1365,7 +1357,7 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	 * while 78 MHz gets 2 POR retries before falling to 48 MHz HS (~22 MB/s).
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		max_retries = (host->f_max <= 105000000) ? 2 : 1;
+		max_retries = (host->f_max <= 85000000) ? 2 : 1;
 		decay_window = 15 * HZ;
 	}
 
@@ -1455,7 +1447,7 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 	}
 	host->caps |= sd_saved_uhs_caps;
 	host->f_max = target_hz;
-	sd_96m_demoted = (target_hz <= 89000000);
+	sd_96m_demoted = (target_hz <= 85000000);
 	sd_tier_retries = 0;
 
 	pr_info("%s: live reprobe UHS target=%u Hz (sdr104=%d) via 120ms POR\n",
