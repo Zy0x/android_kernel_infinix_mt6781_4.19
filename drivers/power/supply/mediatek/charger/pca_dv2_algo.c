@@ -844,9 +844,9 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 raw_ircmp, quant;
 
 		if (bat_t < 49 && ibat >= 600)
-			vclamp = 75U;
+			vclamp = 60U;
 		else if (bat_t < 50 && ibat >= 600)
-			vclamp = 50U;
+			vclamp = 45U;
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
@@ -899,7 +899,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 		goto out;
 	}
 	data->vbat_cv = cv;
-	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 12U : DV2_CV_LOWER_BOUND_GAP);
+	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 20U : DV2_CV_LOWER_BOUND_GAP);
 out:
 	PCA_INFO("vbat_cv(org,jeita,no_ircmp,low_bound)=%d(%d,%d,%d,%d)\n",
 		 data->vbat_cv, desc->vbat_cv, data->jeita_vbat_cv,
@@ -989,6 +989,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				 * overshoot while keeping higher average CC current; upward recovery needs 1C cooler.
 				 */
 				static int hyper_therm_tier;
+				static unsigned long tier_last_chg_jiffies;
 				static const u32 tier_up_cool[6] = { 0, 44, 45, 46, 47, 48 };
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
@@ -998,8 +999,10 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 44)
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 44) {
 					hyper_therm_tier = 0;
+					tier_last_chg_jiffies = 0;
+				}
 
 				if (bat_t >= 50)
 					req_tier = 5;
@@ -1012,11 +1015,16 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				else if (bat_t >= 46)
 					req_tier = 1;
 
-				if (req_tier > hyper_therm_tier)
+				if (req_tier > hyper_therm_tier) {
 					hyper_therm_tier = req_tier;
-				else if (hyper_therm_tier > 0 &&
-					 bat_t <= (int)tier_up_cool[hyper_therm_tier])
+					tier_last_chg_jiffies = jiffies;
+				} else if (hyper_therm_tier > 0 &&
+					   bat_t <= (int)tier_up_cool[hyper_therm_tier] &&
+					   (!tier_last_chg_jiffies ||
+					    time_after(jiffies, tier_last_chg_jiffies + 45 * HZ))) {
 					hyper_therm_tier--;
+					tier_last_chg_jiffies = jiffies;
+				}
 
 				switch (hyper_therm_tier) {
 				case 5:  therm_ita = 1650U; break;
@@ -2966,10 +2974,14 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		goto out;
 	}
 	{
+		static u8 dv2_term_cnt;
 		u32 eff_term = (g_lynx_hyper_charge &&
 				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
 			       min_t(u32, data->idvchg_term, 400U) :
 			       data->idvchg_term;
+
+		if (!data->is_dvchg_en[DV2_DVCHG_MASTER])
+			dv2_term_cnt = 0;
 
 		if (data->ita_measure <= eff_term) {
 			if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
@@ -2982,9 +2994,23 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 				}
 				goto cc_cv;
 			}
+			if (g_lynx_hyper_charge && data->ita_setting > eff_term + 300U) {
+				PCA_INFO("abnormal ita drop (set=%d meas=%d), stop without cv_finished\n",
+					 data->ita_setting, data->ita_measure);
+				dv2_term_cnt = 0;
+				goto out;
+			}
+			if (++dv2_term_cnt < 2) {
+				PCA_INFO("confirm dv2 term (%u/2), ita_meas=%d\n",
+					 dv2_term_cnt, data->ita_measure);
+				goto cc_cv;
+			}
+			dv2_term_cnt = 0;
 			g_dv2_cv_finished = true;
 			PCA_INFO("finish dv2 charging\n");
 			goto out;
+		} else {
+			dv2_term_cnt = 0;
 		}
 cc_cv:
 		idvchg_lmt = __dv2_get_idvchg_lmt(info);
@@ -3010,9 +3036,13 @@ cc_cv:
 		   data->ita_measure <= (idvchg_lmt - ita_gap_per_vstep) &&
 		   vta < auth_data->vcap_max && !data->suspect_ta_cc &&
 		   vsys < (DV2_VSYS_UPPER_BOUND - DV2_VSYS_UPPER_BOUND_GAP)) {
+		u32 up_step = (g_lynx_hyper_charge && vbat >= 4450) ?
+			      min_t(u32, ita_gap_per_vstep, 100U) :
+			      ita_gap_per_vstep;
+
 		vta += auth_data->vta_step;
 		vta = min_t(u32, vta, auth_data->vcap_max);
-		ita += ita_gap_per_vstep;
+		ita += up_step;
 		ita = min(ita, idvchg_lmt);
 		if (ita == data->ita_setting)
 			suspect_ta_cc = true;
@@ -4030,8 +4060,8 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 			    !g_dv2_cv_finished &&
 			    bat_t < 46 &&
-			    vbat_ret == 0 && vbat_mv < 4440 &&
-			    soc_ret == 0 && cur_soc < 93 &&
+			    vbat_ret == 0 && vbat_mv < 4465 &&
+			    soc_ret == 0 && cur_soc < 92 &&
 			    dv2_rearm_cnt < 2 &&
 			    (!dv2_last_rearm_jiffies ||
 			     time_after(jiffies, dv2_last_rearm_jiffies + 30 * HZ))) {

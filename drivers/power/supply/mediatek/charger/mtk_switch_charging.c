@@ -503,6 +503,7 @@ static void swchg_select_cv(struct charger_manager *info)
 	mtk_get_dynamic_cv(info, &constant_voltage);
 	{
 		static u32 ir_cv_uv = 4480000;
+		static u8 cv_step_cnt;
 
 		/* R1.133 Monotonic Anti-Chatter Fast-CV on RT9471:
 		 * Eliminates R1.132 10s 4480<->4450mV chatter by stepping down strictly one tier
@@ -521,27 +522,50 @@ static void swchg_select_cv(struct charger_manager *info)
 
 			if (vbat_mv < 4380) {
 				ir_cv_uv = 4480000;
+				cv_step_cnt = 0;
 			} else if (ir_cv_uv >= 4480000) {
-				if (ibat_ma <= 500 || ocv_est_mv >= 4435)
-					ir_cv_uv = 4470000;
+				if (ibat_ma > 0 && (ibat_ma <= 500 || ocv_est_mv >= 4435)) {
+					if (++cv_step_cnt >= 2) {
+						ir_cv_uv = 4470000;
+						cv_step_cnt = 0;
+					}
+				} else {
+					cv_step_cnt = 0;
+				}
 			} else if (ir_cv_uv >= 4470000) {
-				if (vbat_mv < 4410 && ibat_ma > 700)
+				if (vbat_mv < 4410 && ibat_ma > 700) {
 					ir_cv_uv = 4480000;
-				else if (ibat_ma <= 360 || ocv_est_mv >= 4438)
-					ir_cv_uv = 4460000;
+					cv_step_cnt = 0;
+				} else if (ibat_ma > 0 && (ibat_ma <= 360 || ocv_est_mv >= 4438)) {
+					if (++cv_step_cnt >= 2) {
+						ir_cv_uv = 4460000;
+						cv_step_cnt = 0;
+					}
+				} else {
+					cv_step_cnt = 0;
+				}
 			} else if (ir_cv_uv >= 4460000) {
-				if (vbat_mv < 4405 && ibat_ma > 700)
+				if (vbat_mv < 4405 && ibat_ma > 700) {
 					ir_cv_uv = 4470000;
-				else if (ibat_ma <= 260 || ocv_est_mv >= 4440)
-					ir_cv_uv = 4450000;
+					cv_step_cnt = 0;
+				} else if (ibat_ma > 0 && (ibat_ma <= 260 || ocv_est_mv >= 4440)) {
+					if (++cv_step_cnt >= 2) {
+						ir_cv_uv = 4450000;
+						cv_step_cnt = 0;
+					}
+				} else {
+					cv_step_cnt = 0;
+				}
 			} else {
 				ir_cv_uv = 4450000;
+				cv_step_cnt = 0;
 				if (vbat_mv < 4395 && ibat_ma > 700)
 					ir_cv_uv = 4460000;
 			}
 			constant_voltage = ir_cv_uv;
 		} else {
 			ir_cv_uv = 4480000;
+			cv_step_cnt = 0;
 		}
 	}
 
