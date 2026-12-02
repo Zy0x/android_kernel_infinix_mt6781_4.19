@@ -1245,6 +1245,7 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 				hs_iocon |= MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL;
 		}
 		writel(hs_iocon, host->base + MSDC_IOCON);
+		writel(0, host->base + PAD_CMD_TUNE);
 		if (host->top_base) {
 			writel(host->def_tune_para.emmc_top_control,
 			       host->top_base + EMMC_TOP_CONTROL);
@@ -1979,6 +1980,7 @@ static void msdc_init_hw(struct msdc_host *host)
 	} else {
 		writel(0, host->base + tune_reg);
 	}
+	writel(0, host->base + PAD_CMD_TUNE);
 	writel(0, host->base + MSDC_IOCON);
 	sdr_set_field(host->base + MSDC_IOCON, MSDC_IOCON_DDLSEL, 0);
 	/* modify CKGEN delay also need protect, or will data timeout */
@@ -2175,6 +2177,10 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		break;
 	case MMC_POWER_ON:
 		if (!IS_ERR(mmc->supply.vqmmc) && !host->vqmmc_enabled) {
+			if (!(mmc->caps & MMC_CAP_NONREMOVABLE) &&
+			    ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330)
+				(void)regulator_set_voltage(mmc->supply.vqmmc,
+							    3300000, 3300000);
 			ret = regulator_enable(mmc->supply.vqmmc);
 			if (ret)
 				dev_err(host->dev, "Failed to set vqmmc power!\n");
@@ -2724,6 +2730,8 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	bool use_fall1, use_fallc, use_fall;
 	u32 cur_sclk = mmc->actual_clock;
 	bool is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
+	bool ext_mid_sdr104 = is_ext_sd && cur_sclk > 52000000 &&
+			      cur_sclk <= 105000000;
 	int best_score;
 	u32 prev_sclk = host->last_tune_sclk;
 	u8 prev_ckgen = host->active_ckgen_dly;
@@ -2764,21 +2772,30 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	final_delay = tap1;
 	final_maxlen = len1;
 	win_p = use_fall1 ? f1 : r1;
-	best_score = msdc_eye_score(win_p, tap1, len1);
+	best_score = msdc_eye_score(win_p, tap1, len1) +
+		     ((ext_mid_sdr104 && use_fall1 && len1 >= 14) ? 300 : 0);
 
 	/*
-	 * Directional adaptive CKGEN eye-centering for external SD (R1.139):
+	 * Directional adaptive CKGEN eye-centering for external SD (R1.139/R1.144):
 	 * On MT6781 MSDC1, higher CKGEN_MSDC_DLY_SEL (0..15) shifts the eye RIGHT (+taps);
-	 * lower shifts it LEFT (-taps). Sweep up to ckgen=15 when thermal phase drift
-	 * clips the eye on tap 0, or downward when right-clipped.
+	 * lower shifts it LEFT (-taps). At 78-105MHz thermal SDR104, also force full
+	 * CKGEN sweep when Pass 1 lands on a false 32/32 RISE eye without a FALL eye.
 	 */
-	if (is_ext_sd && len1 < 22) {
+	if (is_ext_sd &&
+	    (len1 < 22 || (ext_mid_sdr104 && (!use_fall1 || f1.maxlen < 18)))) {
 		bool left_clipped = (len1 > 0 && win_p.start == 0 && tap1 < 12);
 		bool right_clipped = (len1 > 0 && (win_p.start + len1 >= PAD_DELAY_MAX) && tap1 > 20);
-		u8 cands[5];
+		u8 cands[7];
 		int ncands = 0, ci;
 
-		if (left_clipped) {
+		if (ext_mid_sdr104 && (!use_fall1 || f1.maxlen < 18)) {
+			static const u8 fall_cands[7] = {0, 1, 3, 6, 9, 12, 15};
+			int wi;
+			for (wi = 0; wi < 7; wi++) {
+				if (fall_cands[wi] != base_ckgen)
+					cands[ncands++] = fall_cands[wi];
+			}
+		} else if (left_clipped) {
 			u8 s1 = (base_ckgen + 3 <= 15) ? (base_ckgen + 3) : 15;
 			u8 s2 = (s1 + 3 <= 15) ? (s1 + 3) : 15;
 			u8 s3 = (s2 + 3 <= 15) ? (s2 + 3) : 15;
@@ -2814,7 +2831,8 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			msdc_scan_64tap_ckgen(host, mmc, opcode, cands[ci], &rc, &fc);
 			use_fallc = msdc_pick_edge(host, cur_sclk, rc, fc, &tapc, &lenc);
 			cp = use_fallc ? fc : rc;
-			sc = msdc_eye_score(cp, tapc, lenc);
+			sc = msdc_eye_score(cp, tapc, lenc) +
+			     ((ext_mid_sdr104 && use_fallc && lenc >= 14) ? 300 : 0);
 			if (sc > best_score) {
 				best_score = sc;
 				chosen_ckgen = cands[ci];
@@ -2824,7 +2842,9 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 				final_delay = tapc;
 				final_maxlen = lenc;
 				/* Stop early once we hit a wide centered eye (>=24 taps) */
-				if (lenc >= 24 && cp.start > 0 && (cp.start + lenc < PAD_DELAY_MAX || lenc == PAD_DELAY_MAX))
+				if ((!ext_mid_sdr104 || use_fallc) &&
+				    lenc >= 24 && cp.start > 0 &&
+				    (cp.start + lenc < PAD_DELAY_MAX || lenc == PAD_DELAY_MAX))
 					break;
 			}
 		}

@@ -2506,10 +2506,10 @@ void mmc_power_off(struct mmc_host *host)
 void mmc_power_cycle(struct mmc_host *host, u32 ocr)
 {
 	mmc_power_off(host);
-	/* True 120ms cold POR discharge so MT6358 VMCH/VMC decoupling caps drain
+	/* True 250ms cold POR discharge so MT6358 VMCH/VMC decoupling caps drain
 	 * completely below SDXC card POR threshold on the very first recovery attempt.
 	 */
-	mmc_delay(120);
+	mmc_delay(250);
 	mmc_power_up(host, ocr);
 }
 
