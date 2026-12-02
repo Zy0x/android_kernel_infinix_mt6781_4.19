@@ -674,25 +674,39 @@ static int battery_get_property(struct power_supply *psy,
 			data->BAT_CAPACITY = 100;
 			val->intval = 100;
 		} else {
-			val->intval = battery_get_soc();
-			/* True 100% Gemuk Gate (R1.133): aligned with OCV >= 4433.8mV saturation
-			 * (VBAT >= 4445mV & IBAT <= 240mA, ~0.049C on 4890mAh) so UI holds 99% cleanly
-			 * until kernel_autocut completes full-gemuk saturation.
-			 */
-			if (val->intval >= 100 &&
-			    mt_get_charger_type() != CHARGER_UNKNOWN &&
-			    data->BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
-			    !lynx_is_full_bypass_active()) {
-				int sat_vbat = battery_get_bat_voltage();
-				int sat_ibat_ma = battery_get_bat_current() / 10;
-				int sat_ocv_mv = sat_vbat -
-					(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
+			{
+				static bool ui_100_latched;
 
-				if (sat_vbat < 4445 ||
-				    (sat_ibat_ma > 240 &&
-				     !(sat_vbat >= 4450 && sat_ibat_ma <= 260 &&
-				       sat_ocv_mv >= 4434)))
-					val->intval = 99;
+				val->intval = battery_get_soc();
+				if (mt_get_charger_type() == CHARGER_UNKNOWN || val->intval < 99)
+					ui_100_latched = false;
+
+				/* True 100% Gemuk Gate + Zero-Flicker Latch (R1.143):
+				 * Once saturation reaches 100%, latch against +/-10mA CV tail noise
+				 * (<=320mA / >=4435mV) so UI never flickers 100<->99 before Full.
+				 */
+				if (val->intval >= 100 &&
+				    mt_get_charger_type() != CHARGER_UNKNOWN &&
+				    data->BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
+				    !lynx_is_full_bypass_active()) {
+					int sat_vbat = battery_get_bat_voltage();
+					int sat_ibat_ma = battery_get_bat_current() / 10;
+					int sat_ocv_mv = sat_vbat -
+						(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
+
+					if (!ui_100_latched) {
+						if (sat_vbat >= 4445 &&
+						    (sat_ibat_ma <= 240 ||
+						     (sat_vbat >= 4450 && sat_ibat_ma <= 260 &&
+						      sat_ocv_mv >= 4434)))
+							ui_100_latched = true;
+						else
+							val->intval = 99;
+					} else if (sat_vbat < 4435 || sat_ibat_ma > 320) {
+						ui_100_latched = false;
+						val->intval = 99;
+					}
+				}
 			}
 		}
 

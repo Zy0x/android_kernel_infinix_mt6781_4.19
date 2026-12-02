@@ -353,20 +353,20 @@ hyper_check:
 	{
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
-		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 51);
+		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
-			u32 target_aicr = (bat_t >= 49) ? 2400000U : 3000000U;
-			u32 target_ichg = (bat_t >= 49) ? 2400000U : 3200000U;
-			/* Keep AICR=3000mA (<49C) across 0%-100% so VSYS has full headroom during
+			u32 target_aicr = (bat_t >= 54) ? 2400000U : 3000000U;
+			u32 target_ichg = (bat_t >= 54) ? 2400000U : 3200000U;
+			/* Keep AICR=3000mA (<54C) across 0%-100% so VSYS has full headroom during
 			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
 			 */
 			if (pdata->input_current_limit < target_aicr)
 				pdata->input_current_limit = target_aicr;
-			else if (bat_t >= 49 && pdata->input_current_limit > target_aicr)
+			else if (bat_t >= 54 && pdata->input_current_limit > target_aicr)
 				pdata->input_current_limit = target_aicr;
 			if (uisoc < 96 || battery_get_bat_voltage() < 4320) {
-				if (bat_t >= 48)
+				if (bat_t >= 54)
 					pdata->charging_current_limit = min_t(u32, pdata->charging_current_limit, target_ichg);
 				else if (pdata->charging_current_limit < target_ichg)
 					pdata->charging_current_limit = target_ichg;
@@ -488,7 +488,7 @@ static void swchg_select_cv(struct charger_manager *info)
 	u32 constant_voltage;
 
 	if (info->enable_sw_jeita &&
-	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 56))
 		if (info->sw_jeita.cv != 0) {
 			charger_dev_set_constant_voltage(info->chg1_dev,
 							info->sw_jeita.cv);
@@ -502,29 +502,50 @@ static void swchg_select_cv(struct charger_manager *info)
 	constant_voltage = info->data.battery_cv;
 	mtk_get_dynamic_cv(info, &constant_voltage);
 	{
-		static u32 ir_cv_uv = 4480000;
+		static u32 ir_cv_uv = 4500000;
 		static u8 cv_step_cnt;
 
-		/* R1.133 Monotonic Anti-Chatter Fast-CV on RT9471:
-		 * Eliminates R1.132 10s 4480<->4450mV chatter by stepping down strictly one tier
-		 * at a time (4480 -> 4470 -> 4460 -> 4450mV). Only steps up under genuine heavy
-		 * load sag (vbat < 4410mV with ibat > 680mA) or fresh cycle (< 4380mV).
+		/* R1.143 Monotonic Anti-Chatter Fast-CV on RT9471 (4500 -> 4450mV):
+		 * Keeps 80mOhm ESR-compensated terminal target higher at 88-95% while true
+		 * OCV remains safely <= 4440mV, stepping monotonically down to 4450mV for
+		 * saturated 100% AutoCut without sluggish 750mA crawl.
 		 */
 		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
-		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 50 &&
-		    constant_voltage >= 4450000 && constant_voltage < 4480000) {
+		    !lynx_is_bypass_effective() && battery_get_bat_temperature() < 56 &&
+		    constant_voltage >= 4450000 && constant_voltage < 4500000) {
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
-			/* R1.138: Match 80mOhm calibrated ESR so loaded terminal voltage
-			 * does not trip premature CV drops at 87-94% while IBAT > 380mA.
-			 */
 			int ocv_est_mv = vbat_mv - (ibat_ma > 0 ? (ibat_ma * 80) / 1000 : 0);
 
 			if (vbat_mv < 4380) {
-				ir_cv_uv = 4480000;
+				ir_cv_uv = 4500000;
 				cv_step_cnt = 0;
+			} else if (ir_cv_uv >= 4500000) {
+				if (ibat_ma > 0 && (ibat_ma <= 700 || ocv_est_mv >= 4430)) {
+					if (++cv_step_cnt >= 2) {
+						ir_cv_uv = 4490000;
+						cv_step_cnt = 0;
+					}
+				} else {
+					cv_step_cnt = 0;
+				}
+			} else if (ir_cv_uv >= 4490000) {
+				if (vbat_mv < 4410 && ibat_ma > 700) {
+					ir_cv_uv = 4500000;
+					cv_step_cnt = 0;
+				} else if (ibat_ma > 0 && (ibat_ma <= 580 || ocv_est_mv >= 4433)) {
+					if (++cv_step_cnt >= 2) {
+						ir_cv_uv = 4480000;
+						cv_step_cnt = 0;
+					}
+				} else {
+					cv_step_cnt = 0;
+				}
 			} else if (ir_cv_uv >= 4480000) {
-				if (ibat_ma > 0 && (ibat_ma <= 500 || ocv_est_mv >= 4435)) {
+				if (vbat_mv < 4410 && ibat_ma > 700) {
+					ir_cv_uv = 4490000;
+					cv_step_cnt = 0;
+				} else if (ibat_ma > 0 && (ibat_ma <= 460 || ocv_est_mv >= 4436)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4470000;
 						cv_step_cnt = 0;
@@ -536,7 +557,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4410 && ibat_ma > 700) {
 					ir_cv_uv = 4480000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 360 || ocv_est_mv >= 4438)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 340 || ocv_est_mv >= 4438)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4460000;
 						cv_step_cnt = 0;
@@ -548,7 +569,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4405 && ibat_ma > 700) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 260 || ocv_est_mv >= 4440)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 250 || ocv_est_mv >= 4440)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;
@@ -564,7 +585,7 @@ static void swchg_select_cv(struct charger_manager *info)
 			}
 			constant_voltage = ir_cv_uv;
 		} else {
-			ir_cv_uv = 4480000;
+			ir_cv_uv = 4500000;
 			cv_step_cnt = 0;
 		}
 	}
@@ -721,7 +742,7 @@ static int mtk_switch_chr_pe50_running(struct charger_manager *info)
 	mtk_pe50_thermal_throttling(info,
 				    dvchg_data->thermal_input_current_limit);
 	if (info->enable_sw_jeita &&
-	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
+	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 56))
 		mtk_pe50_set_jeita_vbat_cv(info, info->sw_jeita.cv);
 	else
 		mtk_pe50_set_jeita_vbat_cv(info, -1);

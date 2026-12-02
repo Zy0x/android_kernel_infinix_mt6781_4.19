@@ -843,10 +843,10 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 49 && ibat >= 600)
-			vclamp = 60U;
-		else if (bat_t < 50 && ibat >= 600)
-			vclamp = 45U;
+		if (bat_t < 55 && ibat >= 600)
+			vclamp = 65U;
+		else if (bat_t < 56 && ibat >= 600)
+			vclamp = 50U;
 
 		desc->ircmp_vclamp = vclamp;
 		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
@@ -878,7 +878,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 	mutex_lock(&data->ext_lock);
 	{
 		int bat_t = battery_get_bat_temperature();
-		bool hyper_cv = g_lynx_hyper_charge && (bat_t < 51);
+		bool hyper_cv = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (!hyper_cv && data->jeita_vbat_cv > 0)
 			cv_no_ircmp = min_t(u32, cv_no_ircmp, data->jeita_vbat_cv);
@@ -893,7 +893,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 
 	/* VBATOVP ALARM: RT9759 quantizes down in 25mV steps, +25mV prevents IRQ spam at CV */
 	ret = prop_chgalgo_set_vbatovp_alarm(data->pca_dvchg[DV2_DVCHG_MASTER],
-					     cv + 25);
+					     g_lynx_hyper_charge ? (cv + 50) : (cv + 25));
 	if (ret < 0) {
 		PCA_ERR("set vbatovp alarm fail(%d)\n", ret);
 		goto out;
@@ -927,7 +927,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 	mutex_lock(&data->ext_lock);
 	{
 		int bat_t = battery_get_bat_temperature();
-		bool unthrottle = g_lynx_hyper_charge && (bat_t < 51);
+		bool unthrottle = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (!unthrottle && data->thermal_throttling >= 0)
 			ita = min_t(u32, ita, data->thermal_throttling);
@@ -990,7 +990,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				 */
 				static int hyper_therm_tier;
 				static unsigned long tier_last_chg_jiffies;
-				static const u32 tier_up_cool[6] = { 0, 44, 45, 46, 47, 48 };
+				static const u32 tier_up_cool[3] = { 0, 52, 53 };
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
@@ -999,20 +999,14 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 44) {
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 52) {
 					hyper_therm_tier = 0;
 					tier_last_chg_jiffies = 0;
 				}
 
-				if (bat_t >= 50)
-					req_tier = 5;
-				else if (bat_t >= 49)
-					req_tier = 4;
-				else if (bat_t >= 48)
-					req_tier = 3;
-				else if (bat_t >= 47)
+				if (bat_t >= 55)
 					req_tier = 2;
-				else if (bat_t >= 46)
+				else if (bat_t >= 54)
 					req_tier = 1;
 
 				if (req_tier > hyper_therm_tier) {
@@ -1027,11 +1021,8 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				}
 
 				switch (hyper_therm_tier) {
-				case 5:  therm_ita = 1650U; break;
-				case 4:  therm_ita = 2050U; break;
-				case 3:  therm_ita = 2350U; break;
-				case 2:  therm_ita = 2550U; break;
-				case 1:  therm_ita = 2750U; break;
+				case 2:  therm_ita = 2200U; break;
+				case 1:  therm_ita = 2600U; break;
 				default: therm_ita = ta_peak_ita; break;
 				}
 
@@ -1041,18 +1032,18 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				safe_ita = (data->vta_setting >= 10300U || vbat_adc_lmt >= 4555) ? 2650U : ta_peak_ita;
+				safe_ita = (data->vta_setting >= 10600U || vbat_adc_lmt >= 4555) ? 2650U : ta_peak_ita;
 
-				if (tdie >= 65)
+				if (tdie >= 78)
 					therm_ita = min_t(u32, therm_ita, 2300U);
-				else if (tdie >= 60)
-					therm_ita = min_t(u32, therm_ita, 2600U);
+				else if (tdie >= 72)
+					therm_ita = min_t(u32, therm_ita, 2650U);
 
 				safe_ita = min_t(u32, safe_ita, therm_ita);
 
-				if (ibat_adc_lmt >= 5720)
+				if (ibat_adc_lmt >= 6020)
 					safe_ita = min_t(u32, safe_ita, 2750U);
-				else if (ibat_adc_lmt >= 5650)
+				else if (ibat_adc_lmt >= 5950)
 					safe_ita = min_t(u32, safe_ita, 2850U);
 
 				ita = min_t(u32, ita, safe_ita);
@@ -2879,7 +2870,7 @@ static int __dv2_algo_cc_cv_with_ta_cc(struct dv2_algo_info *info)
 	{
 		u32 eff_term = (g_lynx_hyper_charge &&
 				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
-			       min_t(u32, data->idvchg_term, 400U) :
+			       min_t(u32, data->idvchg_term, 350U) :
 			       data->idvchg_term;
 
 		if (data->ita_measure < eff_term) {
@@ -3298,8 +3289,8 @@ static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 	int eff_very_hot = tdata->temp_level_def[DV2_THERMAL_VERY_HOT];
 
 	if (g_lynx_hyper_charge && strcmp(tdata->name, "tbat") == 0 &&
-	    eff_very_hot < 51)
-		eff_very_hot = 51;
+	    eff_very_hot < 56)
+		eff_very_hot = 56;
 
 	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
@@ -4059,7 +4050,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 			    !g_dv2_cv_finished &&
-			    bat_t < 46 &&
+			    bat_t < 54 &&
 			    vbat_ret == 0 && vbat_mv < 4465 &&
 			    soc_ret == 0 && cur_soc < 92 &&
 			    dv2_rearm_cnt < 2 &&
