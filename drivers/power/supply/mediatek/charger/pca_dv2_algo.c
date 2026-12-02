@@ -2931,10 +2931,11 @@ err:
 
 static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 {
-	int ret, vbat, vsys = 0;
+	int ret, vbat, vbus = 0, vsys = 0;
 	struct dv2_algo_data *data = info->data;
 	struct prop_chgalgo_ta_auth_data *auth_data = &data->ta_auth_data;
 	u32 idvchg_lmt, vta = data->vta_setting, ita = data->ita_setting;
+	u32 vbus_errhi_hold = 0, vbus_errhi_back = 0;
 	u32 ita_gap_per_vstep = data->ita_gap_per_vstep > 0 ?
 				data->ita_gap_per_vstep :
 				auth_data->ita_gap_per_vstep;
@@ -2950,6 +2951,12 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 	if (ret < 0) {
 		PCA_ERR("get vbat fail(%d)\n", ret);
 		goto out;
+	}
+	if (__dv2_get_adc(info, PCA_ADCCHAN_VBUS, &vbus) < 0)
+		vbus = 0;
+	if (vbat > 0) {
+		vbus_errhi_hold = ((u32)vbat * 2130U) / 1000U;
+		vbus_errhi_back = ((u32)vbat * 2137U) / 1000U;
 	}
 
 	ret = prop_chgalgo_get_adc(data->pca_swchg, PCA_ADCCHAN_VSYS,
@@ -3023,9 +3030,16 @@ cc_cv:
 		ita = max(ita, idvchg_lmt);
 		PCA_INFO("--vta, ita(meas,lmt)=(%d,%d)\n", data->ita_measure,
 			 idvchg_lmt);
+	} else if (g_lynx_hyper_charge && vbus_errhi_back > 0 &&
+		   vbus >= (int)vbus_errhi_back) {
+		vta -= auth_data->vta_step;
+		PCA_INFO("--vta vbus_errhi_guard: vbus=%d vbat=%d lim=%u\n",
+			 vbus, vbat, vbus_errhi_back);
 	} else if (!data->is_vbat_over_cv && vbat <= data->cv_lower_bound &&
 		   data->ita_measure <= (idvchg_lmt - ita_gap_per_vstep) &&
 		   vta < auth_data->vcap_max && !data->suspect_ta_cc &&
+		   (!g_lynx_hyper_charge || vbus_errhi_hold == 0 ||
+		    vbus < (int)vbus_errhi_hold) &&
 		   vsys < (DV2_VSYS_UPPER_BOUND - DV2_VSYS_UPPER_BOUND_GAP)) {
 		u32 up_step = (g_lynx_hyper_charge && vbat >= 4450) ?
 			      min_t(u32, ita_gap_per_vstep, 100U) :
@@ -3055,7 +3069,8 @@ cc_cv:
 		u32 eff_ita = (vbat >= 4380) ?
 			(data->ita_measure + 300U) :
 			max_t(u32, data->ita_measure, idvchg_lmt);
-		u32 vbus_headroom = 240U + div1000(eff_ita * 180U);
+		u32 vbus_headroom = min_t(u32, 240U + div1000(eff_ita * 180U),
+					  (vbat > 0) ? (((u32)vbat * 135U) / 1000U) : 580U);
 		u32 cable_drop = div1000(eff_ita * cable_r);
 		u32 vta_cap_vbat = (vbat > 0) ?
 			((u32)vbat * 2U + vbus_headroom + cable_drop) :
