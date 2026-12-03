@@ -3290,6 +3290,7 @@ static ssize_t sd_reprobe_store(struct device *dev,
 				const char *buf, size_t count)
 {
 	struct mmc_host *mmc = dev_get_drvdata(dev);
+	struct msdc_host *host = mmc_priv(mmc);
 	unsigned long val;
 	int ret;
 
