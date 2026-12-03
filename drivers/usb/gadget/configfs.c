@@ -1778,7 +1778,7 @@ static ssize_t state_show(struct device *pdev, struct device_attribute *attr,
 		state = "CONNECTED";
 	spin_unlock_irqrestore(&cdev->lock, flags);
 
-	pr_info("%s %s\n", __func__, state);
+	pr_debug("%s %s\n", __func__, state);
 out:
 	return sprintf(buf, "%s\n", state);
 }

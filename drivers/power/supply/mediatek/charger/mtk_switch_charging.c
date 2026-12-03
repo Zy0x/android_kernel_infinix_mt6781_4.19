@@ -847,28 +847,38 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		chg_done = false;
 	if (!chg_done) {
 		static int full_sat_cnt;
+		static int sat_miss_cnt;
 		static unsigned long sat_99_start_jiffies;
 		int uisoc = battery_get_uisoc();
 		int real_soc = battery_get_soc();
 		int vbat = battery_get_bat_voltage();
 		int ibat_ma = battery_get_bat_current() / 10;
 		int ocv_est_mv = vbat - (ibat_ma > 0 ? (ibat_ma * 80) / 1000 : 0);
+		int ibat_cap;
+		int ocv_min;
 
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
 
-		/* R1.133 True 100% Gemuk AutoCut (OCV >= 4433.8mV / MTK_FG soc100_ocv):
-		 * Prevents R1.132 premature 99% cutoff at IBAT=421mA (4412mV resting OCV).
-		 * Uses 80mOhm calibrated ESR to require estimated cell OCV >= 4432mV with
-		 * tapering tail <= 230mA (0.047C on 4890mAh) or 240s final saturation.
+		/* R1.152 Hysteresis True-100% AutoCut:
+		 * At uisoc==100 & real_soc>=10000, allow up to 290mA with 2-miss hysteresis
+		 * so brief 260-285mA background load spikes do not reset sat_99_start_jiffies.
 		 */
+		ibat_cap = (uisoc >= 100 && real_soc >= 10000) ? 290 : 260;
+		ocv_min = (uisoc >= 100 && real_soc >= 10000) ? 4432 : 4428;
+
 		if (uisoc >= 99 && vbat >= 4445 &&
-		    (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 && ibat_ma <= 260 &&
-		    ocv_est_mv >= 4428) {
+		    (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
+		    ibat_ma <= ibat_cap && ocv_est_mv >= ocv_min) {
+			sat_miss_cnt = 0;
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
-		} else {
+		} else if (uisoc < 99 || vbat < 4440 || ibat_ma < 0 || ibat_ma > 340) {
 			sat_99_start_jiffies = 0;
+			sat_miss_cnt = 0;
+		} else if (++sat_miss_cnt >= 3) {
+			sat_99_start_jiffies = 0;
+			sat_miss_cnt = 0;
 		}
 
 		{
@@ -890,6 +900,7 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 					chg_done = true;
 					full_sat_cnt = 0;
 					sat_99_start_jiffies = 0;
+					sat_miss_cnt = 0;
 				}
 			} else {
 				full_sat_cnt = 0;
