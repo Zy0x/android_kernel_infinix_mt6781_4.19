@@ -1443,6 +1443,25 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 	if (!host || target_hz < 50000000 || target_hz > 208000000)
 		return -EINVAL;
 
+	if (target_hz >= 78000000) {
+		struct power_supply *bat_psy = power_supply_get_by_name("battery");
+		union power_supply_propval bat_t = { .intval = 0 };
+		bool too_hot = false;
+
+		if (bat_psy) {
+			if (!power_supply_get_property(bat_psy, POWER_SUPPLY_PROP_TEMP, &bat_t) &&
+			    bat_t.intval >= 405)
+				too_hot = true;
+			power_supply_put(bat_psy);
+		}
+		if (too_hot) {
+			pr_info("%s: refusing hot UHS reprobe (%u MHz) at tbat=%d.%dC >= 40.5C\n",
+				mmc_hostname(host), target_hz / 1000000,
+				bat_t.intval / 10, abs(bat_t.intval % 10));
+			return -EBUSY;
+		}
+	}
+
 	mmc_claim_host(host);
 	if (!host->card || !mmc_card_sd(host->card) ||
 	    host->bus_ops != &mmc_sd_ops) {

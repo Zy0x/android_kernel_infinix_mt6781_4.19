@@ -3251,12 +3251,12 @@ static void msdc_sd_therm_work_fn(struct work_struct *work)
 		power_supply_put(psy);
 		if (!ret) {
 			temp = val.intval;
-			if (temp >= 415) {
+			if (temp >= 410) {
 				host->sd_hot_cnt++;
 				if (host->sd_hot_cnt >= 2) {
 					host->sd_hot_cnt = 0;
 					dev_info(host->dev,
-						 "proactive SD thermal guard: tbat=%d.%dC >= 41.5C -> 48MHz HS\n",
+						 "proactive SD thermal guard: tbat=%d.%dC >= 41.0C -> 48MHz HS\n",
 						 temp / 10, abs(temp % 10));
 					pm_runtime_get_sync(host->dev);
 					mmc_sd_force_hs_48mhz(mmc);
@@ -3264,13 +3264,13 @@ static void msdc_sd_therm_work_fn(struct work_struct *work)
 					pm_runtime_put_autosuspend(host->dev);
 					return;
 				}
-			} else if (temp < 405) {
+			} else if (temp < 400) {
 				host->sd_hot_cnt = 0;
 			}
 		}
 	}
 
-	schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
+	schedule_delayed_work(&host->sd_therm_work, (temp >= 395) ? (5 * HZ) : (10 * HZ));
 }
 
 static ssize_t sd_reprobe_show(struct device *dev,
@@ -3601,6 +3601,8 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
 		if (device_create_file(&pdev->dev, &dev_attr_sd_reprobe))
 			dev_warn(&pdev->dev, "failed to create sd_reprobe sysfs\n");
+		if (host->is_ext_sd && (mmc->caps & MMC_CAP_UHS_SDR104))
+			schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
 	}
 
 #if IS_ENABLED(CONFIG_RPMB)
