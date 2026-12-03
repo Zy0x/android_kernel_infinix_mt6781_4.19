@@ -27,6 +27,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
+#include <linux/power_supply.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -499,6 +500,9 @@ struct msdc_host {
 	u8 hs_fall_edge; /* 0=RISE default, 1=FALL data edge for 25-48MHz SD_HS CRC recovery */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
+	struct delayed_work sd_therm_work;
+	u8 sd_hot_cnt;
+	bool is_ext_sd;
 };
 
 struct tag_bootmode {
@@ -3226,6 +3230,49 @@ static int check_boot_type(struct platform_device *pdev)
 	return ret;
 }
 
+static void msdc_sd_therm_work_fn(struct work_struct *work)
+{
+	struct msdc_host *host = container_of(work, struct msdc_host,
+					      sd_therm_work.work);
+	struct mmc_host *mmc = host->mmc;
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int temp = 0;
+	int ret;
+
+	if (!host->is_ext_sd || !mmc || !mmc->card ||
+	    !(mmc->caps & MMC_CAP_UHS_SDR104) ||
+	    pm_runtime_suspended(host->dev))
+		return;
+
+	psy = power_supply_get_by_name("battery");
+	if (psy) {
+		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
+		power_supply_put(psy);
+		if (!ret) {
+			temp = val.intval;
+			if (temp >= 415) {
+				host->sd_hot_cnt++;
+				if (host->sd_hot_cnt >= 2) {
+					host->sd_hot_cnt = 0;
+					dev_info(host->dev,
+						 "proactive SD thermal guard: tbat=%d.%dC >= 41.5C -> 48MHz HS\n",
+						 temp / 10, abs(temp % 10));
+					pm_runtime_get_sync(host->dev);
+					mmc_sd_force_hs_48mhz(mmc);
+					pm_runtime_mark_last_busy(host->dev);
+					pm_runtime_put_autosuspend(host->dev);
+					return;
+				}
+			} else if (temp < 405) {
+				host->sd_hot_cnt = 0;
+			}
+		}
+	}
+
+	schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
+}
+
 static ssize_t sd_reprobe_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
@@ -3252,10 +3299,17 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	pm_runtime_get_sync(dev);
 	if (val == 1)
 		ret = mmc_sd_force_reprobe_max(mmc);
-	else if (val >= 78 && val <= 200)
+	else if (val == 48 || val == 50) {
+		host->sd_hot_cnt = 0;
+		ret = mmc_sd_force_hs_48mhz(mmc);
+	} else if (val >= 78 && val <= 200)
 		ret = mmc_sd_reprobe_at_hz(mmc, (u32)(val * 1000000UL + (val <= 180 ? 1000000UL : 0UL)));
 	else
 		ret = -EINVAL;
+	if (!ret && host->is_ext_sd && (val == 1 || (val >= 78 && val <= 200))) {
+		host->sd_hot_cnt = 0;
+		schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
+	}
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
 	if (ret)
@@ -3522,6 +3576,9 @@ static int msdc_drv_probe(struct platform_device *pdev)
 
 	pm_runtime_set_active(host->dev);
 	pm_runtime_set_autosuspend_delay(host->dev, MTK_MMC_AUTOSUSPEND_DELAY);
+	host->is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
+	if (host->is_ext_sd)
+		INIT_DELAYED_WORK(&host->sd_therm_work, msdc_sd_therm_work_fn);
 	pm_runtime_use_autosuspend(host->dev);
 	pm_runtime_enable(host->dev);
 	/* R1.110: Lock external MicroSD directly to empirically proven thermal-proof
@@ -3581,8 +3638,10 @@ static int msdc_drv_remove(struct platform_device *pdev)
 
 	pm_runtime_get_sync(host->dev);
 
-	if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
+	if (host->is_ext_sd) {
+		cancel_delayed_work_sync(&host->sd_therm_work);
 		device_remove_file(&pdev->dev, &dev_attr_sd_reprobe);
+	}
 
 	platform_set_drvdata(pdev, NULL);
 	mmc_remove_host(host->mmc);
@@ -3695,6 +3754,8 @@ static int msdc_runtime_suspend(struct device *dev)
 		cqhci_suspend(mmc);
 #endif
 
+	if (host->is_ext_sd)
+		cancel_delayed_work(&host->sd_therm_work);
 	msdc_save_reg(host);
 	msdc_gate_clock(mmc);
 	return 0;
@@ -3721,6 +3782,8 @@ static int msdc_runtime_resume(struct device *dev)
 	if (host->mmc->caps2 & MMC_CAP2_CRYPTO)
 		arm_smccc_smc(MTK_SIP_KERNEL_HW_FDE_MSDC_CTL,
 			1, 4, 1, 0, 0, 0, 0, &smccc_res);
+	if (host->is_ext_sd && (mmc->caps & MMC_CAP_UHS_SDR104))
+		schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
 	return 0;
 }
 #endif

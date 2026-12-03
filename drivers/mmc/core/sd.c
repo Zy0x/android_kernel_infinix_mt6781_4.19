@@ -15,6 +15,7 @@
 #include <linux/slab.h>
 #include <linux/stat.h>
 #include <linux/pm_runtime.h>
+#include <linux/power_supply.h>
 
 #include <linux/mmc/host.h>
 #include <linux/mmc/card.h>
@@ -1218,10 +1219,21 @@ static int _mmc_sd_resume(struct mmc_host *host)
 	 * on system resume after >= 60s cooldown. Zero extra POR cycles since resume
 	 * already power-cycles and re-initializes the card cleanly.
 	 */
+	/* Only auto-promote back to UHS SDR104 when battery temp is cool (< 39.0C). */
 	if (sd_saved_uhs_caps &&
 	    (!(host->caps & MMC_CAP_UHS_SDR104) ||
 	     (!sd_96m_demoted && host->f_max < 90000000)) &&
 	    time_after(jiffies, sd_stepdown_jiffies + 180 * HZ)) {
+		struct power_supply *bat_psy = power_supply_get_by_name("battery");
+		union power_supply_propval bat_t = { .intval = 0 };
+		bool temp_ok = true;
+		if (bat_psy) {
+			if (!power_supply_get_property(bat_psy, POWER_SUPPLY_PROP_TEMP, &bat_t) &&
+			    bat_t.intval >= 390)
+				temp_ok = false;
+			power_supply_put(bat_psy);
+		}
+		if (temp_ok) {
 		u32 ceiling = sd_96m_demoted ? 79000000 : 97000000;
 		u32 target = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
 			     ? sd_saved_f_max : ceiling;
@@ -1232,6 +1244,7 @@ static int _mmc_sd_resume(struct mmc_host *host)
 		sd_tier_retries = 0;
 		pr_info("%s: Auto-promoting SD back to %uMHz SDR104 on resume (f_max=%u)\n",
 			mmc_hostname(host), target / 1000000, host->f_max);
+		}
 	}
 
 	mmc_power_up(host, host->card->ocr);
@@ -1462,6 +1475,53 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 	return err;
 }
 EXPORT_SYMBOL_GPL(mmc_sd_reprobe_at_hz);
+
+int mmc_sd_force_hs_48mhz(struct mmc_host *host)
+{
+	int err;
+
+	if (!host)
+		return -EINVAL;
+
+	mmc_claim_host(host);
+	if (!host->card || !mmc_card_sd(host->card) ||
+	    host->bus_ops != &mmc_sd_ops) {
+		mmc_release_host(host);
+		return -ENODEV;
+	}
+
+	if (!(host->caps & MMC_CAP_UHS_SDR104) &&
+	    host->actual_clock > 0 && host->actual_clock <= 52000000) {
+		mmc_release_host(host);
+		return 0;
+	}
+
+	if (!sd_saved_f_max) {
+		sd_saved_uhs_caps = host->caps & (MMC_CAP_UHS_SDR104 |
+						  MMC_CAP_UHS_SDR50 |
+						  MMC_CAP_UHS_DDR50 |
+						  MMC_CAP_UHS_SDR25 |
+						  MMC_CAP_UHS_SDR12);
+		sd_saved_f_max = host->f_max;
+	}
+	sd_stepdown_jiffies = jiffies;
+	sd_tier_retries = 0;
+	host->f_max = 200000000;
+	host->caps &= ~(MMC_CAP_UHS_SDR104 | MMC_CAP_UHS_SDR50 |
+			MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 |
+			MMC_CAP_UHS_SDR12);
+
+	pr_info("%s: proactive thermal step-down to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
+		mmc_hostname(host));
+
+	mmc_power_cycle(host, host->card->ocr);
+	err = mmc_sd_init_card(host, host->card->ocr, host->card);
+	if (!err)
+		mmc_card_clr_suspended(host->card);
+	mmc_release_host(host);
+	return err;
+}
+EXPORT_SYMBOL_GPL(mmc_sd_force_hs_48mhz);
 
 /*
  * Starting point for SD card init.
