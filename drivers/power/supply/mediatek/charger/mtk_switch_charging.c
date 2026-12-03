@@ -356,7 +356,7 @@ hyper_check:
 		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
-			u32 target_aicr = (bat_t >= 54) ? 2400000U : 3000000U;
+			u32 target_aicr = (bat_t >= 54) ? 2400000U : 3200000U;
 			u32 target_ichg = (bat_t >= 54) ? 2400000U : 3200000U;
 			/* Keep AICR=3000mA (<54C) across 0%-100% so VSYS has full headroom during
 			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
@@ -395,13 +395,13 @@ hyper_check:
 		 */
 		if (g_lynx_hyper_charge && info->chr_type != STANDARD_HOST && uisoc >= 96 &&
 		    battery_get_bat_voltage() >= 4320) {
-			u32 taper_ichg = 2200000;
+			u32 taper_ichg = 2800000;
 			if (uisoc >= 99)
-				taper_ichg = 1500000;
+				taper_ichg = 2200000;
 			else if (uisoc >= 98)
-				taper_ichg = 1800000;
+				taper_ichg = 2400000;
 			else if (uisoc >= 97)
-				taper_ichg = 2000000;
+				taper_ichg = 2600000;
 			if (pdata->charging_current_limit > taper_ichg)
 				pdata->charging_current_limit = taper_ichg;
 		}
@@ -516,12 +516,15 @@ static void swchg_select_cv(struct charger_manager *info)
 			int vbat_mv = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
 			int ocv_est_mv = vbat_mv - (ibat_ma > 0 ? (ibat_ma * 80) / 1000 : 0);
+			int cv_target_mv = (int)(ir_cv_uv / 1000U);
+			bool at_cv_roof = (vbat_mv >= cv_target_mv - 15);
+			bool load_sag = (vbat_mv < cv_target_mv - 30 && vbat_mv < 4435);
 
 			if (vbat_mv < 4380) {
 				ir_cv_uv = 4500000;
 				cv_step_cnt = 0;
 			} else if (ir_cv_uv >= 4500000) {
-				if (ibat_ma > 0 && (ibat_ma <= 550 || ocv_est_mv >= 4436)) {
+				if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 580 || ocv_est_mv >= 4432)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4490000;
 						cv_step_cnt = 0;
@@ -530,10 +533,10 @@ static void swchg_select_cv(struct charger_manager *info)
 					cv_step_cnt = 0;
 				}
 			} else if (ir_cv_uv >= 4490000) {
-				if (vbat_mv < 4410 && ibat_ma > 700) {
+				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4500000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 460 || ocv_est_mv >= 4439)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 480 || ocv_est_mv >= 4434)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4480000;
 						cv_step_cnt = 0;
@@ -542,10 +545,10 @@ static void swchg_select_cv(struct charger_manager *info)
 					cv_step_cnt = 0;
 				}
 			} else if (ir_cv_uv >= 4480000) {
-				if (vbat_mv < 4410 && ibat_ma > 700) {
+				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4490000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 380 || ocv_est_mv >= 4441)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 400 || ocv_est_mv >= 4436)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4470000;
 						cv_step_cnt = 0;
@@ -554,10 +557,10 @@ static void swchg_select_cv(struct charger_manager *info)
 					cv_step_cnt = 0;
 				}
 			} else if (ir_cv_uv >= 4470000) {
-				if (vbat_mv < 4410 && ibat_ma > 700) {
+				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4480000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 300 || ocv_est_mv >= 4443)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 330 || ocv_est_mv >= 4438)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4460000;
 						cv_step_cnt = 0;
@@ -566,10 +569,10 @@ static void swchg_select_cv(struct charger_manager *info)
 					cv_step_cnt = 0;
 				}
 			} else if (ir_cv_uv >= 4460000) {
-				if (vbat_mv < 4405 && ibat_ma > 700) {
+				if ((vbat_mv < 4405 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 280 || ocv_est_mv >= 4441)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 280 || ocv_est_mv >= 4439)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;
@@ -580,7 +583,7 @@ static void swchg_select_cv(struct charger_manager *info)
 			} else {
 				ir_cv_uv = 4450000;
 				cv_step_cnt = 0;
-				if (vbat_mv < 4395 && ibat_ma > 700)
+				if ((vbat_mv < 4395 && ibat_ma > 700) || load_sag)
 					ir_cv_uv = 4460000;
 			}
 			constant_voltage = ir_cv_uv;
@@ -859,7 +862,8 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		 * Uses 80mOhm calibrated ESR to require estimated cell OCV >= 4432mV with
 		 * tapering tail <= 230mA (0.047C on 4890mAh) or 240s final saturation.
 		 */
-		if (uisoc >= 99 && vbat >= 4445 && ibat_ma >= 0 && ibat_ma <= 260 &&
+		if (uisoc >= 99 && vbat >= 4445 &&
+		    (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 && ibat_ma <= 260 &&
 		    ocv_est_mv >= 4428) {
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
@@ -874,7 +878,7 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 			bool sat_wdog = sat_99_start_jiffies &&
 					time_after(jiffies, sat_99_start_jiffies + sat_wait);
 
-			if (uisoc >= 99 && ibat_ma >= 0 &&
+			if (uisoc >= 99 && (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
 			    (((vbat >= 4446 && ibat_ma <= 230) && ocv_est_mv >= 4432) ||
 			     (vbat >= 4448 && ibat_ma <= 185) ||
 			     sat_wdog)) {

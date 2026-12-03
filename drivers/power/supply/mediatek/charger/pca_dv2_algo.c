@@ -833,21 +833,20 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.146 25mOhm Proportional Anti-92%-Kickout IR Compensation:
-		 * Holds full +65mV vclamp (vbat_cv = 4535mV) for IBAT >= 2600mA (0-83%,
-		 * zero speed loss), then tapers vbat_cv proportionally (4530mV @ 2.4A,
-		 * 4520mV @ 2.0A / 90-92%, 4510mV @ 1.6A / 93%, 4500mV @ 1.2A / 94-95%,
-		 * 4490mV @ 0.8A / 96%) keeping >= 36mV headroom below RT9759's 4556mV
-		 * ceiling so DV2 runs uninterrupted through 95%.
+		 * R1.150 35mOhm Proportional +65mV Fast-CV IR Compensation:
+		 * Holds full +65mV vclamp (vbat_cv = 4535mV) for IBAT >= 1.9A (0-90%),
+		 * then tapers proportionally (4520mV @ 1.5A, 4510mV @ 1.2A, 4495mV @ 0.8A,
+		 * 4490mV @ 0.6A) keeping true cell OCV <= 4442mV and >= 21mV below RT9759
+		 * 4556mV OVP ceiling so 60-95% charges faster without triggering OVP.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 25U);
+		u32 eff_rbat = max_t(u32, data->r_bat, 35U);
 		u32 vclamp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 55 && ibat >= 600)
-			vclamp = 60U;
-		else if (bat_t < 56 && ibat >= 600)
+		if (bat_t < 55 && ibat >= 550)
+			vclamp = 65U;
+		else if (bat_t < 56 && ibat >= 550)
 			vclamp = 50U;
 
 		desc->ircmp_vclamp = vclamp;
@@ -901,7 +900,7 @@ static inline void __dv2_select_vbat_cv(struct dv2_algo_info *info)
 		goto out;
 	}
 	data->vbat_cv = cv;
-	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 20U : DV2_CV_LOWER_BOUND_GAP);
+	data->cv_lower_bound = data->vbat_cv - (g_lynx_hyper_charge ? 15U : DV2_CV_LOWER_BOUND_GAP);
 out:
 	PCA_INFO("vbat_cv(org,jeita,no_ircmp,low_bound)=%d(%d,%d,%d,%d)\n",
 		 data->vbat_cv, desc->vbat_cv, data->jeita_vbat_cv,
@@ -981,8 +980,8 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
 			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
 			 */
-			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 650) ||
-			    (cur_soc >= 99 && vbat_true >= 4450 && ibat_ma <= 650)) {
+			if ((cur_soc >= 100 && vbat_true >= 4450 && ibat_ma >= 0 && ibat_ma <= 580) ||
+			    (cur_soc >= 99 && vbat_true >= 4460 && ibat_ma >= 0 && ibat_ma <= 580)) {
 				ita = 0U;
 			} else {
 				/*
@@ -2980,7 +2979,7 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		static u8 dv2_term_cnt;
 		u32 eff_term = (g_lynx_hyper_charge &&
 				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
-			       min_t(u32, data->idvchg_term, 400U) :
+			       min_t(u32, data->idvchg_term, 320U) :
 			       data->idvchg_term;
 
 		if (!data->is_dvchg_en[DV2_DVCHG_MASTER])
