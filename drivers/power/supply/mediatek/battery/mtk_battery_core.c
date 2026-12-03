@@ -3973,7 +3973,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				alarm_cancel(&gm.one_percent_timer);
 		}
 
-		bm_err("[fr] FG_DAEMON_CMD_SET_FG_TIME = %d cmd:%d %d\n",
+		bm_debug("[fr] FG_DAEMON_CMD_SET_FG_TIME = %d cmd:%d %d\n",
 			secs,
 			msg->fgd_subcmd, msg->fgd_subcmd_para1);
 	}
@@ -4400,7 +4400,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 
 		ret_msg->fgd_data_len += sizeof(iavg_valid);
 		memcpy(ret_msg->fgd_data, &iavg_valid, sizeof(iavg_valid));
-		bm_err(
+		bm_debug(
 			"[fr] FG_DAEMON_CMD_GET_FG_CURRENT_IAVG_VALID = %d\n",
 			iavg_valid);
 	}
@@ -4675,7 +4675,7 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 
 		memcpy(&_soc, &msg->fgd_data[0], sizeof(_soc));
 		gauge_dev_set_info(gm.gdev, GAUGE_CON0_SOC, _soc);
-		bm_err("[fg_res] FG_DAEMON_CMD_SET_CON0_SOC = %d\n", _soc);
+		bm_debug("[fg_res] FG_DAEMON_CMD_SET_CON0_SOC = %d\n", _soc);
 	}
 	break;
 
