@@ -2305,7 +2305,7 @@ static unsigned long zs_can_compact(struct size_class *class)
 	unsigned long obj_allocated = zs_stat_get(class, OBJ_ALLOCATED);
 	unsigned long obj_used = zs_stat_get(class, OBJ_USED);
 
-	if (obj_allocated <= obj_used)
+	if (obj_allocated < obj_used + class->objs_per_zspage)
 		return 0;
 
 	obj_wasted = obj_allocated - obj_used;

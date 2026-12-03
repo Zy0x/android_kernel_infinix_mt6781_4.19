@@ -126,8 +126,10 @@ do_gc:
 		trace_f2fs_background_gc(sbi->sb, wait_ms,
 				prefree_segments(sbi), free_segments(sbi));
 
-		/* balancing f2fs's metadata periodically */
-		f2fs_balance_fs_bg(sbi, true);
+		/* balancing f2fs's metadata periodically without stalling active I/O */
+		if (is_idle(sbi, GC_TIME) ||
+		    has_not_enough_free_secs(sbi, 0, 0))
+			f2fs_balance_fs_bg(sbi, true);
 next:
 		sb_end_write(sbi->sb);
 
