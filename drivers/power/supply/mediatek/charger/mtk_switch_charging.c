@@ -569,7 +569,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if (vbat_mv < 4405 && ibat_ma > 700) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (ibat_ma > 0 && (ibat_ma <= 240 || ocv_est_mv >= 4444)) {
+				} else if (ibat_ma > 0 && (ibat_ma <= 280 || ocv_est_mv >= 4441)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;

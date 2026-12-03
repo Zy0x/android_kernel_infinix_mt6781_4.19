@@ -846,7 +846,7 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 raw_ircmp, quant;
 
 		if (bat_t < 55 && ibat >= 600)
-			vclamp = 65U;
+			vclamp = 60U;
 		else if (bat_t < 56 && ibat >= 600)
 			vclamp = 50U;
 
@@ -981,8 +981,8 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
 			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
 			 */
-			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 850) ||
-			    (cur_soc >= 99 && vbat_true >= 4448 && ibat_ma <= 850)) {
+			if ((cur_soc >= 100 && vbat_true >= 4445 && ibat_ma <= 650) ||
+			    (cur_soc >= 99 && vbat_true >= 4450 && ibat_ma <= 650)) {
 				ita = 0U;
 			} else {
 				/*
@@ -992,7 +992,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				 */
 				static int hyper_therm_tier;
 				static unsigned long tier_last_chg_jiffies;
-				static const u32 tier_up_cool[3] = { 0, 52, 53 };
+				static const u32 tier_up_cool[4] = { 0, 51, 52, 53 };
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
@@ -1001,14 +1001,16 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 52) {
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 51) {
 					hyper_therm_tier = 0;
 					tier_last_chg_jiffies = 0;
 				}
 
 				if (bat_t >= 55)
-					req_tier = 2;
+					req_tier = 3;
 				else if (bat_t >= 54)
+					req_tier = 2;
+				else if (bat_t >= 53)
 					req_tier = 1;
 
 				if (req_tier > hyper_therm_tier) {
@@ -1023,8 +1025,9 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				}
 
 				switch (hyper_therm_tier) {
-				case 2:  therm_ita = 2200U; break;
-				case 1:  therm_ita = 2600U; break;
+				case 3:  therm_ita = 2200U; break;
+				case 2:  therm_ita = 2550U; break;
+				case 1:  therm_ita = 2750U; break;
 				default: therm_ita = ta_peak_ita; break;
 				}
 
@@ -1034,7 +1037,7 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				safe_ita = (data->vta_setting >= 10600U || vbat_adc_lmt >= 4555) ? 2650U : ta_peak_ita;
+				safe_ita = (data->vta_setting >= 10600U || vbat_adc_lmt >= 4545) ? 2650U : ta_peak_ita;
 
 				if (tdie >= 78)
 					therm_ita = min_t(u32, therm_ita, 2300U);
@@ -3303,15 +3306,26 @@ struct dv2_thermal_data {
 static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 				      struct dv2_thermal_data *tdata)
 {
+	static u8 tbat_hot_glitch_cnt;
 	int eff_very_hot = tdata->temp_level_def[DV2_THERMAL_VERY_HOT];
+	bool is_tbat = (strcmp(tdata->name, "tbat") == 0);
 
-	if (g_lynx_hyper_charge && strcmp(tdata->name, "tbat") == 0 &&
-	    eff_very_hot < 56)
+	if (g_lynx_hyper_charge && is_tbat && eff_very_hot < 56)
 		eff_very_hot = 56;
+
+	if (is_tbat && (!info->data->is_dvchg_en[DV2_DVCHG_MASTER] ||
+			tdata->temp < eff_very_hot))
+		tbat_hot_glitch_cnt = 0;
 
 	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
 			return true;
+		if (is_tbat && tdata->temp < eff_very_hot + 8 &&
+		    ++tbat_hot_glitch_cnt < 3) {
+			PCA_ERR("tbat(%d) transient spike >= %d (%u/3), debouncing\n",
+				tdata->temp, eff_very_hot, tbat_hot_glitch_cnt);
+			return true;
+		}
 		PCA_ERR("%s(%d) is over max(%d)\n", tdata->name, tdata->temp,
 			eff_very_hot);
 		return false;

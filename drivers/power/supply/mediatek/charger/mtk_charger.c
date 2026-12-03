@@ -1356,6 +1356,7 @@ void charger_select_jeita_cv(struct charger_manager *info)
 {
 	struct sw_jeita_data *sw_jeita;
 	int vbat_mv = 0;
+	static u8 t6_glitch_cnt;
 
 	vbat_mv = battery_get_FG_bat_voltage() / 1000;
 
@@ -1363,13 +1364,25 @@ void charger_select_jeita_cv(struct charger_manager *info)
 	sw_jeita->pre_sm = sw_jeita->sm;
 	sw_jeita->charging = true;
 
+	if (info->battery_temp < info->data.temp_t6_thres)
+		t6_glitch_cnt = 0;
+
 	/* JEITA battery temp Standard */
 	if (info->battery_temp >= info->data.temp_t6_thres) {
-		chr_err("[SW_JEITA] Battery Over high Temperature(%d) !!\n",
-			info->data.temp_t6_thres);
+		if (sw_jeita->sm != TEMP_ABOVE_T6 &&
+		    info->battery_temp < info->data.temp_t6_thres + 10 &&
+		    ++t6_glitch_cnt < 3) {
+			chr_err("[SW_JEITA] Transient T6 spike (%d >= %d, %u/3) debounced\n",
+				info->battery_temp, info->data.temp_t6_thres,
+				t6_glitch_cnt);
+			sw_jeita->sm = TEMP_T5_TO_T6;
+		} else {
+			chr_err("[SW_JEITA] Battery Over high Temperature(%d) !!\n",
+				info->data.temp_t6_thres);
 
-		sw_jeita->sm = TEMP_ABOVE_T6;
-		sw_jeita->charging = false;
+			sw_jeita->sm = TEMP_ABOVE_T6;
+			sw_jeita->charging = false;
+		}
 	}else if (info->battery_temp >= info->data.temp_t5_thres) {
 		/* control 48~60 degree to normal behavior */
 		if ((sw_jeita->sm == TEMP_ABOVE_T6)
