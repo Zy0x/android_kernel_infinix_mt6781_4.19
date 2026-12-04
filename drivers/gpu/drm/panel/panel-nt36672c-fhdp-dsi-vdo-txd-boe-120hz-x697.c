@@ -436,9 +436,7 @@ static int lcm_prepare(struct drm_panel *panel)
 	}
 
 	ctx->prepared = true;
-#if defined(CONFIG_MTK_PANEL_EXT)
-	mtk_panel_tch_rst(panel);
-#endif
+	/* Touch reinit is invoked once in lcm_enable() after 0x29 Display On and active DSI stream */
 	return 0;
 }
 

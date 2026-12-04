@@ -144,6 +144,9 @@ const struct mtk_chip_config spi_ctrdata = {
 #endif
 
 uint8_t bTouchIsAwake;
+#if WAKEUP_GESTURE
+static bool nvt_irq_wake_enabled;
+#endif
 
 /*******************************************************
 Description:
@@ -2629,7 +2632,10 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	buf[1] = 0x13;
 	CTP_SPI_WRITE(ts->client, buf, 2);
 
-	enable_irq_wake(ts->client->irq);
+	if (!nvt_irq_wake_enabled) {
+		enable_irq_wake(ts->client->irq);
+		nvt_irq_wake_enabled = true;
+	}
 
 	NVT_LOG("Enabled touch wakeup gesture\n");
 
@@ -2683,7 +2689,10 @@ static int32_t nvt_ts_resume(struct device *dev)
 	NVT_LOG("start\n");
 
 #if WAKEUP_GESTURE
-	disable_irq_wake(ts->client->irq);
+	if (nvt_irq_wake_enabled) {
+		disable_irq_wake(ts->client->irq);
+		nvt_irq_wake_enabled = false;
+	}
 #endif
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
