@@ -600,6 +600,17 @@ extern int charger_get_vbat(void);
 extern int charger_get_ichg(void);
 extern bool IS_STD_BATTERY;
 #define BATTERY_HEALTH_HOT_TEMP 48
+static bool g_ui_100_latched;
+
+static bool mtk_battery_is_ui_100_held(int raw_uisoc)
+{
+	return (raw_uisoc >= 100 &&
+		mt_get_charger_type() != CHARGER_UNKNOWN &&
+		battery_main.BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
+		!lynx_is_full_bypass_active() &&
+		!READ_ONCE(g_ui_100_latched));
+}
+
 static int battery_get_property(struct power_supply *psy,
 	enum power_supply_property psp,
 	union power_supply_propval *val)
@@ -675,15 +686,13 @@ static int battery_get_property(struct power_supply *psy,
 			val->intval = 100;
 		} else {
 			{
-				static bool ui_100_latched;
-
 				val->intval = battery_get_soc();
 				if (mt_get_charger_type() == CHARGER_UNKNOWN || val->intval < 99)
-					ui_100_latched = false;
+					WRITE_ONCE(g_ui_100_latched, false);
 
-				/* True 100% Gemuk Gate + Zero-Flicker Latch (R1.143):
-				 * Once saturation reaches 100%, latch against +/-10mA CV tail noise
-				 * (<=320mA / >=4435mV) so UI never flickers 100<->99 before Full.
+				/* True 100% Gemuk Gate + Zero-Flicker Latch (R1.156 aligned with kernel_autocut):
+				 * Latch 100% once true OCV/VBAT saturation arrives (<=320mA @ >=4450mV
+				 * or <=290mA @ >=4446mV) while guarding against <=380mA CV noise.
 				 */
 				if (val->intval >= 100 &&
 				    mt_get_charger_type() != CHARGER_UNKNOWN &&
@@ -694,16 +703,16 @@ static int battery_get_property(struct power_supply *psy,
 					int sat_ocv_mv = sat_vbat -
 						(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
 
-					if (!ui_100_latched) {
-						if (sat_vbat >= 4445 &&
-						    (sat_ibat_ma <= 240 ||
-						     (sat_vbat >= 4450 && sat_ibat_ma <= 260 &&
+					if (!READ_ONCE(g_ui_100_latched)) {
+						if (sat_vbat >= 4446 &&
+						    (sat_ibat_ma <= 290 ||
+						     (sat_vbat >= 4450 && sat_ibat_ma <= 320 &&
 						      sat_ocv_mv >= 4434)))
-							ui_100_latched = true;
+							WRITE_ONCE(g_ui_100_latched, true);
 						else
 							val->intval = 99;
-					} else if (sat_vbat < 4435 || sat_ibat_ma > 320) {
-						ui_100_latched = false;
+					} else if (sat_vbat < 4435 || sat_ibat_ma > 380) {
+						WRITE_ONCE(g_ui_100_latched, false);
 						val->intval = 99;
 					}
 				}
@@ -2454,17 +2463,31 @@ int battery_get_charger_zcv(void)
 
 signed int battery_get_ui_soc_centi(int *raw_ui_old_soc, int *fg_c_soc)
 {
-	int uisoc = clamp_t(int, battery_get_uisoc(), 0, 100);
+	int raw_uisoc = clamp_t(int, battery_get_uisoc(), 0, 100);
 	int ui_old = READ_ONCE(fg_cust_data.ui_old_soc);
 	int c_soc = READ_ONCE(fg_cust_data.c_soc);
-	int low = uisoc * 100;
-	int high = (uisoc >= 100) ? 10000 : (low + 99);
-	int shifted;
+	int uisoc = raw_uisoc;
+	int low, high, shifted;
 
 	if (raw_ui_old_soc)
 		*raw_ui_old_soc = ui_old;
 	if (fg_c_soc)
 		*fg_c_soc = c_soc;
+
+	if (mt_get_charger_type() != CHARGER_UNKNOWN &&
+	    lynx_is_full_bypass_active() &&
+	    raw_uisoc >= 90 && battery_get_bat_voltage() >= 4350)
+		return 10000;
+
+	if (mtk_battery_is_ui_100_held(raw_uisoc)) {
+		int sat_c = clamp_t(int, c_soc, 9730, 9895);
+
+		/* Mirror sysfs 99% saturation hold smoothly across 99.64%..99.99% */
+		return 9964 + ((sat_c - 9730) * 35) / 165;
+	}
+
+	low = uisoc * 100;
+	high = (uisoc >= 100) ? 10000 : (low + 99);
 
 	if (gm.disableGM30 || ui_old <= 0)
 		return low;

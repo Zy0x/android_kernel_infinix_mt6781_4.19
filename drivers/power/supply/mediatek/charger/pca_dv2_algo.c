@@ -3319,7 +3319,7 @@ static bool __dv2_check_thermal_level(struct dv2_algo_info *info,
 	if (tdata->temp >= eff_very_hot) {
 		if (tdata->curlmt[DV2_THERMAL_VERY_HOT] == 0)
 			return true;
-		if (is_tbat && tdata->temp < eff_very_hot + 8 &&
+		if (is_tbat && tdata->temp < eff_very_hot + 10 &&
 		    ++tbat_hot_glitch_cnt < 3) {
 			PCA_ERR("tbat(%d) transient spike >= %d (%u/3), debouncing\n",
 				tdata->temp, eff_very_hot, tbat_hot_glitch_cnt);

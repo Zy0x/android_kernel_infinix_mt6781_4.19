@@ -1369,8 +1369,10 @@ void charger_select_jeita_cv(struct charger_manager *info)
 
 	/* JEITA battery temp Standard */
 	if (info->battery_temp >= info->data.temp_t6_thres) {
+		int t6_spike_ceil = max(info->data.temp_t6_thres + 10, 65);
+
 		if (sw_jeita->sm != TEMP_ABOVE_T6 &&
-		    info->battery_temp < info->data.temp_t6_thres + 10 &&
+		    info->battery_temp < t6_spike_ceil &&
 		    ++t6_glitch_cnt < 3) {
 			chr_err("[SW_JEITA] Transient T6 spike (%d >= %d, %u/3) debounced\n",
 				info->battery_temp, info->data.temp_t6_thres,
@@ -2029,11 +2031,23 @@ static void mtk_battery_notify_VCharger_check(struct charger_manager *info)
 static void mtk_battery_notify_VBatTemp_check(struct charger_manager *info)
 {
 #if defined(BATTERY_NOTIFY_CASE_0002_VBATTEMP)
+	static u8 ot_glitch_cnt;
+
+	if (info->battery_temp < info->thermal.max_charge_temp)
+		ot_glitch_cnt = 0;
+
 	if (info->battery_temp >= info->thermal.max_charge_temp) {
-		info->notify_code |= CHG_BAT_OT_STATUS;
-		chr_err("[BATTERY] bat_temp(%d) out of range(too high)\n",
-			info->battery_temp);
-		mtk_chgstat_notify(info);
+		if (info->battery_temp < 65 && ++ot_glitch_cnt < 3) {
+			chr_err("[BATTERY] Transient OT spike (%d >= %d, %u/3) debounced\n",
+				info->battery_temp, info->thermal.max_charge_temp,
+				ot_glitch_cnt);
+			info->notify_code &= ~CHG_BAT_OT_STATUS;
+		} else {
+			info->notify_code |= CHG_BAT_OT_STATUS;
+			chr_err("[BATTERY] bat_temp(%d) out of range(too high)\n",
+				info->battery_temp);
+			mtk_chgstat_notify(info);
+		}
 	} else {
 		info->notify_code &= ~CHG_BAT_OT_STATUS;
 	}

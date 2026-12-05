@@ -524,7 +524,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				ir_cv_uv = 4500000;
 				cv_step_cnt = 0;
 			} else if (ir_cv_uv >= 4500000) {
-				if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 580 || ocv_est_mv >= 4432)) {
+				if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 500 || ocv_est_mv >= 4435)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4490000;
 						cv_step_cnt = 0;
@@ -536,7 +536,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4500000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 480 || ocv_est_mv >= 4434)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 420 || ocv_est_mv >= 4437)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4480000;
 						cv_step_cnt = 0;
@@ -548,7 +548,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4490000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 400 || ocv_est_mv >= 4436)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 360 || ocv_est_mv >= 4439)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4470000;
 						cv_step_cnt = 0;
@@ -560,7 +560,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4480000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 330 || ocv_est_mv >= 4438)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 310 || ocv_est_mv >= 4441)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4460000;
 						cv_step_cnt = 0;
@@ -572,7 +572,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4405 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 280 || ocv_est_mv >= 4439)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 275 || ocv_est_mv >= 4442)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;
@@ -860,12 +860,12 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		if (real_soc >= 0 && real_soc <= 100)
 			real_soc *= 100;
 
-		/* R1.152 Hysteresis True-100% AutoCut:
-		 * At uisoc==100 & real_soc>=10000, allow up to 290mA with 2-miss hysteresis
-		 * so brief 260-285mA background load spikes do not reset sat_99_start_jiffies.
+		/* R1.156 Fast-Saturation True-100% AutoCut:
+		 * Holds higher IR-CV steps longer then finishes cleanly once OCV_est >= 4436mV
+		 * (cell truly full ~4422mV resting), trimming ~5-7 min from the 99%->Full tail.
 		 */
-		ibat_cap = (uisoc >= 100 && real_soc >= 10000) ? 290 : 260;
-		ocv_min = (uisoc >= 100 && real_soc >= 10000) ? 4432 : 4428;
+		ibat_cap = (uisoc >= 100 && real_soc >= 10000) ? 320 : 280;
+		ocv_min = (uisoc >= 100 && real_soc >= 10000) ? 4434 : 4430;
 
 		if (uisoc >= 99 && vbat >= 4445 &&
 		    (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
@@ -873,7 +873,7 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 			sat_miss_cnt = 0;
 			if (!sat_99_start_jiffies)
 				sat_99_start_jiffies = jiffies;
-		} else if (uisoc < 99 || vbat < 4440 || ibat_ma < 0 || ibat_ma > 340) {
+		} else if (uisoc < 99 || vbat < 4440 || ibat_ma < 0 || ibat_ma > 380) {
 			sat_99_start_jiffies = 0;
 			sat_miss_cnt = 0;
 		} else if (++sat_miss_cnt >= 3) {
@@ -883,14 +883,14 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 
 		{
 			unsigned long sat_wait =
-				(real_soc >= 10000 && ocv_est_mv >= 4434) ?
-				(90 * HZ) : (240 * HZ);
+				(real_soc >= 10000 && ocv_est_mv >= 4436) ?
+				(45 * HZ) : (180 * HZ);
 			bool sat_wdog = sat_99_start_jiffies &&
 					time_after(jiffies, sat_99_start_jiffies + sat_wait);
 
 			if (uisoc >= 99 && (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
-			    (((vbat >= 4446 && ibat_ma <= 230) && ocv_est_mv >= 4432) ||
-			     (vbat >= 4448 && ibat_ma <= 185) ||
+			    (((vbat >= 4448 && ibat_ma <= 265) && ocv_est_mv >= 4436) ||
+			     (vbat >= 4448 && ibat_ma <= 210) ||
 			     sat_wdog)) {
 				full_sat_cnt++;
 				chr_err("kernel_autocut: saturation (%d/3) uisoc=%d%% real=%d vbat=%dmV ocv_est=%dmV ibat=%dmA watchdog=%d\n",
