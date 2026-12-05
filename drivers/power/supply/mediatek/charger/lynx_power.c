@@ -455,6 +455,8 @@ static int lynx_status_show(struct seq_file *m, void *v)
 	int vbus = battery_get_vbus();
 	int ibat_ma = battery_get_bat_current() / 10;
 	int uisoc = battery_get_uisoc();
+	int centi_raw = 0, centi_fg = 0;
+	int centi = battery_get_ui_soc_centi(&centi_raw, &centi_fg);
 	bool hz = false, chg_en = false, chg_done = false, vbus_gd = false;
 	u32 aicr_ua = 0;
 	int hw_ret;
@@ -484,6 +486,8 @@ static int lynx_status_show(struct seq_file *m, void *v)
 	}
 	seq_printf(m, "Battery Telemetry        : VBAT=%d mV VBUS=%d mV IBAT=%d mA UISOC=%d%%\n",
 		   vbat, vbus, ibat_ma, uisoc);
+	seq_printf(m, "Precise UI SOC (0.01%%)   : %d.%02d%% (centi=%d raw_ui=%d fg=%d)\n",
+		   centi / 100, centi % 100, centi, centi_raw, centi_fg);
 	seq_printf(m, "Hyper Charge (Unthrottle): %s\n", g_lynx_hyper_charge ? "ENABLED" : "DISABLED");
 	seq_printf(m, "Thermal Silencer (CPU/GPU): %s\n", g_lynx_thermal_silencer ? "ENABLED" : "DISABLED");
 	seq_printf(m, "GPU Max Cap (kHz): %u\n", mt_gpufreq_lynx_get_oc_khz());
@@ -500,6 +504,30 @@ static int lynx_status_open(struct inode *inode, struct file *file)
 static const struct file_operations lynx_status_fops = {
 	.owner = THIS_MODULE,
 	.open = lynx_status_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static int lynx_soc_centi_show(struct seq_file *m, void *v)
+{
+	int raw_ui_old = 0, fg_c_soc = 0;
+	int uisoc = battery_get_uisoc();
+	int centi = battery_get_ui_soc_centi(&raw_ui_old, &fg_c_soc);
+
+	seq_printf(m, "ui_soc_centi=%d ui_soc=%d raw_ui_old_soc=%d fg_soc=%d\n",
+		   centi, uisoc, raw_ui_old, fg_c_soc);
+	return 0;
+}
+
+static int lynx_soc_centi_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, lynx_soc_centi_show, NULL);
+}
+
+static const struct file_operations lynx_soc_centi_fops = {
+	.owner = THIS_MODULE,
+	.open = lynx_soc_centi_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
 	.release = single_release,
@@ -553,6 +581,7 @@ static int __init lynx_power_init(void)
 	proc_create("hyper_charge", 0666, lynx_proc_dir, &lynx_hyper_charge_fops);
 	proc_create("thermal_silencer", 0666, lynx_proc_dir, &lynx_thermal_silencer_fops);
 	proc_create("gpu_max_khz", 0664, lynx_proc_dir, &lynx_gpu_max_khz_fops);
+	proc_create("soc_centi", 0444, lynx_proc_dir, &lynx_soc_centi_fops);
 	proc_create("status", 0444, lynx_proc_dir, &lynx_status_fops);
 	proc_create("pll_probe", 0664, lynx_proc_dir, &lynx_pll_probe_fops);
 

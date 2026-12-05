@@ -59,6 +59,7 @@ extern signed int battery_get_bat_current(void);
 extern signed int battery_get_bat_current_mA(void);
 extern signed int battery_get_soc(void);
 extern signed int battery_get_uisoc(void);
+extern signed int battery_get_ui_soc_centi(int *raw_ui_old_soc, int *fg_c_soc);
 extern signed int battery_get_bat_temperature(void);
 extern signed int battery_get_ibus(void);
 extern signed int battery_get_vbus(void);

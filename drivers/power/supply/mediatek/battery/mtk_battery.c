@@ -2452,6 +2452,33 @@ int battery_get_charger_zcv(void)
 	return zcv;
 }
 
+signed int battery_get_ui_soc_centi(int *raw_ui_old_soc, int *fg_c_soc)
+{
+	int uisoc = clamp_t(int, battery_get_uisoc(), 0, 100);
+	int ui_old = READ_ONCE(fg_cust_data.ui_old_soc);
+	int c_soc = READ_ONCE(fg_cust_data.c_soc);
+	int low = uisoc * 100;
+	int high = (uisoc >= 100) ? 10000 : (low + 99);
+	int shifted;
+
+	if (raw_ui_old_soc)
+		*raw_ui_old_soc = ui_old;
+	if (fg_c_soc)
+		*fg_c_soc = c_soc;
+
+	if (gm.disableGM30 || ui_old <= 0)
+		return low;
+
+	shifted = ui_old + 50;
+	if (shifted < low)
+		shifted = low;
+	else if (shifted > high)
+		shifted = high;
+
+	return shifted;
+}
+EXPORT_SYMBOL(battery_get_ui_soc_centi);
+
 void fg_ocv_query_soc(int ocv)
 {
 	if (ocv > 50000 || ocv <= 0)
