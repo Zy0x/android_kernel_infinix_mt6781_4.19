@@ -129,11 +129,10 @@ static int getLedDespIndex(char *name)
  * driver functions
  ***************************************************************************/
 
+/* Caller must hold leds_mutex */
 static void __led_pwm_set(struct led_pwm_info *led_info)
 {
 	int new_duty = led_info->duty;
-
-	mutex_lock(&leds_mutex);
 
 	if (new_duty == 0) {
 		/*
@@ -153,8 +152,6 @@ static void __led_pwm_set(struct led_pwm_info *led_info)
 		pwm_config(led_info->pwm, new_duty, led_info->config.pwm_period_ns);
 		pwm_enable(led_info->pwm);
 	}
-
-	mutex_unlock(&leds_mutex);
 }
 
 static int led_level_pwm_set(struct mtk_led_data *led_dat,
@@ -163,10 +160,14 @@ static int led_level_pwm_set(struct mtk_led_data *led_dat,
 	unsigned int max;
 	unsigned long long duty;
 
+	mutex_lock(&leds_mutex);
+
 	brightness = min(brightness, led_dat->conf.max_level);
 	if (brightness == led_dat->conf.level &&
-	    (brightness != 0 || led_dat->hw_pwm_off))
+	    (brightness != 0 || led_dat->hw_pwm_off)) {
+		mutex_unlock(&leds_mutex);
 		return 0;
+	}
 
 	led_dat->conf.level = brightness;
 	max = (1 << led_dat->conf.trans_bits) - 1;
@@ -181,6 +182,8 @@ static int led_level_pwm_set(struct mtk_led_data *led_dat,
 
 	__led_pwm_set(&led_dat->info);
 	led_dat->hw_pwm_off = (brightness == 0);
+
+	mutex_unlock(&leds_mutex);
 
 	return 0;
 }

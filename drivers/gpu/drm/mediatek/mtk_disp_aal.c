@@ -468,11 +468,12 @@ void disp_aal_notify_backlight_changed(int trans_backlight)
 		/* we have to let AALService can turn on backlight */
 		/* on phone resumption */
 		service_flags = AAL_SERVICE_FORCE_UPDATE;
-	} else if (atomic_read(&g_aal_is_init_regs_valid) == 0 ||
-		(atomic_read(&g_aal_force_relay) == 1 &&
-		!m_new_pq_persist_property[DISP_PQ_CCORR_SILKY_BRIGHTNESS])) {
-		/* AAL Service is not running */
-
+	} else {
+		/*
+		 * Drive hardware PWM synchronously without waiting for AALMain
+		 * round-trip / EOF IRQ / is_clock_on so slider drags and screen-on
+		 * wakeups never stall or stay dim.
+		 */
 		mt_leds_brightness_set("lcd-backlight", trans_backlight);
 	}
 
@@ -1542,18 +1543,16 @@ int mtk_drm_ioctl_aal_set_param(struct drm_device *dev, void *data,
 
 	atomic_set(&g_aal_allowPartial, g_aal_param.allowPartial);
 
-	if (atomic_read(&g_aal_backlight_notified) == 0)
+	if (atomic_read(&g_aal_backlight_notified) == 0) {
 		backlight_value = 0;
-
-	if (m_new_pq_persist_property[DISP_PQ_CCORR_SILKY_BRIGHTNESS]) {
-		if (g_aal_param.silky_bright_flag == 0) {
-			AALAPI_LOG("backlight_value = %d, silky_bright_flag = %d",
-				backlight_value, g_aal_param.silky_bright_flag);
-			mt_leds_brightness_set("lcd-backlight", backlight_value);
-		}
+		mt_leds_brightness_set("lcd-backlight", 0);
 	} else {
-		AALAPI_LOG("%d", backlight_value);
-		mt_leds_brightness_set("lcd-backlight", backlight_value);
+		/*
+		 * Do not overwrite hardware PWM with delayed FinalBacklight from AALMain;
+		 * disp_aal_notify_backlight_changed() already drives PWM directly.
+		 */
+		AALAPI_LOG("aal FinalBacklight=%d notified=%d",
+			backlight_value, atomic_read(&g_aal_backlight_notified));
 	}
 	AALFLOW_LOG("delay refresh: %d", g_aal_param.refreshLatency);
 	if (g_aal_param.refreshLatency == 33)
