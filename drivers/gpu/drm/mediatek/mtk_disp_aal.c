@@ -498,18 +498,25 @@ int led_brightness_changed_event(struct notifier_block *nb, unsigned long event,
 
 	switch (event) {
 	case 1:
+	{
+#ifdef CONFIG_LEDS_MTK_PWM
+		int src_bl = led_conf->target_brightness;
+#else
+		int src_bl = led_conf->cdev.brightness;
+#endif
 		trans_level = (
 			(((1 << led_conf->trans_bits) - 1)
-			* led_conf->cdev.brightness
+			* src_bl
 			+ ((led_conf->cdev.max_brightness) / 2))
 			/ (led_conf->cdev.max_brightness));
-		if (led_conf->cdev.brightness != 0 &&
+		if (src_bl != 0 &&
 			trans_level == 0)
 			trans_level = 1;
 
 		disp_aal_notify_backlight_changed(trans_level);
 		AALAPI_LOG("brightness changed: %d(%d)\n",
-			trans_level, led_conf->cdev.brightness);
+			trans_level, src_bl);
+	}
 		break;
 	case 2:
 		disp_aal_notify_backlight_changed(0);

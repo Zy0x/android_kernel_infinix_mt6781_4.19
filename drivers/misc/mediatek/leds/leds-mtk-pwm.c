@@ -203,12 +203,15 @@ int mt_leds_brightness_set(char *name, int level)
 	led_dat = container_of(leds_info->leds[index],
 		struct mtk_led_data, desp);
 	led_level_pwm_set(led_dat, level);
-	led_dat->conf.level = level;
 	if (level == 0) {
 		led_dat->brightness = 0;
 	} else if (led_dat->conf.cdev.brightness == 0) {
-		led_dat->brightness = level;
-		led_dat->conf.cdev.brightness = level;
+		int scaled = ((((1 << led_dat->conf.led_bits) - 1) * level +
+			       (((1 << led_dat->conf.trans_bits) - 1) / 2)) /
+			      ((1 << led_dat->conf.trans_bits) - 1));
+
+		led_dat->brightness = scaled;
+		led_dat->conf.cdev.brightness = scaled;
 	}
 
 	return 0;
@@ -245,6 +248,7 @@ static int led_level_set(struct led_classdev *led_cdev,
 		return 0;
 
 	led_dat->brightness = brightness;
+	led_dat->conf.target_brightness = brightness;
 
 	trans_level = (
 		(((1 << led_dat->conf.trans_bits) - 1) * brightness
