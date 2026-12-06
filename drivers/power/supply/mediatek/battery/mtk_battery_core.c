@@ -4458,13 +4458,15 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				gm.disableGM30, old_uisoc, diff.tv_sec);
 			gm.uisoc_oldtime = now_time;
 
-			battery_main.BAT_CAPACITY = gm.ui_soc;
+			battery_main.BAT_CAPACITY =
+				mtk_battery_is_ui_100_held(gm.ui_soc) ? 99 : gm.ui_soc;
 			battery_update(&battery_main);
 		} else {
 			bm_debug("[fg_res] FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d GM3:%d\n",
 				daemon_ui_soc, gm.ui_soc, gm.disableGM30);
 			/* ac_update(&ac_main); */
-			battery_main.BAT_CAPACITY = gm.ui_soc;
+			battery_main.BAT_CAPACITY =
+				mtk_battery_is_ui_100_held(gm.ui_soc) ? 99 : gm.ui_soc;
 			battery_update(&battery_main);
 		}
 	}
@@ -4607,16 +4609,28 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 			rtc_ui_soc = true_ui_soc;
 			gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
 		} else if (vbat_boot > 3200 && vbat_boot < 4250) {
-			/* Cold-boot OCV table lookup: heal ANY >=15% stale RTC/NVRAM contradiction */
+			/* Guarded OCV self-heal (R1.164):
+			 * Never overwrite fresh warm/short-reboot RTC_UI_SOC (shutdown_time <= 300s)
+			 * on steep boot-load sag (18%->1%) or post-charge polarization (80%->95%).
+			 * Only heal corrupt/impossible RTC or >=25% contradiction after true cold-off.
+			 */
 			struct FUELGAUGE_PROFILE_STRUCT *p = fg_table_cust_data.fg_profile[1].fg_profile;
 			int sz = fg_table_cust_data.fg_profile[1].size;
 			int ibat_boot_ma = battery_get_bat_current() / 10;
-			int sag_mv = (ibat_boot_ma < -100) ? ((-ibat_boot_ma * 100) / 1000) : 0;
-			int chg_rise_mv = (ibat_boot_ma > 300) ? ((ibat_boot_ma * 60) / 1000) : 0;
-			int v_eff = vbat_boot + (sag_mv > 150 ? 150 : sag_mv) - (chg_rise_mv > 150 ? 150 : chg_rise_mv);
+			int sag_mv = (ibat_boot_ma < -100) ? ((-ibat_boot_ma * 150) / 1000) : 0;
+			int chg_rise_mv = (ibat_boot_ma > 300) ? ((ibat_boot_ma * 80) / 1000) : 0;
+			int v_eff = vbat_boot + (sag_mv > 220 ? 220 : sag_mv) - (chg_rise_mv > 220 ? 220 : chg_rise_mv);
 			int v01 = v_eff * 10;
 			int true_ui_soc = 50;
+			int rtc_invalid = 0;
+			bool cold_stale_boot;
 			int k;
+
+			gauge_dev_is_rtc_invalid(gm.gdev, &rtc_invalid);
+			cold_stale_boot = (rtc_invalid != 0 ||
+					   gm.pl_shutdown_time > 300 ||
+					   gm.pl_shutdown_time < 0 ||
+					   rtc_ui_soc < 1 || rtc_ui_soc > 100);
 
 			if (sz >= 2 && sz <= 100 && p[sz - 1].mah > 0) {
 				true_ui_soc = 1;
@@ -4631,10 +4645,13 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 				true_ui_soc = 100;
 			if (true_ui_soc < 1)
 				true_ui_soc = 1;
-			if ((rtc_ui_soc >= 85 && vbat_boot < 4180) ||
-			    abs(rtc_ui_soc - true_ui_soc) >= 15) {
-				bm_err("[fr] Self-healing boot stale RTC_UI_SOC %d -> %d (vbat=%dmV veff=%dmV ibat=%dmA)\n",
-					rtc_ui_soc, true_ui_soc, vbat_boot, v_eff, ibat_boot_ma);
+			if ((rtc_ui_soc < 1 || rtc_ui_soc > 100) ||
+			    (rtc_ui_soc >= 85 && vbat_boot < 4100) ||
+			    (rtc_ui_soc <= 2 && vbat_boot >= 3900) ||
+			    (cold_stale_boot && abs(rtc_ui_soc - true_ui_soc) >= 25)) {
+				bm_err("[fr] Self-healing boot stale RTC_UI_SOC %d -> %d (vbat=%dmV veff=%dmV ibat=%dmA shut=%ds inv=%d)\n",
+					rtc_ui_soc, true_ui_soc, vbat_boot, v_eff, ibat_boot_ma,
+					gm.pl_shutdown_time, rtc_invalid);
 				rtc_ui_soc = true_ui_soc;
 				gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
 				gm.fg_cust_data_healed_rtc = 1;
@@ -4661,6 +4678,8 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 
 			rtc_ui_soc = 0;
 		}
+		if (rtc_ui_soc >= 100 && mtk_battery_is_ui_100_held(rtc_ui_soc))
+			rtc_ui_soc = 99;
 
 		gauge_dev_set_rtc_ui_soc(gm.gdev, rtc_ui_soc);
 		bm_debug(
@@ -4711,8 +4730,8 @@ void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg)
 			bm_err("[fr] Bypassing stale NVRAM old_data.ui_soc after RTC self-heal\n");
 			gm.fg_cust_data_healed_rtc = 0;
 		}
-
-		gauge_dev_get_info(gm.gdev, GAUGE_IS_NVRAM_FAIL_MODE, &flag);
+		if (!flag)
+			gauge_dev_get_info(gm.gdev, GAUGE_IS_NVRAM_FAIL_MODE, &flag);
 		ret_msg->fgd_data_len += sizeof(flag);
 		memcpy(ret_msg->fgd_data, &flag, sizeof(flag));
 		bm_err(

@@ -601,12 +601,15 @@ extern int charger_get_ichg(void);
 extern bool IS_STD_BATTERY;
 #define BATTERY_HEALTH_HOT_TEMP 48
 static bool g_ui_100_latched;
+static bool g_ui_99_hold_unplugged;
 
-static bool mtk_battery_is_ui_100_held(int raw_uisoc)
+bool mtk_battery_is_ui_100_held(int raw_uisoc)
 {
-	return (raw_uisoc >= 100 &&
-		mt_get_charger_type() != CHARGER_UNKNOWN &&
-		battery_main.BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
+	if (raw_uisoc < 100)
+		return false;
+	if (mt_get_charger_type() == CHARGER_UNKNOWN)
+		return READ_ONCE(g_ui_99_hold_unplugged);
+	return (battery_main.BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
 		!lynx_is_full_bypass_active() &&
 		!READ_ONCE(g_ui_100_latched));
 }
@@ -681,39 +684,57 @@ static int battery_get_property(struct power_supply *psy,
 		} else if (mt_get_charger_type() != CHARGER_UNKNOWN &&
 			   lynx_is_full_bypass_active() &&
 			   gm.ui_soc >= 90 && battery_get_bat_voltage() >= 4350) {
+			WRITE_ONCE(g_ui_99_hold_unplugged, false);
 			gm.ui_soc = 100;
 			data->BAT_CAPACITY = 100;
 			val->intval = 100;
 		} else {
 			{
 				val->intval = battery_get_soc();
-				if (mt_get_charger_type() == CHARGER_UNKNOWN || val->intval < 99)
+				if (val->intval < 99) {
 					WRITE_ONCE(g_ui_100_latched, false);
+					WRITE_ONCE(g_ui_99_hold_unplugged, false);
+				} else if (mt_get_charger_type() == CHARGER_UNKNOWN) {
+					WRITE_ONCE(g_ui_100_latched, false);
+					if (val->intval <= 99)
+						WRITE_ONCE(g_ui_99_hold_unplugged, false);
+					else if (READ_ONCE(g_ui_99_hold_unplugged))
+						val->intval = 99;
+				}
 
-				/* True 100% Gemuk Gate + Zero-Flicker Latch (R1.156 aligned with kernel_autocut):
-				 * Latch 100% once true OCV/VBAT saturation arrives (<=320mA @ >=4450mV
-				 * or <=290mA @ >=4446mV) while guarding against <=380mA CV noise.
+				/* True 100% Gemuk Gate + Zero-Flicker Latch (R1.156 + R1.164 unplug hold):
+				 * Never let unplugging at 99% jump to 100% if true CV saturation
+				 * or EOC has not yet been reached.
 				 */
 				if (val->intval >= 100 &&
-				    mt_get_charger_type() != CHARGER_UNKNOWN &&
-				    data->BAT_STATUS != POWER_SUPPLY_STATUS_FULL &&
-				    !lynx_is_full_bypass_active()) {
-					int sat_vbat = battery_get_bat_voltage();
-					int sat_ibat_ma = battery_get_bat_current() / 10;
-					int sat_ocv_mv = sat_vbat -
-						(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
+				    mt_get_charger_type() != CHARGER_UNKNOWN) {
+					if (data->BAT_STATUS == POWER_SUPPLY_STATUS_FULL ||
+					    lynx_is_full_bypass_active()) {
+						WRITE_ONCE(g_ui_99_hold_unplugged, false);
+					} else {
+						int sat_vbat = battery_get_bat_voltage();
+						int sat_ibat_ma = battery_get_bat_current() / 10;
+						int sat_ocv_mv = sat_vbat -
+							(sat_ibat_ma > 0 ? (sat_ibat_ma * 80) / 1000 : 0);
 
-					if (!READ_ONCE(g_ui_100_latched)) {
-						if (sat_vbat >= 4446 &&
-						    (sat_ibat_ma <= 290 ||
-						     (sat_vbat >= 4450 && sat_ibat_ma <= 320 &&
-						      sat_ocv_mv >= 4434)))
-							WRITE_ONCE(g_ui_100_latched, true);
-						else
+						if (!READ_ONCE(g_ui_100_latched)) {
+							if (sat_vbat >= 4446 &&
+							    (sat_ibat_ma <= 290 ||
+							     (sat_vbat >= 4450 && sat_ibat_ma <= 320 &&
+							      sat_ocv_mv >= 4434))) {
+								WRITE_ONCE(g_ui_100_latched, true);
+								WRITE_ONCE(g_ui_99_hold_unplugged, false);
+							} else {
+								WRITE_ONCE(g_ui_99_hold_unplugged, true);
+								val->intval = 99;
+							}
+						} else if (sat_vbat < 4435 || sat_ibat_ma > 380) {
+							WRITE_ONCE(g_ui_100_latched, false);
+							WRITE_ONCE(g_ui_99_hold_unplugged, true);
 							val->intval = 99;
-					} else if (sat_vbat < 4435 || sat_ibat_ma > 380) {
-						WRITE_ONCE(g_ui_100_latched, false);
-						val->intval = 99;
+						} else {
+							WRITE_ONCE(g_ui_99_hold_unplugged, false);
+						}
 					}
 				}
 			}
@@ -4441,6 +4462,7 @@ static int battery_callback(
 	switch (event) {
 	case CHARGER_NOTIFY_EOC:
 		{
+			WRITE_ONCE(g_ui_99_hold_unplugged, false);
 			notify_fg_chr_full();
 			if (lynx_is_full_bypass_active()) {
 				gm.ui_soc = 100;
