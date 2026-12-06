@@ -1118,6 +1118,15 @@ int charger_dev_event(struct notifier_block *nb, unsigned long event, void *v)
 
 	switch (event) {
 	case CHARGER_DEV_NOTIFY_EOC:
+		if (info->pe5.online ||
+		    (g_lynx_hyper_charge &&
+		     info->chr_type == STANDARD_CHARGER &&
+		     battery_get_uisoc() < 98)) {
+			chr_err("%s: ignore spurious EOC (pe5=%d uisoc=%d)\n",
+				__func__, info->pe5.online,
+				battery_get_uisoc());
+			break;
+		}
 		charger_manager_notifier(info, CHARGER_NOTIFY_EOC);
 		pr_info("%s: end of charge\n", __func__);
 		break;

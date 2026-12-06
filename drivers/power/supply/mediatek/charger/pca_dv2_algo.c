@@ -833,24 +833,39 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.152 30mOhm Proportional +65mV Anti-VBUSHIGHERR IR Compensation:
-		 * Holds full +65mV vclamp (vbat_cv = 4535mV) for IBAT >= 2.17A (0-86%),
-		 * then tapers smoothly (4530mV @ 2.0A / 90%, 4515mV @ 1.5A, 4505mV @ 1.2A,
-		 * 4490mV @ 0.8A) to preserve extra headroom against rt9759_vbushigherr
-		 * during 90% CV step-down while keeping 60-99% DV2 fast-charge intact.
+		 * R1.165 Anti-Choke 50mOhm & IBAT/SOC-Guarded vbat_ircmp (Target <65m Full):
+		 * Eliminates cool-cell (32-40C) 70-92% CV choke spiral and the abrupt 550mA
+		 * vclamp->0 cliff while bounding low-IBAT floors so a lagging ui_soc can
+		 * never overcharge a nearly-saturated cell.
 		 */
 		int bat_t = battery_get_bat_temperature();
-		u32 eff_rbat = max_t(u32, data->r_bat, 30U);
+		int uisoc = battery_get_uisoc();
+		u32 eff_rbat = max_t(u32, data->r_bat, (uisoc < 97) ? 50U : 35U);
 		u32 vclamp = 0U;
+		u32 floor_ircmp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 55 && ibat >= 550)
+		if (bat_t < 55 && ibat >= 200)
 			vclamp = 65U;
-		else if (bat_t < 56 && ibat >= 550)
+		else if (bat_t < 56 && ibat >= 200)
 			vclamp = 50U;
 
+		if (bat_t < 54 && ibat >= 200) {
+			if (uisoc < 90 && ibat >= 450)
+				floor_ircmp = (ibat >= 800) ? 65U : 50U;
+			else if (uisoc < 94 && ibat >= 450)
+				floor_ircmp = (ibat >= 700) ? 55U : 40U;
+			else if (uisoc < 97 && ibat >= 400)
+				floor_ircmp = 35U;
+			else if (uisoc < 99)
+				floor_ircmp = 20U;
+			else
+				floor_ircmp = 10U;
+		}
+
 		desc->ircmp_vclamp = vclamp;
-		raw_ircmp = min(vclamp, div1000((u32)max(ibat, 0) * eff_rbat));
+		raw_ircmp = max_t(u32, floor_ircmp, div1000((u32)max(ibat, 0) * eff_rbat));
+		raw_ircmp = min_t(u32, vclamp, raw_ircmp);
 		quant = (raw_ircmp / 5U) * 5U;
 		if (vclamp == 0U)
 			data->vbat_ircmp = 0;
@@ -2977,13 +2992,16 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 	}
 	{
 		static u8 dv2_term_cnt;
+		static u8 abnormal_ita_cnt;
 		u32 eff_term = (g_lynx_hyper_charge &&
 				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
 			       min_t(u32, data->idvchg_term, 320U) :
 			       data->idvchg_term;
 
-		if (!data->is_dvchg_en[DV2_DVCHG_MASTER])
+		if (!data->is_dvchg_en[DV2_DVCHG_MASTER]) {
 			dv2_term_cnt = 0;
+			abnormal_ita_cnt = 0;
+		}
 
 		if (data->ita_measure <= eff_term) {
 			if (data->is_dvchg_en[DV2_DVCHG_SLAVE]) {
@@ -2997,11 +3015,19 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 				goto cc_cv;
 			}
 			if (g_lynx_hyper_charge && data->ita_setting > eff_term + 300U) {
+				dv2_term_cnt = 0;
+				if (++abnormal_ita_cnt < 3) {
+					PCA_INFO("debounce ita drop (%u/3 set=%d meas=%d)\n",
+						 abnormal_ita_cnt, data->ita_setting,
+						 data->ita_measure);
+					goto cc_cv;
+				}
 				PCA_INFO("abnormal ita drop (set=%d meas=%d), stop without cv_finished\n",
 					 data->ita_setting, data->ita_measure);
-				dv2_term_cnt = 0;
+				abnormal_ita_cnt = 0;
 				goto out;
 			}
+			abnormal_ita_cnt = 0;
 			if (++dv2_term_cnt < 2) {
 				PCA_INFO("confirm dv2 term (%u/2), ita_meas=%d\n",
 					 dv2_term_cnt, data->ita_measure);
@@ -3013,6 +3039,7 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 			goto out;
 		} else {
 			dv2_term_cnt = 0;
+			abnormal_ita_cnt = 0;
 		}
 cc_cv:
 		idvchg_lmt = __dv2_get_idvchg_lmt(info);

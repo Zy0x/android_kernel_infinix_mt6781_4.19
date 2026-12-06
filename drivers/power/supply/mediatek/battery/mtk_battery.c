@@ -4882,14 +4882,9 @@ static const struct file_operations adc_cali_fops = {
 
 static ssize_t show_StopCharging_Test(struct device *dev,struct device_attribute *attr, char *buf)
 {
-	if (gm.pbat_consumer != NULL){
-//		charger_manager_enable_charging_new(gm.pbat_consumer,1);
-		charger_manager_enable_charging(gm.pbat_consumer,0, 0);
-		charger_manager_enable_charging(gm.pbat_consumer,1, 0);
-//		battery_capacity_limit = true;
-	}
-	bm_err("wt--show_StopCharging_Test\n");
-	return sprintf(buf, "chr=0\n");
+	bool active = (battery_main.BAT_STATUS == POWER_SUPPLY_STATUS_CHARGING);
+
+	return sprintf(buf, "chr=%d\n", active ? 1 : 0);
 }
 
 static ssize_t store_StopCharging_Test(struct device *dev,struct device_attribute *attr, const char *buf, size_t size)

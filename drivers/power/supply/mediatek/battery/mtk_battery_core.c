@@ -2402,7 +2402,7 @@ void fg_sw_bat_cycle_accu(void)
 	diff_car = fg_coulomb - gm.bat_cycle_car;
 
 	if (diff_car > 0) {
-		bm_err("[%s]ERROR!drop diff_car\n", __func__);
+		bm_debug("[%s]ERROR!drop diff_car\n", __func__);
 		gm.bat_cycle_car = fg_coulomb;
 	} else {
 		gm.bat_cycle_ncar = gm.bat_cycle_ncar + abs(diff_car);
