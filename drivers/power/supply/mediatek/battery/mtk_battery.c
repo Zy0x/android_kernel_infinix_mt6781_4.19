@@ -719,9 +719,9 @@ static int battery_get_property(struct power_supply *psy,
 
 						if (!READ_ONCE(g_ui_100_latched)) {
 							if (sat_vbat >= 4446 &&
-							    (sat_ibat_ma <= 290 ||
-							     (sat_vbat >= 4450 && sat_ibat_ma <= 320 &&
-							      sat_ocv_mv >= 4434))) {
+							    (sat_ibat_ma <= 275 ||
+							     (sat_vbat >= 4450 && sat_ibat_ma <= 285 &&
+							      sat_ocv_mv >= 4436))) {
 								WRITE_ONCE(g_ui_100_latched, true);
 								WRITE_ONCE(g_ui_99_hold_unplugged, false);
 							} else {

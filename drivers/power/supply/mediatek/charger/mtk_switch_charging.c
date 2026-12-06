@@ -594,7 +594,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4410 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4480000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 310 || ocv_est_mv >= 4441)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 380 || ocv_est_mv >= 4445)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4460000;
 						cv_step_cnt = 0;
@@ -606,7 +606,7 @@ static void swchg_select_cv(struct charger_manager *info)
 				if ((vbat_mv < 4405 && ibat_ma > 700) || load_sag) {
 					ir_cv_uv = 4470000;
 					cv_step_cnt = 0;
-				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 275 || ocv_est_mv >= 4442)) {
+				} else if (at_cv_roof && ibat_ma > 0 && (ibat_ma <= 345 || ocv_est_mv >= 4438)) {
 					if (++cv_step_cnt >= 2) {
 						ir_cv_uv = 4450000;
 						cv_step_cnt = 0;

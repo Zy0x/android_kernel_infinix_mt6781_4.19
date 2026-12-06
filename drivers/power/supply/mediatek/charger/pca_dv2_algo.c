@@ -833,34 +833,41 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.165 Anti-Choke 50mOhm & IBAT/SOC-Guarded vbat_ircmp (Target <65m Full):
-		 * Eliminates cool-cell (32-40C) 70-92% CV choke spiral and the abrupt 550mA
-		 * vclamp->0 cliff while bounding low-IBAT floors so a lagging ui_soc can
-		 * never overcharge a nearly-saturated cell.
+		 * R1.165/R1.167 Smooth 50->42->35mOhm & Cool-Cell 75mV vbat_ircmp:
+		 * Eliminates 96->97% -562mA cliff, adds +10mV cool (<44C) headroom below 94%,
+		 * and keeps vbat_adc_lmt >= 4545mV OVP guard intact.
 		 */
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
-		u32 eff_rbat = max_t(u32, data->r_bat, (uisoc < 97) ? 50U : 35U);
+		u32 eff_rbat = max_t(u32, data->r_bat,
+				     (uisoc < 98) ? 50U :
+				     ((uisoc == 98) ? 42U : 35U));
 		u32 vclamp = 0U;
 		u32 floor_ircmp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 55 && ibat >= 200)
+		if (bat_t < 44 && uisoc < 94 && ibat >= 1200)
+			vclamp = 75U;
+		else if (bat_t < 55 && ibat >= 200)
 			vclamp = 65U;
 		else if (bat_t < 56 && ibat >= 200)
 			vclamp = 50U;
 
 		if (bat_t < 54 && ibat >= 200) {
 			if (uisoc < 90 && ibat >= 450)
-				floor_ircmp = (ibat >= 800) ? 65U : 50U;
+				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 75U :
+					      ((ibat >= 800) ? 65U : 50U);
 			else if (uisoc < 94 && ibat >= 450)
-				floor_ircmp = (ibat >= 700) ? 55U : 40U;
+				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 70U :
+					      ((ibat >= 700) ? 55U : 40U);
 			else if (uisoc < 97 && ibat >= 400)
+				floor_ircmp = 45U;
+			else if (uisoc == 97 && ibat >= 400)
 				floor_ircmp = 35U;
-			else if (uisoc < 99)
-				floor_ircmp = 20U;
+			else if (uisoc == 98 && ibat >= 350)
+				floor_ircmp = 25U;
 			else
-				floor_ircmp = 10U;
+				floor_ircmp = 15U;
 		}
 
 		desc->ircmp_vclamp = vclamp;
