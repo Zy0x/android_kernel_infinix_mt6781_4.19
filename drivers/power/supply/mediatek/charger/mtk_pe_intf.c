@@ -265,8 +265,8 @@ static int pe_detect_ta(struct charger_manager *pinfo)
 	pe_enable_vbus_ovp(pinfo, true);
 
 	/* Set MIVR for vbus 5V */
-	pe_set_mivr(pinfo, (battery_get_bat_voltage() < 4000) ?
-		4200000 : min_t(u32, pinfo->data.min_charger_voltage, 4400000));
+	pe_set_mivr(pinfo, (battery_get_bat_voltage() < 4100) ?
+		4200000 : 4300000);
 
 _err:
 	chr_err("%s: failed, is_connect = %d\n",

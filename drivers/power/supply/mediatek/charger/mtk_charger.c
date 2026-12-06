@@ -2223,7 +2223,15 @@ static void check_dynamic_mivr(struct charger_manager *info)
 			if (info->chr_type == HVDCP_CHARGER && vbus > 8000){
 				charger_dev_set_mivr(info->chg1_dev,8600000);			
 			}else{
-				if (vbat <
+				if (g_lynx_hyper_charge &&
+				    info->chr_type == STANDARD_CHARGER) {
+					if (vbat < 4100)
+						charger_dev_set_mivr(info->chg1_dev, 4200000);
+					else if (vbat < 4250)
+						charger_dev_set_mivr(info->chg1_dev, 4300000);
+					else
+						charger_dev_set_mivr(info->chg1_dev, 4400000);
+				} else if (vbat <
 					info->data.min_charger_voltage_2 / 1000 - 200)
 					charger_dev_set_mivr(info->chg1_dev,
 						info->data.min_charger_voltage_2);
