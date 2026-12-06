@@ -232,6 +232,7 @@ struct rt9471_chip {
 	bool enter_shipping_mode;
 	struct completion aicc_done;
 	struct completion pe_done;
+	atomic_t pe_active;
 	bool is_primary;
 	bool hz_users[RT9471_HZU_MAX];
 };
@@ -2404,6 +2405,8 @@ static int rt9471_enable_charging(struct charger_device *chg_dev, bool en)
 	int ret = 0;
 	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
 
+	if (atomic_read(&chip->pe_active))
+		return 0;
 	if (lynx_is_bypass_effective())
 		en = false;
 
@@ -2448,6 +2451,8 @@ static int rt9471_set_mivr(struct charger_device *chg_dev, u32 uV)
 {
 	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
 
+	if (atomic_read(&chip->pe_active))
+		return 0;
 	return __rt9471_set_mivr(chip, uV);
 }
 
@@ -2470,6 +2475,8 @@ static int rt9471_set_aicr(struct charger_device *chg_dev, u32 uA)
 {
 	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
 
+	if (atomic_read(&chip->pe_active))
+		return 0;
 	return __rt9471_set_aicr(chip, uA);
 }
 
@@ -2505,6 +2512,8 @@ static int rt9471_set_ichg(struct charger_device *chg_dev, u32 uA)
 {
 	struct rt9471_chip *chip = dev_get_drvdata(&chg_dev->dev);
 
+	if (atomic_read(&chip->pe_active))
+		return 0;
 	return __rt9471_set_ichg(chip, uA);
 }
 
@@ -2707,6 +2716,8 @@ static int rt9471_run_aicc(struct charger_device *chg_dev, u32 *uA)
 	bool chg_mivr = false;
 	u32 aicr = 0, aicc = 0;
 
+	if (atomic_read(&chip->pe_active))
+		return 0;
 	dev_info(chip->dev, "%s chip_rev = %d\n", __func__, chip->chip_rev);
 	if (chip->chip_rev < 4)
 		return -ENOTSUPP;
@@ -2775,24 +2786,25 @@ static int rt9471_enable_pump_express(struct rt9471_chip *chip, bool pe20)
 	struct rt9471_desc *desc = chip->desc;
 
 	dev_info(chip->dev, "%s pe20 = %d\n", __func__, pe20);
+	atomic_set(&chip->pe_active, 1);
 
 	ret = (pe20 ? rt9471_set_bit : rt9471_clr_bit)
 		(chip, RT9471_REG_PUMPEXP, RT9471_PE_SEL_MASK);
 	if (ret < 0)
-		return ret;
+		goto out_pe_clear;
 	/* Set MIVR/AICR/ICHG/CHG_EN */
 	ret = __rt9471_set_mivr(chip, desc->mivr);
 	if (ret < 0)
-		return ret;
+		goto out_pe_clear;
 	ret = __rt9471_set_aicr(chip, desc->aicr);
 	if (ret < 0)
-		return ret;
+		goto out_pe_clear;
 	ret = __rt9471_set_ichg(chip, desc->ichg);
 	if (ret < 0)
-		return ret;
+		goto out_pe_clear;
 	ret = __rt9471_enable_chg(chip, true);
 	if (ret < 0)
-		return ret;
+		goto out_pe_clear;
 
 	disable_irq(chip->irq);
 
@@ -2825,6 +2837,8 @@ static int rt9471_enable_pump_express(struct rt9471_chip *chip, bool pe20)
 	ret = 0;
 out:
 	rt9471_clr_bit(chip, RT9471_REG_PUMPEXP, RT9471_PE_EN_MASK);
+out_pe_clear:
+	atomic_set(&chip->pe_active, 0);
 	return ret;
 }
 
@@ -2880,6 +2894,7 @@ static int rt9471_reset_ta(struct charger_device *chg_dev)
 	dev_info(chip->dev, "%s chip_rev = %d\n", __func__, chip->chip_rev);
 	if (chip->chip_rev < 4)
 		return -ENOTSUPP;
+	atomic_set(&chip->pe_active, 1);
 
 	if (desc->auto_aicr) {
 		ret = __rt9471_enable_autoaicr(chip, false);
@@ -2902,6 +2917,7 @@ out_restore_aicr:
 out:
 	if (desc->auto_aicr)
 		__rt9471_enable_autoaicr(chip, true);
+	atomic_set(&chip->pe_active, 0);
 	return ret;
 }
 
@@ -3182,6 +3198,7 @@ static int rt9471_probe(struct i2c_client *client,
 	chip->enter_shipping_mode = false;
 	init_completion(&chip->aicc_done);
 	init_completion(&chip->pe_done);
+	atomic_set(&chip->pe_active, 0);
 	chip->is_primary = false;
 
 	if (!rt9471_check_devinfo(chip)) {

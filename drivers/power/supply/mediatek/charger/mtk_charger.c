@@ -1804,6 +1804,7 @@ void mtk_charger_int_handler(void)
 }
 
 static int lynx_hv_catch_ticks;
+static u8 lynx_pe_retry_left;
 
 static int mtk_charger_plug_in(struct charger_manager *info,
 				enum charger_type chr_type)
@@ -1828,8 +1829,10 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 			info->chg1_consumer, MAIN_CHARGER, false);
 	charger_dev_set_input_current(info->chg1_dev,500000);
 	charger_dev_plug_in(info->chg1_dev);
-	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge)
+	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge) {
 		lynx_hv_catch_ticks = 40;
+		lynx_pe_retry_left = 1;
+	}
 	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge &&
 	    !lynx_is_bypass_effective()) {
 		struct list_head *pos = NULL;
@@ -1930,6 +1933,7 @@ static int mtk_charger_plug_out(struct charger_manager *info)
 
 	chr_err("%s\n", __func__);
 	lynx_hv_catch_ticks = 0;
+	lynx_pe_retry_left = 0;
 	if (info->data.max_charger_voltage > 6500000)
 		info->data.max_charger_voltage = 6500000;
 	info->chr_type = CHARGER_UNKNOWN;
@@ -2025,6 +2029,7 @@ static bool mtk_chg_check_vbus(struct charger_manager *info)
 
 				info->data.max_charger_voltage = 13200000;
 				lynx_hv_catch_ticks = 0;
+				lynx_pe_retry_left = 0;
 				info->chg1_data.input_current_limit = hv_aicr;
 				charger_dev_set_input_current(info->chg1_dev, hv_aicr);
 				charger_dev_set_mivr(info->chg1_dev, 5400000);
@@ -2039,6 +2044,18 @@ static bool mtk_chg_check_vbus(struct charger_manager *info)
 	}
 		chr_err("%s: vbus(%d mV),max_charger_voltage(%d mV)\n", __func__, vchr / 1000,
 			info->data.max_charger_voltage / 1000);
+	if (lynx_pe_retry_left > 0 && lynx_hv_catch_ticks > 0 &&
+	    lynx_hv_catch_ticks <= 28 && g_lynx_hyper_charge &&
+	    info->enable_hv_charging && info->chr_type == STANDARD_CHARGER &&
+	    !dcp_get_ta_status() && !mtk_pe_get_is_connect(info) &&
+	    !mtk_pe20_get_is_connect(info) && !info->pe.to_check_chr_type &&
+	    !info->pe2.to_check_chr_type && vchr > 0 && vchr < 4430000) {
+		lynx_pe_retry_left = 0;
+		info->pe2.to_check_chr_type = true;
+		info->pe.to_check_chr_type = true;
+		chr_err("%s: retry PE+ check on 5V sag (%d mV)\n",
+			__func__, vchr / 1000);
+	}
 	return true;
 }
 
