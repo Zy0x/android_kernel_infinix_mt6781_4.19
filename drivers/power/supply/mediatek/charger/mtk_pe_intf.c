@@ -265,7 +265,7 @@ static int pe_detect_ta(struct charger_manager *pinfo)
 	pe_enable_vbus_ovp(pinfo, true);
 
 	/* Set MIVR for vbus 5V */
-	pe_set_mivr(pinfo, (battery_get_bat_voltage() < 4100) ?
+	pe_set_mivr(pinfo, (battery_get_bat_voltage() < 4200) ?
 		4200000 : 4300000);
 
 _err:

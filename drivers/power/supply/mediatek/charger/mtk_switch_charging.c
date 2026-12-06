@@ -126,6 +126,7 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	struct switch_charging_alg_data *swchgalg = info->algorithm_data;
 	u32 ichg1_min = 0, aicr1_min = 0;
 	int ret = 0;
+	static unsigned long lynx_aicl_reprobe_jiffies;
 
 	struct device *dev = NULL;
 	struct device_node *boot_node = NULL;
@@ -176,6 +177,19 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	/* AICL */
 	if (!mtk_pe20_get_is_connect(info) && !mtk_pe_get_is_connect(info) &&
 	    !mtk_is_TA_support_pd_pps(info) && !mtk_pdc_check_charger(info)) {
+		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER) {
+			if (pdata->input_current_limit_by_aicl == -1) {
+				lynx_aicl_reprobe_jiffies = jiffies + msecs_to_jiffies(15000);
+			} else if (pdata->input_current_limit_by_aicl < 3000000 &&
+				   battery_get_vbus() >= 4500 &&
+				   time_after(jiffies, lynx_aicl_reprobe_jiffies)) {
+				chr_err("lynx: reprobe aicl from %d mA (vbus=%d mV)\n",
+					pdata->input_current_limit_by_aicl / 1000,
+					battery_get_vbus());
+				pdata->input_current_limit_by_aicl = -1;
+				lynx_aicl_reprobe_jiffies = jiffies + msecs_to_jiffies(15000);
+			}
+		}
 		charger_dev_run_aicl(info->chg1_dev,
 				&pdata->input_current_limit_by_aicl);
 		if (info->enable_dynamic_mivr &&
@@ -205,7 +219,8 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	if (info->usb_unlimited) {
 		if (pdata->input_current_limit_by_aicl != -1) {
 			if (pdata->input_current_limit_by_aicl < 2000000 &&
-			    (info->chr_type == STANDARD_CHARGER || info->chr_type == CHARGING_HOST))
+			    (info->chr_type == STANDARD_CHARGER || info->chr_type == CHARGING_HOST) &&
+			    !(g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER))
 				pdata->input_current_limit_by_aicl = 2000000;
 			pdata->input_current_limit =
 				pdata->input_current_limit_by_aicl;
@@ -364,20 +379,20 @@ hyper_check:
 				       vbus_mv >= 7500;
 			u32 target_aicr;
 			u32 target_ichg = (bat_t >= 54) ? 2400000U : 3200000U;
-			/* Keep 11-12V HV at 1450mA (~16.3-17.1W, safely under Ugreen 12V/1.5A OCP)
-			 * and 9V HV at 1850mA; at 5V honor measured AICC (up to 3200mA on good cables).
+			/* Keep 11-12V HV at 1350mA (~15.1W, extra OCP margin for Ugreen C1)
+			 * and 9V HV at 1850mA; at 5V strictly honor measured AICC (no MIVR thrashing).
 			 */
 			if (hv_rail) {
 				if (vbus_mv >= 9500)
-					target_aicr = (bat_t >= 54) ? 1300000U : 1450000U;
+					target_aicr = (bat_t >= 54) ? 1250000U : 1350000U;
 				else
 					target_aicr = (bat_t >= 54) ? 1600000U : 1850000U;
 				pdata->input_current_limit = target_aicr;
 			} else {
 				target_aicr = (bat_t >= 54) ? 2400000U : 3200000U;
 				if (pdata->input_current_limit_by_aicl != -1) {
-					u32 aicl_safe = max_t(u32, (u32)pdata->input_current_limit_by_aicl, 2000000U);
-					target_aicr = min_t(u32, target_aicr, aicl_safe);
+					target_aicr = min_t(u32, target_aicr,
+							(u32)pdata->input_current_limit_by_aicl);
 				}
 				if (pdata->input_current_limit < target_aicr)
 					pdata->input_current_limit = target_aicr;

@@ -454,7 +454,7 @@ int mtk_pe20_plugout_reset(struct charger_manager *pinfo)
 		goto err;
 
 	/* Set MIVR for vbus 5V */
-	ret = pe20_set_mivr(pinfo, (battery_get_bat_voltage() < 4100) ?
+	ret = pe20_set_mivr(pinfo, (battery_get_bat_voltage() < 4200) ?
 		4200000 : 4300000); /* uV */
 	if (ret < 0)
 		goto err;

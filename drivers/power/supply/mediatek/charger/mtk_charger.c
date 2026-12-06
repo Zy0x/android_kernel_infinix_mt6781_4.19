@@ -1829,7 +1829,7 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 	charger_dev_set_input_current(info->chg1_dev,500000);
 	charger_dev_plug_in(info->chg1_dev);
 	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge)
-		lynx_hv_catch_ticks = 30;
+		lynx_hv_catch_ticks = 40;
 	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge &&
 	    !lynx_is_bypass_effective()) {
 		struct list_head *pos = NULL;
@@ -2021,7 +2021,7 @@ static bool mtk_chg_check_vbus(struct charger_manager *info)
 			    info->pe.ta_vchr_org > 5600000)
 				info->pe.ta_vchr_org = 5000000;
 			{
-				u32 hv_aicr = (vchr >= 9500000) ? 1450000U : 1850000U;
+				u32 hv_aicr = (vchr >= 9500000) ? 1350000U : 1850000U;
 
 				info->data.max_charger_voltage = 13200000;
 				lynx_hv_catch_ticks = 0;
@@ -2225,12 +2225,10 @@ static void check_dynamic_mivr(struct charger_manager *info)
 			}else{
 				if (g_lynx_hyper_charge &&
 				    info->chr_type == STANDARD_CHARGER) {
-					if (vbat < 4100)
+					if (vbat < 4200)
 						charger_dev_set_mivr(info->chg1_dev, 4200000);
-					else if (vbat < 4250)
-						charger_dev_set_mivr(info->chg1_dev, 4300000);
 					else
-						charger_dev_set_mivr(info->chg1_dev, 4400000);
+						charger_dev_set_mivr(info->chg1_dev, 4300000);
 				} else if (vbat <
 					info->data.min_charger_voltage_2 / 1000 - 200)
 					charger_dev_set_mivr(info->chg1_dev,
