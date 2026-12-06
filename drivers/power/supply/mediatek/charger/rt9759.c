@@ -844,9 +844,15 @@ static int rt9759_enable_chg(struct charger_device *chg_dev, bool en)
 				      RT9759_ADCEN_MASK);
 		if (ret < 0)
 			goto out_unlock;
+		/* Relax standby VACOVP to 13V when pump is idle so 11-12V PE+ buck does not spam IRQs */
+		rt9759_i2c_update_bits(chip, RT9759_REG_ACPROTECT,
+				       rt9759_vacovp_toreg(13000000), 0x07);
 		ret = rt9759_enable_wdt(chip, false);
 		goto out_unlock;
 	}
+	/* Restore strict DT VACOVP (11V) whenever 2:1 Direct Charge is enabled */
+	rt9759_i2c_update_bits(chip, RT9759_REG_ACPROTECT,
+			       rt9759_vacovp_toreg(chip->desc->vacovp), 0x07);
 	/* Enable ADC to check status before enable charging */
 	ret = rt9759_set_bits(chip, RT9759_REG_ADCCTRL, RT9759_ADCEN_MASK);
 	if (ret < 0)
@@ -1754,6 +1760,9 @@ static int __rt9759_init_chip(struct rt9759_chip *chip)
 			      ARRAY_SIZE(rt9759_dtprops_bool));
 	if (ret < 0)
 		return ret;
+	/* Standby VACOVP = 13V until DV2 Direct Charge enables RT9759 */
+	rt9759_i2c_update_bits(chip, RT9759_REG_ACPROTECT,
+			       rt9759_vacovp_toreg(13000000), 0x07);
 	chip->wdt_en = !chip->desc->wdt_dis;
 	return chip->wdt_en ? rt9759_enable_wdt(chip, false) : 0;
 }

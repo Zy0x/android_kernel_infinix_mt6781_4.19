@@ -454,7 +454,8 @@ int mtk_pe20_plugout_reset(struct charger_manager *pinfo)
 		goto err;
 
 	/* Set MIVR for vbus 5V */
-	ret = pe20_set_mivr(pinfo, pinfo->data.min_charger_voltage); /* uV */
+	ret = pe20_set_mivr(pinfo, (battery_get_bat_voltage() < 4000) ?
+		4200000 : min_t(u32, pinfo->data.min_charger_voltage, 4400000)); /* uV */
 	if (ret < 0)
 		goto err;
 
@@ -503,6 +504,7 @@ int mtk_pe20_check_charger(struct charger_manager *pinfo)
 	 */
 	if (!pe20->to_check_chr_type ||
 	    dcp_get_ta_status() ||
+	    mtk_pe_get_is_connect(pinfo) ||
 	    mt_get_charger_type() != STANDARD_CHARGER ||
 	    battery_get_soc() < pinfo->data.ta_start_battery_soc ||
 	    battery_get_soc() >= (g_lynx_hyper_charge ? 96 : pinfo->data.ta_stop_battery_soc))

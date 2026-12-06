@@ -100,6 +100,8 @@ static int pe_leave(struct charger_manager *pinfo, bool disable_charging)
 	if (ret < 0 || pe->is_connect)
 		goto _err;
 
+	pe_enable_vbus_ovp(pinfo, true);
+	pe_set_mivr(pinfo, min_t(u32, pinfo->data.min_charger_voltage, 4200000));
 	chr_info("%s: OK\n", __func__);
 	return ret;
 
@@ -133,7 +135,7 @@ static int pe_check_leave_status(struct charger_manager *pinfo)
 	ichg = pe_get_ibat();
 
 	/* Check SOC & Ichg */
-	if (pinfo->data.ta_stop_battery_soc < battery_get_soc() &&
+	if ((g_lynx_hyper_charge ? 96 : pinfo->data.ta_stop_battery_soc) < battery_get_soc() &&
 	    ichg > 0 && ichg < pinfo->data.pe_ichg_level_threshold) {
 		ret = pe_leave(pinfo, true);
 		if (ret < 0 || pe->is_connect)
@@ -196,6 +198,10 @@ static int pe_increase_ta_vchr(struct charger_manager *pinfo, u32 vchr_target)
 
 		__pe_increase_ta_vchr(pinfo);
 		vchr_after = pe_get_vbus();
+		if (vchr_after < 6500000 && retry_cnt >= 2) {
+			msleep(400);
+			vchr_after = pe_get_vbus();
+		}
 		ret = charger_dev_get_ibus(pinfo->chg1_dev, &ibus_after);
 		if (ret < 0)
 			chr_err("%s: get ibus fail\n", __func__);
@@ -257,7 +263,8 @@ static int pe_detect_ta(struct charger_manager *pinfo)
 	pe_enable_vbus_ovp(pinfo, true);
 
 	/* Set MIVR for vbus 5V */
-	pe_set_mivr(pinfo, pinfo->data.min_charger_voltage);
+	pe_set_mivr(pinfo, (battery_get_bat_voltage() < 4000) ?
+		4200000 : min_t(u32, pinfo->data.min_charger_voltage, 4400000));
 
 _err:
 	chr_err("%s: failed, is_connect = %d\n",
@@ -410,7 +417,7 @@ int mtk_pe_check_charger(struct charger_manager *pinfo)
 	    dcp_get_ta_status() ||
 	    mt_get_charger_type() != STANDARD_CHARGER ||
 	    pinfo->data.ta_start_battery_soc > battery_get_soc() ||
-	    pinfo->data.ta_stop_battery_soc <= battery_get_soc())
+	    (g_lynx_hyper_charge ? 96 : pinfo->data.ta_stop_battery_soc) <= battery_get_soc())
 		goto _err;
 
 	if (cancel_pe(pinfo))

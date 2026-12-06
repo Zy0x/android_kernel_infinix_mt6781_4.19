@@ -2002,6 +2002,23 @@ static bool mtk_chg_check_vbus(struct charger_manager *info)
 
 	vchr = battery_get_vbus() * 1000; /* uV */
 	if (vchr > info->data.max_charger_voltage) {
+		if (g_lynx_hyper_charge && info->enable_hv_charging &&
+		    info->chr_type == STANDARD_CHARGER && !dcp_get_ta_status() &&
+		    !mtk_pe20_get_is_connect(info) &&
+		    vchr >= 6800000 && vchr <= 12800000) {
+			info->pe.is_enabled = true;
+			info->pe.is_connect = true;
+			info->pe.to_check_chr_type = false;
+			info->pe.to_tune_ta_vchr = false;
+			if (info->pe.ta_vchr_org < 4000000 ||
+			    info->pe.ta_vchr_org > 5600000)
+				info->pe.ta_vchr_org = 5000000;
+			info->data.max_charger_voltage = 13200000;
+			charger_dev_set_mivr(info->chg1_dev, 5400000);
+			chr_err("%s: adopt late HV/PE+ vbus(%d mV), OVP=13200 mV\n",
+				__func__, vchr / 1000);
+			return true;
+		}
 		chr_err("%s: vbus(%d mV) > %d mV\n", __func__, vchr / 1000,
 			info->data.max_charger_voltage / 1000);
 		return false;

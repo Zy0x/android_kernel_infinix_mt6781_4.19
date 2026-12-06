@@ -178,7 +178,9 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	    !mtk_is_TA_support_pd_pps(info) && !mtk_pdc_check_charger(info)) {
 		charger_dev_run_aicl(info->chg1_dev,
 				&pdata->input_current_limit_by_aicl);
-		if (info->enable_dynamic_mivr) {
+		if (info->enable_dynamic_mivr &&
+		    !(g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
+		      battery_get_bat_temperature() < 54)) {
 			if (pdata->input_current_limit_by_aicl >
 				info->data.max_dmivr_charger_current)
 				pdata->input_current_limit_by_aicl =
@@ -356,12 +358,19 @@ hyper_check:
 		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
-			u32 target_aicr = (bat_t >= 54) ? 2400000U : 3200000U;
+			bool hv_rail = (mtk_pe_get_is_connect(info) ||
+					mtk_pe20_get_is_connect(info)) &&
+				       battery_get_vbus() >= 7500;
+			u32 target_aicr = hv_rail ?
+				((bat_t >= 54) ? 1800000U : 2200000U) :
+				((bat_t >= 54) ? 2400000U : 3200000U);
 			u32 target_ichg = (bat_t >= 54) ? 2400000U : 3200000U;
-			/* Keep AICR=3000mA (<54C) across 0%-100% so VSYS has full headroom during
-			 * screen-ON/active use while ICHG tapers gently in 4450mV hardware CV.
+			/* Keep AICR=3200mA at 5V (<54C) or 2200mA at 9-12V HV so RT9471 hits full
+			 * 3150mA buck output without starving VSYS or overloading cables.
 			 */
-			if (pdata->input_current_limit < target_aicr)
+			if (hv_rail)
+				pdata->input_current_limit = min_t(u32, pdata->input_current_limit, target_aicr);
+			else if (pdata->input_current_limit < target_aicr)
 				pdata->input_current_limit = target_aicr;
 			else if (bat_t >= 54 && pdata->input_current_limit > target_aicr)
 				pdata->input_current_limit = target_aicr;
