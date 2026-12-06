@@ -497,7 +497,7 @@ struct msdc_host {
 	u8 edge_force_mode; /* 0=auto, 1=force RISE, 2=force FALL after CRC err */
 	u8 active_ckgen_dly;
 	u8 last_tune_tap;
-	u8 hs_fall_edge; /* 0=RISE default, 1=FALL data edge for 25-48MHz SD_HS CRC recovery */
+	u8 hs_phase; /* 0..3: bit0=FALL edge, bit1=DATRRDLY=8 for 24-48MHz CRC recovery */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
 	struct delayed_work sd_therm_work;
@@ -1125,6 +1125,8 @@ static void msdc_set_ckgen_dly(struct msdc_host *host, u8 ckgen_dly, bool force)
 	udelay(20);
 }
 
+static inline void msdc_set_data_delay(struct msdc_host *host, u32 value);
+
 static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 {
 	struct mmc_host *mmc = host->mmc;
@@ -1245,7 +1247,7 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
 			msdc_set_ckgen_dly(host, 1, false);
 			if (host->mmc->actual_clock >= 20000000 &&
-			    host->hs_fall_edge)
+			    (host->hs_phase & 1))
 				hs_iocon |= MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL;
 		}
 		writel(hs_iocon, host->base + MSDC_IOCON);
@@ -1259,6 +1261,10 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 			writel(host->def_tune_para.pad_tune,
 			       host->base + tune_reg);
 		}
+		if (!(mmc->caps & MMC_CAP_NONREMOVABLE) &&
+		    host->mmc->actual_clock >= 20000000 &&
+		    (host->hs_phase & 2))
+			msdc_set_data_delay(host, 8);
 	} else {
 		writel(host->saved_tune_para.iocon, host->base + MSDC_IOCON);
 		writel(host->saved_tune_para.pad_cmd_tune,
@@ -1713,24 +1719,26 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 					} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
 						   host->mmc->actual_clock >= 20000000 &&
 						   host->mmc->actual_clock <= 52000000) {
-						/* 25-48MHz 3.3V SD_HS: self-heal DATA sampling edge immediately */
-						host->hs_fall_edge ^= 1;
-						if (host->hs_fall_edge)
+						/* 24-48MHz 3.3V SD_HS/DS: cycle 4-phase (edge x dat_dly) on CRC err */
+						host->hs_phase = (host->hs_phase + 1) & 3;
+						if (host->hs_phase & 1)
 							sdr_set_bits(host->base + MSDC_IOCON,
 								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 						else
 							sdr_clr_bits(host->base + MSDC_IOCON,
 								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+						msdc_set_data_delay(host, (host->hs_phase & 2) ? 8 : 0);
 					}
 				}
 				dev_warn_ratelimited(host->dev,
-					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u\n",
+					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u hs_phase=%u\n",
 					mrq->cmd->opcode, data->blocks,
 					(data->flags & MMC_DATA_WRITE) ? "W" : "R",
 					events, (int)data->error,
 					host->mmc->actual_clock,
 					readl(host->base + MSDC_IOCON),
-					host->edge_force_mode);
+					host->edge_force_mode,
+					host->hs_phase);
 			}
 		}
 
@@ -2208,7 +2216,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
 		host->edge_force_mode = 0;
-		host->hs_fall_edge = 0;
+		host->hs_phase = 0;
 		host->last_tune_sclk = 0;
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
 			msdc_set_ckgen_dly(host, 1, true);
@@ -2914,7 +2922,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 			 final_maxlen, chosen_ckgen);
 		return -EIO;
 	}
-	host->hs_fall_edge = 0;
+	host->hs_phase = 0;
 	return 0;
 }
 
@@ -3280,9 +3288,11 @@ static ssize_t sd_reprobe_show(struct device *dev,
 	struct msdc_host *host = mmc_priv(mmc);
 
 	return scnprintf(buf, PAGE_SIZE,
-			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d\n",
+			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d hs=%d hs_phase=%u\n",
 			 mmc->actual_clock, host->mclk, mmc->ios.timing, mmc->f_max,
-			 !!(mmc->caps & MMC_CAP_UHS_SDR104));
+			 !!(mmc->caps & MMC_CAP_UHS_SDR104),
+			 !!(mmc->caps & MMC_CAP_SD_HIGHSPEED),
+			 host->hs_phase);
 }
 
 static ssize_t sd_reprobe_store(struct device *dev,
@@ -3300,7 +3310,10 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	pm_runtime_get_sync(dev);
 	if (val == 1)
 		ret = mmc_sd_force_reprobe_max(mmc);
-	else if (val == 48 || val == 50) {
+	else if (val == 24 || val == 25) {
+		host->sd_hot_cnt = 0;
+		ret = mmc_sd_reprobe_at_hz(mmc, 25000000);
+	} else if (val == 48 || val == 50) {
 		host->sd_hot_cnt = 0;
 		ret = mmc_sd_force_hs_48mhz(mmc);
 	} else if (val >= 78 && val <= 200)
