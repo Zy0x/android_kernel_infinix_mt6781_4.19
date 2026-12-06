@@ -1544,8 +1544,12 @@ int mtk_drm_ioctl_aal_set_param(struct drm_device *dev, void *data,
 	atomic_set(&g_aal_allowPartial, g_aal_param.allowPartial);
 
 	if (atomic_read(&g_aal_backlight_notified) == 0) {
+		/*
+		 * Do not zero lcd-backlight PWM/cdev.brightness here: AALMain SET_PARAM can race
+		 * with LED_CORE_SUSPENDRESUME / set_brightness_work during fast fingerprint wake
+		 * before g_aal_backlight_notified updates, clobbering Lights HAL's pending wake level.
+		 */
 		backlight_value = 0;
-		mt_leds_brightness_set("lcd-backlight", 0);
 	} else {
 		/*
 		 * Do not overwrite hardware PWM with delayed FinalBacklight from AALMain;

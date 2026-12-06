@@ -164,7 +164,7 @@ static int led_level_pwm_set(struct mtk_led_data *led_dat,
 
 	brightness = min(brightness, led_dat->conf.max_level);
 	if (brightness == led_dat->conf.level &&
-	    (brightness != 0 || led_dat->hw_pwm_off)) {
+	    (brightness == 0 ? led_dat->hw_pwm_off : !led_dat->hw_pwm_off)) {
 		mutex_unlock(&leds_mutex);
 		return 0;
 	}
@@ -204,7 +204,9 @@ int mt_leds_brightness_set(char *name, int level)
 		struct mtk_led_data, desp);
 	led_level_pwm_set(led_dat, level);
 	led_dat->conf.level = level;
-	if (level == 0 || led_dat->conf.cdev.brightness == 0) {
+	if (level == 0) {
+		led_dat->brightness = 0;
+	} else if (led_dat->conf.cdev.brightness == 0) {
 		led_dat->brightness = level;
 		led_dat->conf.cdev.brightness = level;
 	}
@@ -239,7 +241,7 @@ static int led_level_set(struct led_classdev *led_cdev,
 		container_of(led_conf, struct mtk_led_data, conf);
 
 	if (led_dat->brightness == brightness &&
-	    (brightness != 0 || led_dat->hw_pwm_off))
+	    (brightness == 0 ? led_dat->hw_pwm_off : !led_dat->hw_pwm_off))
 		return 0;
 
 	led_dat->brightness = brightness;
@@ -250,7 +252,10 @@ static int led_level_set(struct led_classdev *led_cdev,
 		/ ((1 << led_dat->conf.led_bits) - 1));
 
 #ifdef CONFIG_LEDS_BRIGHTNESS_CHANGED
-	call_notifier(1, led_dat);
+	if (brightness == 0 && (led_cdev->flags & LED_SUSPENDED))
+		call_notifier(2, led_dat);
+	else
+		call_notifier(1, led_dat);
 #endif
 #ifndef CONFIG_MTK_AAL_SUPPORT
 	led_level_pwm_set(led_dat, trans_level);
