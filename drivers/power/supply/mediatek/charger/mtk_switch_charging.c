@@ -358,22 +358,32 @@ hyper_check:
 		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
+			int vbus_mv = battery_get_vbus();
 			bool hv_rail = (mtk_pe_get_is_connect(info) ||
 					mtk_pe20_get_is_connect(info)) &&
-				       battery_get_vbus() >= 7500;
-			u32 target_aicr = hv_rail ?
-				((bat_t >= 54) ? 1800000U : 2200000U) :
-				((bat_t >= 54) ? 2400000U : 3200000U);
+				       vbus_mv >= 7500;
+			u32 target_aicr;
 			u32 target_ichg = (bat_t >= 54) ? 2400000U : 3200000U;
-			/* Keep AICR=3200mA at 5V (<54C) or 2200mA at 9-12V HV so RT9471 hits full
-			 * 3150mA buck output without starving VSYS or overloading cables.
+			/* Keep 11-12V HV at 1450mA (~16.3-17.1W, safely under Ugreen 12V/1.5A OCP)
+			 * and 9V HV at 1850mA; at 5V honor measured AICC (up to 3200mA on good cables).
 			 */
-			if (hv_rail)
-				pdata->input_current_limit = min_t(u32, pdata->input_current_limit, target_aicr);
-			else if (pdata->input_current_limit < target_aicr)
+			if (hv_rail) {
+				if (vbus_mv >= 9500)
+					target_aicr = (bat_t >= 54) ? 1300000U : 1450000U;
+				else
+					target_aicr = (bat_t >= 54) ? 1600000U : 1850000U;
 				pdata->input_current_limit = target_aicr;
-			else if (bat_t >= 54 && pdata->input_current_limit > target_aicr)
-				pdata->input_current_limit = target_aicr;
+			} else {
+				target_aicr = (bat_t >= 54) ? 2400000U : 3200000U;
+				if (pdata->input_current_limit_by_aicl != -1) {
+					u32 aicl_safe = max_t(u32, (u32)pdata->input_current_limit_by_aicl, 2000000U);
+					target_aicr = min_t(u32, target_aicr, aicl_safe);
+				}
+				if (pdata->input_current_limit < target_aicr)
+					pdata->input_current_limit = target_aicr;
+				else if (bat_t >= 54 && pdata->input_current_limit > target_aicr)
+					pdata->input_current_limit = target_aicr;
+			}
 			if (uisoc < 96 || battery_get_bat_voltage() < 4320) {
 				if (bat_t >= 54)
 					pdata->charging_current_limit = min_t(u32, pdata->charging_current_limit, target_ichg);

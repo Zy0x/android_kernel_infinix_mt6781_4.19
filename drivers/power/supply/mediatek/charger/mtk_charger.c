@@ -1803,6 +1803,8 @@ void mtk_charger_int_handler(void)
 	_wake_up_charger(pinfo);
 }
 
+static int lynx_hv_catch_ticks;
+
 static int mtk_charger_plug_in(struct charger_manager *info,
 				enum charger_type chr_type)
 {
@@ -1826,6 +1828,8 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 			info->chg1_consumer, MAIN_CHARGER, false);
 	charger_dev_set_input_current(info->chg1_dev,500000);
 	charger_dev_plug_in(info->chg1_dev);
+	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge)
+		lynx_hv_catch_ticks = 30;
 	if (chr_type == STANDARD_CHARGER && g_lynx_hyper_charge &&
 	    !lynx_is_bypass_effective()) {
 		struct list_head *pos = NULL;
@@ -1925,6 +1929,9 @@ static int mtk_charger_plug_out(struct charger_manager *info)
 	lynx_bypass_on_plug_out();
 
 	chr_err("%s\n", __func__);
+	lynx_hv_catch_ticks = 0;
+	if (info->data.max_charger_voltage > 6500000)
+		info->data.max_charger_voltage = 6500000;
 	info->chr_type = CHARGER_UNKNOWN;
 	info->charger_thread_polling = false;
 	info->pd_reset = false;
@@ -2013,10 +2020,17 @@ static bool mtk_chg_check_vbus(struct charger_manager *info)
 			if (info->pe.ta_vchr_org < 4000000 ||
 			    info->pe.ta_vchr_org > 5600000)
 				info->pe.ta_vchr_org = 5000000;
-			info->data.max_charger_voltage = 13200000;
-			charger_dev_set_mivr(info->chg1_dev, 5400000);
-			chr_err("%s: adopt late HV/PE+ vbus(%d mV), OVP=13200 mV\n",
-				__func__, vchr / 1000);
+			{
+				u32 hv_aicr = (vchr >= 9500000) ? 1450000U : 1850000U;
+
+				info->data.max_charger_voltage = 13200000;
+				lynx_hv_catch_ticks = 0;
+				info->chg1_data.input_current_limit = hv_aicr;
+				charger_dev_set_input_current(info->chg1_dev, hv_aicr);
+				charger_dev_set_mivr(info->chg1_dev, 5400000);
+				chr_err("%s: adopt late HV/PE+ vbus(%d mV), aicr=%u mA, OVP=13200 mV\n",
+					__func__, vchr / 1000, hv_aicr / 1000);
+			}
 			return true;
 		}
 		chr_err("%s: vbus(%d mV) > %d mV\n", __func__, vchr / 1000,
@@ -2504,6 +2518,15 @@ static void mtk_charger_start_timer(struct charger_manager *info)
 
 	get_monotonic_boottime(&time_now);
 	time.tv_sec = info->polling_interval;
+	if (lynx_hv_catch_ticks > 0) {
+		if (g_lynx_hyper_charge && info->chr_type == STANDARD_CHARGER &&
+		    !mtk_pe_get_is_connect(info) && !dcp_get_ta_status()) {
+			time.tv_sec = 1;
+			lynx_hv_catch_ticks--;
+		} else {
+			lynx_hv_catch_ticks = 0;
+		}
+	}
 	time.tv_nsec = 0;
 	info->endtime = timespec_add(time_now, time);
 

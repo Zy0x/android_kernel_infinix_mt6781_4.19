@@ -101,6 +101,8 @@ static int pe_leave(struct charger_manager *pinfo, bool disable_charging)
 		goto _err;
 
 	pe_enable_vbus_ovp(pinfo, true);
+	if (pinfo->data.max_charger_voltage > 6500000)
+		pinfo->data.max_charger_voltage = 6500000;
 	pe_set_mivr(pinfo, min_t(u32, pinfo->data.min_charger_voltage, 4200000));
 	chr_info("%s: OK\n", __func__);
 	return ret;
