@@ -3302,12 +3302,12 @@ static void msdc_sd_therm_work_fn(struct work_struct *work)
 		power_supply_put(psy);
 		if (!ret) {
 			temp = val.intval;
-			if (temp >= 410) {
+			if (temp >= 395) {
 				host->sd_hot_cnt++;
 				if (host->sd_hot_cnt >= 2) {
 					host->sd_hot_cnt = 0;
 					dev_info(host->dev,
-						 "proactive SD thermal guard: tbat=%d.%dC >= 41.0C -> 48MHz HS\n",
+						 "proactive SD thermal guard: tbat=%d.%dC >= 39.5C -> 48MHz HS\n",
 						 temp / 10, abs(temp % 10));
 					pm_runtime_get_sync(host->dev);
 					mmc_sd_force_hs_48mhz(mmc);
@@ -3315,13 +3315,13 @@ static void msdc_sd_therm_work_fn(struct work_struct *work)
 					pm_runtime_put_autosuspend(host->dev);
 					return;
 				}
-			} else if (temp < 400) {
+			} else if (temp < 385) {
 				host->sd_hot_cnt = 0;
 			}
 		}
 	}
 
-	schedule_delayed_work(&host->sd_therm_work, (temp >= 395) ? (5 * HZ) : (10 * HZ));
+	schedule_delayed_work(&host->sd_therm_work, (temp >= 380) ? (5 * HZ) : (10 * HZ));
 }
 
 static ssize_t sd_reprobe_show(struct device *dev,

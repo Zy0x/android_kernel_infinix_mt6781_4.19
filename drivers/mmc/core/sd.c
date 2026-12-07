@@ -1231,7 +1231,7 @@ static int _mmc_sd_resume(struct mmc_host *host)
 		bool temp_ok = true;
 		if (bat_psy) {
 			if (!power_supply_get_property(bat_psy, POWER_SUPPLY_PROP_TEMP, &bat_t) &&
-			    bat_t.intval >= 390)
+			    bat_t.intval >= 385)
 				temp_ok = false;
 			power_supply_put(bat_psy);
 		}
@@ -1386,7 +1386,7 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	 * 96M->78M (1 POR) -> 48M HS (2 PORs) -> 24M DS (1 POR / 30s window).
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		max_retries = (host->f_max <= 85000000) ? 2 : 1;
+		max_retries = 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
 		max_retries = 1;
