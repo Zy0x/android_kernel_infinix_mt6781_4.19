@@ -833,8 +833,8 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.165/R1.167 Smooth 50->42->35mOhm & Cool-Cell 75mV vbat_ircmp:
-		 * Eliminates 96->97% -562mA cliff, adds +10mV cool (<44C) headroom below 94%,
+		 * R1.165/R1.167/R1.168 Smooth 50->42->35mOhm & Cool-Cell 75mV vbat_ircmp:
+		 * Eliminates 96->97% -562mA cliff, extends +10mV cool (<44C) headroom to <96%,
 		 * and keeps vbat_adc_lmt >= 4545mV OVP guard intact.
 		 */
 		int bat_t = battery_get_bat_temperature();
@@ -846,7 +846,7 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 floor_ircmp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 44 && uisoc < 94 && ibat >= 1200)
+		if (bat_t < 44 && uisoc < 96 && ibat >= 1100)
 			vclamp = 75U;
 		else if (bat_t < 55 && ibat >= 200)
 			vclamp = 65U;
@@ -857,8 +857,8 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 			if (uisoc < 90 && ibat >= 450)
 				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 75U :
 					      ((ibat >= 800) ? 65U : 50U);
-			else if (uisoc < 94 && ibat >= 450)
-				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 70U :
+			else if (uisoc < 96 && ibat >= 450)
+				floor_ircmp = (ibat >= 1100 && bat_t < 44) ? 70U :
 					      ((ibat >= 700) ? 55U : 40U);
 			else if (uisoc < 97 && ibat >= 400)
 				floor_ircmp = 45U;
@@ -1002,18 +1002,19 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
 			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
 			 */
-			if ((cur_soc >= 100 && vbat_true >= 4450 && ibat_ma >= 0 && ibat_ma <= 580) ||
-			    (cur_soc >= 99 && vbat_true >= 4460 && ibat_ma >= 0 && ibat_ma <= 580)) {
+			if ((cur_soc >= 100 && vbat_true >= 4450 && ibat_ma >= 0 && ibat_ma <= 500) ||
+			    (cur_soc >= 99 && vbat_true >= 4460 && ibat_ma >= 0 && ibat_ma <= 500)) {
 				ita = 0U;
 			} else {
 				/*
-				 * R1.138 Smooth Thermal Slope + 1C Hysteresis (Anti-Overshoot/Sawtooth):
-				 * Replaces <48C 3000->2400 cliff with gradual 46-50C slope to avoid 49C Hot
-				 * overshoot while keeping higher average CC current; upward recovery needs 1C cooler.
+				 * R1.168 Smooth 51-54C Thermal Slope + 30s Dwell (Anti-3x T6 Sawtooth):
+				 * Begins tapering gently at 51C (2850/2650/2400/2200mA) so warm non-fan
+				 * runs avoid NTC spikes >= 60C TEMP_ABOVE_T6 cutoffs while staying full
+				 * 3000mA ITA whenever cooled <= 50C.
 				 */
 				static int hyper_therm_tier;
 				static unsigned long tier_last_chg_jiffies;
-				static const u32 tier_up_cool[4] = { 0, 51, 52, 53 };
+				static const u32 tier_up_cool[5] = { 0, 50, 51, 52, 53 };
 				int vbat_adc_lmt = vbat_true;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
@@ -1022,16 +1023,18 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 51) {
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 50) {
 					hyper_therm_tier = 0;
 					tier_last_chg_jiffies = 0;
 				}
 
-				if (bat_t >= 55)
-					req_tier = 3;
-				else if (bat_t >= 54)
-					req_tier = 2;
+				if (bat_t >= 54)
+					req_tier = 4;
 				else if (bat_t >= 53)
+					req_tier = 3;
+				else if (bat_t >= 52)
+					req_tier = 2;
+				else if (bat_t >= 51)
 					req_tier = 1;
 
 				if (req_tier > hyper_therm_tier) {
@@ -1040,15 +1043,16 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				} else if (hyper_therm_tier > 0 &&
 					   bat_t <= (int)tier_up_cool[hyper_therm_tier] &&
 					   (!tier_last_chg_jiffies ||
-					    time_after(jiffies, tier_last_chg_jiffies + 45 * HZ))) {
+					    time_after(jiffies, tier_last_chg_jiffies + 30 * HZ))) {
 					hyper_therm_tier--;
 					tier_last_chg_jiffies = jiffies;
 				}
 
 				switch (hyper_therm_tier) {
-				case 3:  therm_ita = 2200U; break;
-				case 2:  therm_ita = 2550U; break;
-				case 1:  therm_ita = 2750U; break;
+				case 4:  therm_ita = 2200U; break;
+				case 3:  therm_ita = 2400U; break;
+				case 2:  therm_ita = 2650U; break;
+				case 1:  therm_ita = 2850U; break;
 				default: therm_ita = ta_peak_ita; break;
 				}
 
@@ -3002,7 +3006,7 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		static u8 abnormal_ita_cnt;
 		u32 eff_term = (g_lynx_hyper_charge &&
 				!data->is_dvchg_en[DV2_DVCHG_SLAVE]) ?
-			       min_t(u32, data->idvchg_term, 320U) :
+			       min_t(u32, data->idvchg_term, 270U) :
 			       data->idvchg_term;
 
 		if (!data->is_dvchg_en[DV2_DVCHG_MASTER]) {
