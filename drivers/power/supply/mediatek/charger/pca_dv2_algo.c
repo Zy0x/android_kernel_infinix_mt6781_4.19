@@ -833,9 +833,9 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 	}
 	if (g_lynx_hyper_charge) {
 		/*
-		 * R1.165/R1.167/R1.168 Smooth 50->42->35mOhm & Cool-Cell 75mV vbat_ircmp:
-		 * Eliminates 96->97% -562mA cliff, extends +10mV cool (<44C) headroom to <96%,
-		 * and keeps vbat_adc_lmt >= 4545mV OVP guard intact.
+		 * R1.165/R1.167/R1.171 Smooth 50->42->35mOhm & Cool-Cell 75mV vbat_ircmp:
+		 * Keeps 75mV cool (<44C) boost up to <94% (zero kickout), tapers 94-95% at 65mV
+		 * (4535mV CV ceiling) to avoid 94% RT9759 vbushigherr, and keeps vbat_adc_lmt guard.
 		 */
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
@@ -846,7 +846,7 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 		u32 floor_ircmp = 0U;
 		u32 raw_ircmp, quant;
 
-		if (bat_t < 44 && uisoc < 96 && ibat >= 1100)
+		if (bat_t < 44 && uisoc < 94 && ibat >= 1200)
 			vclamp = 75U;
 		else if (bat_t < 55 && ibat >= 200)
 			vclamp = 65U;
@@ -857,9 +857,11 @@ static inline void __dv2_calculate_vbat_ircmp(struct dv2_algo_info *info)
 			if (uisoc < 90 && ibat >= 450)
 				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 75U :
 					      ((ibat >= 800) ? 65U : 50U);
-			else if (uisoc < 96 && ibat >= 450)
-				floor_ircmp = (ibat >= 1100 && bat_t < 44) ? 70U :
+			else if (uisoc < 94 && ibat >= 450)
+				floor_ircmp = (ibat >= 1200 && bat_t < 44) ? 70U :
 					      ((ibat >= 700) ? 55U : 40U);
+			else if (uisoc < 96 && ibat >= 450)
+				floor_ircmp = (ibat >= 800) ? 55U : 45U;
 			else if (uisoc < 97 && ibat >= 400)
 				floor_ircmp = 45U;
 			else if (uisoc == 97 && ibat >= 400)
@@ -3082,6 +3084,8 @@ cc_cv:
 		   vta < auth_data->vcap_max && !data->suspect_ta_cc &&
 		   (!g_lynx_hyper_charge || vbus_errhi_hold == 0 ||
 		    vbus < (int)vbus_errhi_hold) &&
+		   (!g_lynx_hyper_charge || vbat < 4530 ||
+		    battery_get_uisoc() < 90) &&
 		   vsys < (DV2_VSYS_UPPER_BOUND - DV2_VSYS_UPPER_BOUND_GAP)) {
 		u32 up_step = (g_lynx_hyper_charge && vbat >= 4450) ?
 			      min_t(u32, ita_gap_per_vstep, 100U) :
@@ -4120,7 +4124,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 			    !g_dv2_cv_finished &&
 			    bat_t < 54 &&
 			    vbat_ret == 0 && vbat_mv < 4465 &&
-			    soc_ret == 0 && cur_soc < 92 &&
+			    soc_ret == 0 && cur_soc <= 95 &&
 			    dv2_rearm_cnt < 2 &&
 			    (!dv2_last_rearm_jiffies ||
 			     time_after(jiffies, dv2_last_rearm_jiffies + 30 * HZ))) {
