@@ -950,6 +950,7 @@ int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
 {
 	struct mmc_card *card;
 	int err;
+	int uhs_init_retries = 0;
 	u32 cid[4];
 	u32 rocr = 0;
 	bool v18_fixup_failed = false;
@@ -1055,16 +1056,17 @@ retry:
 	if (rocr & SD_ROCR_S18A && mmc_host_uhs(host)) {
 		err = mmc_sd_init_uhs_card(card);
 		if (err) {
-			if (sd_tier_retries < 3) {
-				sd_tier_retries++;
-				pr_info("%s: UHS init retry %d/3 at current tier (f_max=%u) after 120ms POR\n",
-					mmc_hostname(host), sd_tier_retries, host->f_max);
+			if (uhs_init_retries < 1) {
+				uhs_init_retries++;
+				pr_info("%s: UHS init retry %d/1 at current tier (f_max=%u) after 120ms POR\n",
+					mmc_hostname(host), uhs_init_retries, host->f_max);
 				mmc_power_cycle(host, ocr);
 				if (!oldcard)
 					mmc_remove_card(card);
 				goto retry;
 			}
 			if (mmc_sd_step_down_tier(host)) {
+				uhs_init_retries = 0;
 				mmc_power_cycle(host, ocr);
 				if (!oldcard)
 					mmc_remove_card(card);

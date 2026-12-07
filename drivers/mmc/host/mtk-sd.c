@@ -2636,13 +2636,16 @@ static int msdc_tune_data(struct mmc_host *mmc, u32 opcode)
  * MSDC IP which supports data tune + async fifo can do CMD/DAT tune
  * together, which can save the tuning time.
  */
-static void msdc_scan_64tap_ckgen(struct msdc_host *host, struct mmc_host *mmc,
+static bool msdc_scan_64tap_ckgen(struct msdc_host *host, struct mmc_host *mmc,
 				  u32 opcode, u8 ckgen_dly,
+				  unsigned long deadline,
 				  struct msdc_delay_phase *rise_out,
 				  struct msdc_delay_phase *fall_out)
 {
 	u32 rise_delay = 0, fall_delay = 0;
-	int i, ret;
+	bool is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
+	bool aborted = false;
+	int i, ret, consec_tmo = 0;
 
 	msdc_set_ckgen_dly(host, ckgen_dly, false);
 
@@ -2655,21 +2658,52 @@ static void msdc_scan_64tap_ckgen(struct msdc_host *host, struct mmc_host *mmc,
 		msdc_set_cmd_delay(host, i);
 		msdc_set_data_delay(host, i);
 		ret = mmc_send_tuning(mmc, opcode, NULL);
-		if (!ret)
+		if (!ret) {
 			rise_delay |= (1U << i);
+			consec_tmo = 0;
+		} else if (ret == -ETIMEDOUT) {
+			if (is_ext_sd && ++consec_tmo >= 4 && !rise_delay) {
+				aborted = true;
+				break;
+			}
+		} else {
+			consec_tmo = 0;
+		}
+		if (is_ext_sd && deadline && time_after(jiffies, deadline)) {
+			aborted = true;
+			break;
+		}
 	}
 	*rise_out = get_best_delay(host, rise_delay);
 
-	sdr_set_bits(host->base + MSDC_IOCON,
-		     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-	for (i = 0; i < PAD_DELAY_MAX; i++) {
-		msdc_set_cmd_delay(host, i);
-		msdc_set_data_delay(host, i);
-		ret = mmc_send_tuning(mmc, opcode, NULL);
-		if (!ret)
-			fall_delay |= (1U << i);
+	if (!aborted) {
+		consec_tmo = 0;
+		sdr_set_bits(host->base + MSDC_IOCON,
+			     MSDC_IOCON_RSPL | MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
+		for (i = 0; i < PAD_DELAY_MAX; i++) {
+			msdc_set_cmd_delay(host, i);
+			msdc_set_data_delay(host, i);
+			ret = mmc_send_tuning(mmc, opcode, NULL);
+			if (!ret) {
+				fall_delay |= (1U << i);
+				consec_tmo = 0;
+			} else if (ret == -ETIMEDOUT) {
+				if (is_ext_sd && ++consec_tmo >= 4 &&
+				    !rise_delay && !fall_delay) {
+					aborted = true;
+					break;
+				}
+			} else {
+				consec_tmo = 0;
+			}
+			if (is_ext_sd && deadline && time_after(jiffies, deadline)) {
+				aborted = true;
+				break;
+			}
+		}
 	}
 	*fall_out = get_best_delay(host, fall_delay);
+	return aborted;
 }
 
 static bool msdc_pick_edge(struct msdc_host *host, u32 cur_sclk,
@@ -2745,6 +2779,8 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	bool ext_mid_sdr104 = is_ext_sd && cur_sclk > 52000000 &&
 			      cur_sclk <= 105000000;
 	int best_score;
+	unsigned long tune_deadline = is_ext_sd ? (jiffies + 3 * HZ) : 0;
+	bool scan_aborted = false;
 	u32 prev_sclk = host->last_tune_sclk;
 	u8 prev_ckgen = host->active_ckgen_dly;
 	u8 prev_tap = host->last_tune_tap;
@@ -2776,7 +2812,8 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	if (!is_ext_sd)
 		base_ckgen = 1;
 	chosen_ckgen = base_ckgen;
-	msdc_scan_64tap_ckgen(host, mmc, opcode, base_ckgen, &r1, &f1);
+	scan_aborted = msdc_scan_64tap_ckgen(host, mmc, opcode, base_ckgen,
+					     tune_deadline, &r1, &f1);
 	use_fall1 = msdc_pick_edge(host, cur_sclk, r1, f1, &tap1, &len1);
 	final_rise_delay = r1;
 	final_fall_delay = f1;
@@ -2793,7 +2830,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 	 * lower shifts it LEFT (-taps). At 78-105MHz thermal SDR104, also force full
 	 * CKGEN sweep when Pass 1 lands on a false 32/32 RISE eye without a FALL eye.
 	 */
-	if (is_ext_sd &&
+	if (!scan_aborted && is_ext_sd &&
 	    (len1 < 22 || (ext_mid_sdr104 && (!use_fall1 || f1.maxlen < 18)))) {
 		bool left_clipped = (len1 > 0 && win_p.start == 0 && tap1 < 12);
 		bool right_clipped = (len1 > 0 && (win_p.start + len1 >= PAD_DELAY_MAX) && tap1 > 20);
@@ -2840,7 +2877,13 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 
 			if (cands[ci] == base_ckgen)
 				continue;
-			msdc_scan_64tap_ckgen(host, mmc, opcode, cands[ci], &rc, &fc);
+			if (tune_deadline && time_after(jiffies, tune_deadline))
+				break;
+			if (msdc_scan_64tap_ckgen(host, mmc, opcode, cands[ci],
+						  tune_deadline, &rc, &fc)) {
+				scan_aborted = true;
+				break;
+			}
 			use_fallc = msdc_pick_edge(host, cur_sclk, rc, fc, &tapc, &lenc);
 			cp = use_fallc ? fc : rc;
 			sc = msdc_eye_score(cp, tapc, lenc) +
