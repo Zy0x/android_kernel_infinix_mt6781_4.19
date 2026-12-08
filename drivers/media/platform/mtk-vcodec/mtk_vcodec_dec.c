@@ -2741,6 +2741,11 @@ static int mtk_vdec_g_v_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	case V4L2_CID_MPEG_MTK_COLOR_DESC:
 		color_desc = (struct mtk_color_desc *)ctrl->p_new.p_u32;
+		if (ctx->state < MTK_STATE_HEADER) {
+			if (color_desc)
+				memset(color_desc, 0, sizeof(*color_desc));
+			break;
+		}
 		if (vdec_if_get_param(ctx, GET_PARAM_COLOR_DESC, color_desc)
 		    != 0) {
 			mtk_v4l2_err("[%d] Error!! Cannot get param", ctx->id);

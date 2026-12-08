@@ -2887,7 +2887,7 @@ static void mtk_dsi_clk_change_6382(struct mtk_dsi *dsi, int en)
 	struct mtk_panel_ext *ext = dsi->ext;
 	struct mtk_ddp_comp *output_comp = &dsi->ddp_comp;
 	struct mtk_drm_crtc *mtk_crtc = output_comp->mtk_crtc;
-	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct drm_crtc *crtc __maybe_unused = &mtk_crtc->base;
 	unsigned int data_rate;
 	struct cmdq_pkt *cmdq_handle;
 	int index = 0;
@@ -6603,6 +6603,8 @@ void mtk_dsi_send_switch_cmd_vfp(struct mtk_dsi *dsi,
 		params = mtk_crtc->panel_ext->params;
 	else /* can't find panel ext information,stop */
 		return;
+	if (params->dyn_fps.dfps_cmd_table[0].cmd_num == 0)
+		return;
 	if (params->dyn_fps.send_mode == LCM_SEND_IN_VDO) {
 		for(i = 0; i < MAX_DYN_CMD_NUM; i++) {
 			dfps_cmd = &params->dyn_fps.dfps_cmd_table[i];
@@ -6660,9 +6662,8 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 	unsigned int i = 0;
 	unsigned int j = 0;
 	struct mtk_ddp_config cfg;
-#endif
-
 	struct drm_crtc *crtc = &mtk_crtc->base;
+#endif
 	struct cmdq_pkt *handle;
 	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
 	struct mtk_ddp_comp *comp = &dsi->ddp_comp;
@@ -6837,6 +6838,13 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 				adjusted_mode.vdisplay;
 
 		dsi->vm.vfront_porch = vfp;
+
+		/* Guard first-enable dyn_fps before data_rate is initialized */
+		if (dsi->data_rate == 0) {
+			dsi->data_rate = mtk_dsi_default_rate(dsi);
+			mtk_mipi_tx_pll_rate_set_adpt(dsi->phy, dsi->data_rate);
+			mtk_dsi_phy_timconfig(dsi, NULL);
+		}
 
 		mtk_dsi_porch_setting(comp, handle, DSI_VFP, vfp);
 #endif
