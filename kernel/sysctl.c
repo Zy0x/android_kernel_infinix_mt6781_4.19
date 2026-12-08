@@ -577,6 +577,14 @@ static struct ctl_table kern_table[] = {
 		.extra1		= &zero,
 		.extra2		= &sol_game_boost_max,
 	},
+	{
+		.procname	= "sol_game_pid",
+		.data		= &sysctl_sol_game_pid,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &zero,
+	},
 #endif
 #ifdef CONFIG_SCHED_AUTOGROUP
 	{

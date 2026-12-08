@@ -774,6 +774,7 @@ unsigned int sysctl_sched_uclamp_util_max = SCHED_CAPACITY_SCALE;
  */
 unsigned int sysctl_sched_uclamp_util_min_rt_default = SCHED_CAPACITY_SCALE;
 int sysctl_sol_game_boost = 768;
+int sysctl_sol_game_pid;
 
 /* All clamps are required to be less or equal than these values */
 static struct uclamp_se uclamp_default[UCLAMP_CNT];
@@ -964,8 +965,14 @@ static __always_inline bool sol_is_game_render_task(const struct task_struct *p)
 {
 	const char *c;
 
+	int gpid;
+
 	if (!p || (p->flags & PF_KTHREAD) || p->policy != SCHED_NORMAL)
 		return false;
+	gpid = READ_ONCE(sysctl_sol_game_pid);
+	if (unlikely(gpid > 0 && p->tgid == gpid &&
+		     p->static_prio <= DEFAULT_PRIO - 10))
+		return true;
 	c = p->comm;
 	switch (c[0]) {
 	case 'U':

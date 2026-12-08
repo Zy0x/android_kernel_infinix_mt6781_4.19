@@ -63,6 +63,7 @@ extern unsigned int sysctl_sched_uclamp_util_min;
 extern unsigned int sysctl_sched_uclamp_util_max;
 extern unsigned int sysctl_sched_uclamp_util_min_rt_default;
 extern int sysctl_sol_game_boost;
+extern int sysctl_sol_game_pid;
 #endif
 
 #ifdef CONFIG_CFS_BANDWIDTH

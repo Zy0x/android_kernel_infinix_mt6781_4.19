@@ -1009,15 +1009,16 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				ita = 0U;
 			} else {
 				/*
-				 * R1.168 Smooth 51-54C Thermal Slope + 30s Dwell (Anti-3x T6 Sawtooth):
-				 * Begins tapering gently at 51C (2850/2650/2400/2200mA) so warm non-fan
-				 * runs avoid NTC spikes >= 60C TEMP_ABOVE_T6 cutoffs while staying full
-				 * 3000mA ITA whenever cooled <= 50C.
+				 * R1.177 Smooth 52-55C Thermal Slope + 15s Dwell + Soft VBUS Pre-Clamp:
+				 * Shifts taper start from 51C to 52C (2900/2750/2500/2250mA) and cuts
+				 * recovery dwell from 30s to 15s so warm non-fan CC sustains full 3000mA
+				 * up to 51C while soft VBUS pre-clamp (>=9920mV) prevents 10.28V VBUSOVP dips.
 				 */
 				static int hyper_therm_tier;
 				static unsigned long tier_last_chg_jiffies;
-				static const u32 tier_up_cool[5] = { 0, 50, 51, 52, 53 };
+				static const u32 tier_up_cool[5] = { 0, 51, 52, 53, 54 };
 				int vbat_adc_lmt = vbat_true;
+				int vbus_adc_lmt = 0;
 				int ibat_adc_lmt = ibat_ma;
 				int tdie = 0;
 				int req_tier = 0;
@@ -1025,18 +1026,18 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 50) {
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 51) {
 					hyper_therm_tier = 0;
 					tier_last_chg_jiffies = 0;
 				}
 
-				if (bat_t >= 54)
+				if (bat_t >= 55)
 					req_tier = 4;
-				else if (bat_t >= 53)
+				else if (bat_t >= 54)
 					req_tier = 3;
-				else if (bat_t >= 52)
+				else if (bat_t >= 53)
 					req_tier = 2;
-				else if (bat_t >= 51)
+				else if (bat_t >= 52)
 					req_tier = 1;
 
 				if (req_tier > hyper_therm_tier) {
@@ -1045,26 +1046,35 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				} else if (hyper_therm_tier > 0 &&
 					   bat_t <= (int)tier_up_cool[hyper_therm_tier] &&
 					   (!tier_last_chg_jiffies ||
-					    time_after(jiffies, tier_last_chg_jiffies + 30 * HZ))) {
+					    time_after(jiffies, tier_last_chg_jiffies + 15 * HZ))) {
 					hyper_therm_tier--;
 					tier_last_chg_jiffies = jiffies;
 				}
 
 				switch (hyper_therm_tier) {
-				case 4:  therm_ita = 2200U; break;
-				case 3:  therm_ita = 2400U; break;
-				case 2:  therm_ita = 2650U; break;
-				case 1:  therm_ita = 2850U; break;
+				case 4:  therm_ita = 2250U; break;
+				case 3:  therm_ita = 2500U; break;
+				case 2:  therm_ita = 2750U; break;
+				case 1:  therm_ita = 2900U; break;
 				default: therm_ita = ta_peak_ita; break;
 				}
 
 				__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc_lmt);
+				__dv2_get_adc(info, PCA_ADCCHAN_VBUS, &vbus_adc_lmt);
 				__dv2_get_adc(info, PCA_ADCCHAN_IBAT, &ibat_adc_lmt);
 				if (data->is_dvchg_en[DV2_DVCHG_MASTER])
 					prop_chgalgo_get_adc(data->pca_dvchg[DV2_DVCHG_MASTER],
 							     PCA_ADCCHAN_TCHG, &tdie, &tdie);
 
-				safe_ita = (data->vta_setting >= 10600U || vbat_adc_lmt >= 4545) ? 2650U : ta_peak_ita;
+				safe_ita = ta_peak_ita;
+				if (data->vta_setting >= 10600U || vbat_adc_lmt >= 4555)
+					safe_ita = 2650U;
+				else if (vbat_adc_lmt >= 4530)
+					safe_ita = 2850U;
+				if (vbus_adc_lmt >= 10020)
+					safe_ita = min_t(u32, safe_ita, 2700U);
+				else if (vbus_adc_lmt >= 9920)
+					safe_ita = min_t(u32, safe_ita, 2850U);
 
 				if (tdie >= 78)
 					therm_ita = min_t(u32, therm_ita, 2300U);
@@ -2989,6 +2999,10 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 	if (vbat > 0) {
 		vbus_errhi_hold = ((u32)vbat * 2130U) / 1000U;
 		vbus_errhi_back = ((u32)vbat * 2137U) / 1000U;
+		if (g_lynx_hyper_charge) {
+			vbus_errhi_hold = min_t(u32, vbus_errhi_hold, 9950U);
+			vbus_errhi_back = min_t(u32, vbus_errhi_back, 10050U);
+		}
 	}
 
 	ret = prop_chgalgo_get_adc(data->pca_swchg, PCA_ADCCHAN_VSYS,
