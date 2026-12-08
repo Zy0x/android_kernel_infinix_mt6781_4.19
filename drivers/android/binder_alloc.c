@@ -51,7 +51,7 @@ module_param_named(debug_mask, binder_alloc_debug_mask,
 
 #define binder_alloc_debug(mask, x...) \
 	do { \
-		if (binder_alloc_debug_mask & mask) \
+		if (unlikely(binder_alloc_debug_mask & mask)) \
 			pr_info_ratelimited(x); \
 	} while (0)
 

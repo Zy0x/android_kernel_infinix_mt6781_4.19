@@ -53,6 +53,7 @@
 
 #include <linux/fdtable.h>
 #include <linux/file.h>
+#include <linux/percpu.h>
 #include <linux/freezer.h>
 #include <linux/fs.h>
 #include <linux/list.h>
@@ -157,15 +158,15 @@ module_param_call(stop_on_user_error, binder_set_stop_on_user_error,
 
 #define binder_debug(mask, x...) \
 	do { \
-		if (binder_debug_mask & mask) \
+		if (unlikely(binder_debug_mask & mask)) \
 			pr_info_ratelimited(x); \
 	} while (0)
 
 #define binder_user_error(x...) \
 	do { \
-		if (binder_debug_mask & BINDER_DEBUG_USER_ERROR) \
+		if (unlikely(binder_debug_mask & BINDER_DEBUG_USER_ERROR)) \
 			pr_info_ratelimited(x); \
-		if (binder_stop_on_user_error) \
+		if (unlikely(binder_stop_on_user_error)) \
 			binder_stop_on_user_error = 2; \
 	} while (0)
 
@@ -198,16 +199,23 @@ struct binder_stats {
 	atomic_t obj_deleted[BINDER_STAT_COUNT];
 };
 
-static struct binder_stats binder_stats;
+struct binder_stats_pcpu {
+	int br[_IOC_NR(BR_FROZEN_REPLY) + 1];
+	int bc[_IOC_NR(BC_REPLY_SG) + 1];
+	int obj_created[BINDER_STAT_COUNT];
+	int obj_deleted[BINDER_STAT_COUNT];
+};
+
+static DEFINE_PER_CPU(struct binder_stats_pcpu, binder_stats_pcpu);
 
 static inline void binder_stats_deleted(enum binder_stat_types type)
 {
-	atomic_inc(&binder_stats.obj_deleted[type]);
+	this_cpu_inc(binder_stats_pcpu.obj_deleted[type]);
 }
 
 static inline void binder_stats_created(enum binder_stat_types type)
 {
-	atomic_inc(&binder_stats.obj_created[type]);
+	this_cpu_inc(binder_stats_pcpu.obj_created[type]);
 }
 
 struct binder_transaction_log binder_transaction_log;
@@ -3730,8 +3738,8 @@ static int binder_thread_write(struct binder_proc *proc,
 			return -EFAULT;
 		ptr += sizeof(uint32_t);
 		trace_binder_command(cmd);
-		if (_IOC_NR(cmd) < ARRAY_SIZE(binder_stats.bc)) {
-			atomic_inc(&binder_stats.bc[_IOC_NR(cmd)]);
+		if (likely(_IOC_NR(cmd) < ARRAY_SIZE(proc->stats.bc))) {
+			this_cpu_inc(binder_stats_pcpu.bc[_IOC_NR(cmd)]);
 			atomic_inc(&proc->stats.bc[_IOC_NR(cmd)]);
 			atomic_inc(&thread->stats.bc[_IOC_NR(cmd)]);
 		}
@@ -4183,8 +4191,8 @@ static void binder_stat_br(struct binder_proc *proc,
 			   struct binder_thread *thread, uint32_t cmd)
 {
 	trace_binder_return(cmd);
-	if (_IOC_NR(cmd) < ARRAY_SIZE(binder_stats.br)) {
-		atomic_inc(&binder_stats.br[_IOC_NR(cmd)]);
+	if (likely(_IOC_NR(cmd) < ARRAY_SIZE(proc->stats.br))) {
+		this_cpu_inc(binder_stats_pcpu.br[_IOC_NR(cmd)]);
 		atomic_inc(&proc->stats.br[_IOC_NR(cmd)]);
 		atomic_inc(&thread->stats.br[_IOC_NR(cmd)]);
 	}
@@ -6237,10 +6245,32 @@ int binder_state_show(struct seq_file *m, void *unused)
 int binder_stats_show(struct seq_file *m, void *unused)
 {
 	struct binder_proc *proc;
+	struct binder_stats *sum;
+	int cpu;
+	size_t i;
 
 	seq_puts(m, "binder stats:\n");
 
-	print_binder_stats(m, "", &binder_stats);
+	sum = kzalloc(sizeof(*sum), GFP_KERNEL);
+	if (sum) {
+		for_each_possible_cpu(cpu) {
+			const struct binder_stats_pcpu *p =
+				per_cpu_ptr(&binder_stats_pcpu, cpu);
+
+			for (i = 0; i < ARRAY_SIZE(sum->br); i++)
+				atomic_add(READ_ONCE(p->br[i]), &sum->br[i]);
+			for (i = 0; i < ARRAY_SIZE(sum->bc); i++)
+				atomic_add(READ_ONCE(p->bc[i]), &sum->bc[i]);
+			for (i = 0; i < ARRAY_SIZE(sum->obj_created); i++)
+				atomic_add(READ_ONCE(p->obj_created[i]),
+					   &sum->obj_created[i]);
+			for (i = 0; i < ARRAY_SIZE(sum->obj_deleted); i++)
+				atomic_add(READ_ONCE(p->obj_deleted[i]),
+					   &sum->obj_deleted[i]);
+		}
+		print_binder_stats(m, "", sum);
+		kfree(sum);
+	}
 
 	mutex_lock(&binder_procs_lock);
 	hlist_for_each_entry(proc, &binder_procs, proc_node)
