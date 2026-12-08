@@ -773,6 +773,7 @@ unsigned int sysctl_sched_uclamp_util_max = SCHED_CAPACITY_SCALE;
  * above.
  */
 unsigned int sysctl_sched_uclamp_util_min_rt_default = SCHED_CAPACITY_SCALE;
+int sysctl_sol_game_boost = 768;
 
 /* All clamps are required to be less or equal than these values */
 static struct uclamp_se uclamp_default[UCLAMP_CNT];
@@ -959,11 +960,41 @@ uclamp_group_restrict(struct task_struct *p, enum uclamp_id clamp_id)
  *   group or in an autogroup
  * - the system default clamp value, defined by the sysadmin
  */
+static __always_inline bool sol_is_game_render_task(const struct task_struct *p)
+{
+	const char *c;
+
+	if (!p || (p->flags & PF_KTHREAD) || p->policy != SCHED_NORMAL)
+		return false;
+	c = p->comm;
+	switch (c[0]) {
+	case 'U':
+		return !strncmp(c, "UnityMain", 9) || !strncmp(c, "UnityGfx", 8);
+	case 'R':
+		return !strncmp(c, "RHIThread", 9);
+	case 'G':
+		return !strncmp(c, "GameThread", 10);
+	case 'm':
+		return !strncmp(c, "mali-cmar-backe", 15);
+	default:
+		return false;
+	}
+}
+
 static inline struct uclamp_se
 uclamp_eff_get(struct task_struct *p, enum uclamp_id clamp_id)
 {
 	struct uclamp_se uc_req = uclamp_group_restrict(p, clamp_id);
 	struct uclamp_se uc_max = uclamp_default[clamp_id];
+
+	if (clamp_id == UCLAMP_MIN) {
+		int boost = READ_ONCE(sysctl_sol_game_boost);
+		if (boost > 0 && (unsigned int)boost > uc_req.value &&
+		    unlikely(sol_is_game_render_task(p))) {
+			unsigned int capped = min_t(unsigned int, boost, SCHED_CAPACITY_SCALE);
+			uclamp_se_set(&uc_req, capped, false);
+		}
+	}
 
 	/* System default restrictions always apply */
 	if (unlikely(uc_req.value > uc_max.value))
@@ -1453,10 +1484,14 @@ bool uclamp_latency_sensitive(struct task_struct *p)
 	struct task_group *tg;
 
 	if (!css)
-		return false;
+		return READ_ONCE(sysctl_sol_game_boost) > 0 &&
+		       unlikely(sol_is_game_render_task(p));
 	tg = container_of(css, struct task_group, css);
 
-	return tg->latency_sensitive;
+	if (tg->latency_sensitive)
+		return true;
+	return READ_ONCE(sysctl_sol_game_boost) > 0 &&
+	       unlikely(sol_is_game_render_task(p));
 #else
 	return false;
 #endif

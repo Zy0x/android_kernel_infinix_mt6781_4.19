@@ -346,6 +346,9 @@ static int max_sched_tunable_scaling = SCHED_TUNABLESCALING_END-1;
 #ifdef CONFIG_COMPACTION
 static int min_extfrag_threshold;
 static int max_extfrag_threshold = 1000;
+#ifdef CONFIG_UCLAMP_TASK
+static int sol_game_boost_max = 1024;
+#endif
 #endif
 
 #ifdef CONFIG_BPF_SYSCALL
@@ -564,6 +567,15 @@ static struct ctl_table kern_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= sysctl_sched_uclamp_handler,
+	},
+	{
+		.procname	= "sol_game_boost",
+		.data		= &sysctl_sol_game_boost,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &zero,
+		.extra2		= &sol_game_boost_max,
 	},
 #endif
 #ifdef CONFIG_SCHED_AUTOGROUP
