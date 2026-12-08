@@ -403,12 +403,16 @@ static inline int hb_waiters_pending(struct futex_hash_bucket *hb)
  * We hash on the keys returned from get_futex_key (see below) and return the
  * corresponding hash bucket in the global hash.
  */
-static struct futex_hash_bucket *hash_futex(union futex_key *key)
+static inline struct futex_hash_bucket *hash_futex(union futex_key *key)
 {
-	u32 hash = jhash2((u32 *)key, offsetof(typeof(*key), both.offset) / 4,
-			  key->both.offset);
+	u64 h = (u64)(uintptr_t)key->both.ptr ^
+		((u64)key->both.word * 0x9e3779b97f4a7c15ULL) ^
+		((u64)key->both.offset * 0xbf58476d1ce4e5b9ULL);
+	h ^= h >> 33;
+	h *= 0xff51afd7ed558ccdULL;
+	h ^= h >> 33;
 
-	return &futex_queues[hash & (futex_hashsize - 1)];
+	return &futex_queues[h & (futex_hashsize - 1)];
 }
 
 
@@ -432,36 +436,25 @@ static inline int match_futex(union futex_key *key1, union futex_key *key2)
  * Can be called while holding spinlocks.
  *
  */
-static void get_futex_key_refs(union futex_key *key)
+static inline void get_futex_key_refs(union futex_key *key)
 {
-	if (!key->both.ptr)
+	if (unlikely(!key->both.ptr))
 		return;
 
 	/*
-	 * On MMU less systems futexes are always "private" as there is no per
-	 * process address space. We need the smp wmb nevertheless - yes,
-	 * arch/blackfin has MMU less SMP ...
+	 * Private futexes (vast majority of ART/game/Vulkan locks) skip
+	 * inode/mm refcounting and only emit barrier (B) for lockless waiters.
 	 */
-	if (!IS_ENABLED(CONFIG_MMU)) {
+	if (!IS_ENABLED(CONFIG_MMU) ||
+	    likely(!(key->both.offset & (FUT_OFF_INODE | FUT_OFF_MMSHARED)))) {
 		smp_mb(); /* explicit smp_mb(); (B) */
 		return;
 	}
 
-	switch (key->both.offset & (FUT_OFF_INODE|FUT_OFF_MMSHARED)) {
-	case FUT_OFF_INODE:
-		smp_mb();		/* explicit smp_mb(); (B) */
-		break;
-	case FUT_OFF_MMSHARED:
+	if ((key->both.offset & (FUT_OFF_INODE | FUT_OFF_MMSHARED)) == FUT_OFF_MMSHARED)
 		futex_get_mm(key); /* implies smp_mb(); (B) */
-		break;
-	default:
-		/*
-		 * Private futexes do not hold reference on an inode or
-		 * mm, therefore the only purpose of calling get_futex_key_refs
-		 * is because we need the barrier for the lockless waiter check.
-		 */
+	else
 		smp_mb(); /* explicit smp_mb(); (B) */
-	}
 }
 
 /*
@@ -470,24 +463,20 @@ static void get_futex_key_refs(union futex_key *key)
  * a no-op for private futexes, see comment in the get
  * counterpart.
  */
-static void drop_futex_key_refs(union futex_key *key)
+static inline void drop_futex_key_refs(union futex_key *key)
 {
-	if (!key->both.ptr) {
+	if (unlikely(!key->both.ptr)) {
 		/* If we're here then we tried to put a key we failed to get */
 		WARN_ON_ONCE(1);
 		return;
 	}
 
-	if (!IS_ENABLED(CONFIG_MMU))
+	if (likely(!(key->both.offset & (FUT_OFF_INODE | FUT_OFF_MMSHARED))) ||
+	    !IS_ENABLED(CONFIG_MMU))
 		return;
 
-	switch (key->both.offset & (FUT_OFF_INODE|FUT_OFF_MMSHARED)) {
-	case FUT_OFF_INODE:
-		break;
-	case FUT_OFF_MMSHARED:
+	if ((key->both.offset & (FUT_OFF_INODE | FUT_OFF_MMSHARED)) == FUT_OFF_MMSHARED)
 		mmdrop(key->private.mm);
-		break;
-	}
 }
 
 /*
@@ -1674,7 +1663,7 @@ futex_wake(u32 __user *uaddr, unsigned int flags, int nr_wake, u32 bitset)
 	int ret;
 	DEFINE_WAKE_Q(wake_q);
 
-	if (!bitset)
+	if (unlikely(!bitset))
 		return -EINVAL;
 
 	ret = get_futex_key(uaddr, flags & FLAGS_SHARED, &key, VERIFY_READ);
@@ -1690,7 +1679,7 @@ futex_wake(u32 __user *uaddr, unsigned int flags, int nr_wake, u32 bitset)
 	spin_lock(&hb->lock);
 
 	plist_for_each_entry_safe(this, next, &hb->chain, list) {
-		if (match_futex (&this->key, &key)) {
+		if (likely(match_futex(&this->key, &key))) {
 			if (this->pi_state || this->rt_waiter) {
 				ret = -EINVAL;
 				break;
@@ -2783,7 +2772,7 @@ retry_private:
 
 	ret = get_futex_value_locked(&uval, uaddr);
 
-	if (ret) {
+	if (unlikely(ret)) {
 		queue_unlock(*hb);
 
 		ret = get_user(uval, uaddr);

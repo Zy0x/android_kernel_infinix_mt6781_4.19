@@ -6549,6 +6549,16 @@ static int select_idle_cpu(struct task_struct *p, struct sched_domain *sd, int t
 	s64 delta;
 	int cpu, nr = INT_MAX;
 
+	if (sched_feat(SIS_FAST_SMALL_LLC) && sd->span_weight <= 8) {
+		cpumask_and(cpus, sched_domain_span(sd), &p->cpus_allowed);
+		cpumask_clear_cpu(target, cpus);
+		for_each_cpu_wrap(cpu, cpus, target) {
+			if (available_idle_cpu(cpu))
+				return cpu;
+		}
+		return -1;
+	}
+
 	this_sd = rcu_dereference(*this_cpu_ptr(&sd_llc));
 	if (!this_sd)
 		return -1;

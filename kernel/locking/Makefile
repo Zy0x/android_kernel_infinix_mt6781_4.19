@@ -5,6 +5,10 @@ KCOV_INSTRUMENT		:= n
 UBSAN_SANITIZE_lockdep.o	:= n
 ccflags-y += -I$(srctree)/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/
+CFLAGS_mutex.o += -O3
+CFLAGS_rwsem-xadd.o += -O3
+CFLAGS_osq_lock.o += -O3
+CFLAGS_qspinlock.o += -O3
 obj-y += mutex.o semaphore.o rwsem.o percpu-rwsem.o
 
 ifdef CONFIG_FUNCTION_TRACER

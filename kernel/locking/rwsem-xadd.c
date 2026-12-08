@@ -602,9 +602,49 @@ __rwsem_down_write_failed_common(struct rw_semaphore *sem, int state)
 	/* wait until we successfully acquire the lock */
 	set_current_state(state);
 	while (true) {
+		bool is_head;
+
 		if (rwsem_try_write_lock(count, sem))
 			break;
+		is_head = (list_first_entry(&sem->wait_list,
+					    struct rwsem_waiter, list) == &waiter);
 		raw_spin_unlock_irq(&sem->wait_lock);
+
+#ifdef CONFIG_RWSEM_SPIN_ON_OWNER
+		/*
+		 * Zero-KABI anti-starvation fast re-acquire: if we are at the
+		 * head of wait_list and the active writer is running, spin
+		 * briefly instead of re-sleeping cleanly across schedule().
+		 */
+		if (is_head && !signal_pending_state(state, current) &&
+		    rwsem_can_spin_on_owner(sem)) {
+			int null_spins = 0;
+
+			__set_current_state(TASK_RUNNING);
+			preempt_disable();
+			while (!need_resched() &&
+			       !signal_pending_state(state, current) &&
+			       (atomic_long_read(&sem->count) & RWSEM_ACTIVE_MASK)) {
+				if (!rwsem_spin_on_owner(sem))
+					break;
+				if (!READ_ONCE(sem->owner)) {
+					if (rt_task(current) || ++null_spins >= 32)
+						break;
+				} else {
+					null_spins = 0;
+				}
+				cpu_relax();
+			}
+			preempt_enable();
+			set_current_state(state);
+			count = atomic_long_read(&sem->count);
+			if (!(count & RWSEM_ACTIVE_MASK)) {
+				raw_spin_lock_irq(&sem->wait_lock);
+				count = atomic_long_read(&sem->count);
+				continue;
+			}
+		}
+#endif
 
 		/* Block until there are no active lockers. */
 		do {

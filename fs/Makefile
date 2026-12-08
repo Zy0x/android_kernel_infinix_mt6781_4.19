@@ -25,6 +25,9 @@ endif
 obj-$(CONFIG_PROC_FS) += proc_namespace.o
 
 obj-y				+= notify/
+CFLAGS_pipe.o += -O3
+CFLAGS_eventpoll.o += -O3
+CFLAGS_eventfd.o += -O3
 obj-$(CONFIG_EPOLL)		+= eventpoll.o
 obj-y				+= anon_inodes.o
 obj-$(CONFIG_SIGNALFD)		+= signalfd.o
