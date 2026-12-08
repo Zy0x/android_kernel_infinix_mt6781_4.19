@@ -313,39 +313,49 @@ static void tran_extamp_init(struct device *dev)
 
 static void tran_extamp_switch(struct device *dev, bool enable)
 {
-	bool changed = false;
-
 	mutex_lock(&tran_extamp_mutex);
 	tran_extamp_init(dev);
 
 	if (enable) {
 		if (tran_extamp_on)
 			goto out;
-		/* Pulse both top speaker (GPIO 164) and bottom speaker (GPIO 165) */
+		/* Depop: sync SoundControl state, mute digital + analog before PA wake */
+		mt6358_sound_control_set_extamp_state(true);
+		mt6781_adda_dl_gain_fade(true);
+		mt6358_sound_control_extamp_depop(true);
+		usleep_range(1500, 2000);
+		/* Pulse both top speaker (GPIO 164) and bottom speaker (GPIO 165) in silence */
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			tran_pulse_gpio(tran_extamp_gpio, tran_extamp_mode);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
-		changed = true;
-		pr_info("tran_ext_amp_switch+++ ON (gpio1=%d gpio2=%d)\n",
+		msleep(40);
+		/* Charge-pump settled: smooth ZCD analog + AFE digital fade-in */
+		mt6358_sound_control_extamp_depop(false);
+		mt6781_adda_dl_gain_fade(false);
+		pr_info("tran_ext_amp_switch+++ ON depop (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
 			goto out;
+		/* Depop: smooth fade-out before PA shutdown + wait Hi-Z before HP disable */
+		mt6781_adda_dl_gain_fade(true);
+		mt6358_sound_control_extamp_depop(true);
+		usleep_range(1000, 1500);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			gpio_set_value(tran_extamp_gpio, 0);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			gpio_set_value(tran_dual_spk_gpio, 0);
-		usleep_range(500, 700);
+		usleep_range(3500, 4500);
 		tran_extamp_on = false;
-		changed = true;
-		pr_info("tran_ext_amp_switch+++ OFF\n");
+		mt6358_sound_control_set_extamp_state(false);
+		mt6358_sound_control_extamp_depop(false);
+		mt6781_adda_dl_gain_fade(false);
+		pr_info("tran_ext_amp_switch+++ OFF depop\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);
-	if (changed)
-		mt6358_sound_control_set_extamp(enable);
 }
 
 static const char *const tran_switch_str[] = {"Off", "On"};
@@ -378,7 +388,7 @@ static int tran_2n1_spk_set(struct snd_kcontrol *kcontrol,
 		pr_info("Tran_2N1_Speaker_Change+++ OFF\n");
 		if (gpio_is_valid(tran_extamp_gpio) && !tran_extamp_on) {
 			gpio_set_value(tran_extamp_gpio, 0);
-			usleep_range(500, 700);
+			usleep_range(3000, 4000);
 		}
 	}
 	mutex_unlock(&tran_extamp_mutex);
@@ -438,9 +448,8 @@ static int mt6781_mt6366_spk_amp_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
-		/* spk amp on control */
+		/* spk amp on control (40ms settle handled inside silent depop window) */
 		tran_extamp_switch(card->dev, true);
-		msleep(40);
 #if defined(CONFIG_SND_SOC_DSPK_LOL_HP)
 		if (1 == spk_amp_mode) {
 			pr_info("%s(), spk_amp_audio_krcv()\n", __func__);

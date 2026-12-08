@@ -68,7 +68,7 @@ static bool mdp_wake_locked;
 
 static struct dma_pool *mdp_rb_pool;
 static atomic_t mdp_rb_pool_cnt;
-static u32 mdp_rb_pool_limit = 256;
+static u32 mdp_rb_pool_limit = 512;
 
 /* callbacks */
 static BLOCKING_NOTIFIER_HEAD(cmdq_status_dump_notifier);

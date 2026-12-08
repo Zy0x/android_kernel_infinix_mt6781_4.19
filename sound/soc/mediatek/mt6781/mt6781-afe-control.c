@@ -255,6 +255,45 @@ int mt6781_adda_dl_gain_sync(void)
 	return 0;
 }
 
+int mt6781_adda_dl_gain_fade(bool mute)
+{
+	unsigned int cur_val = 0, cur_gain, target_gain;
+	int diff, step;
+
+	if (!local_afe || pm_runtime_status_suspended(local_afe->dev))
+		return 0;
+
+	pm_runtime_get_sync(local_afe->dev);
+	regmap_read(local_afe->regmap, AFE_ADDA_DL_SRC2_CON1, &cur_val);
+	cur_gain = (cur_val & DL_2_GAIN_CTL_PRE_MASK_SFT) >> DL_2_GAIN_CTL_PRE_SFT;
+	target_gain = mute ? MTK_AFE_ADDA_DL_GAIN_MUTE :
+		mt6358_sound_control_dl_digital_gain();
+
+	if (cur_gain != target_gain) {
+		diff = (int)target_gain - (int)cur_gain;
+		for (step = 1; step <= 8; step++) {
+			unsigned int val;
+
+			if (mute)
+				val = (cur_gain * (8 - step)) / 8;
+			else
+				val = (unsigned int)((int)cur_gain + (diff * step) / 8);
+			regmap_update_bits(local_afe->regmap,
+					   AFE_ADDA_DL_SRC2_CON1,
+					   DL_2_GAIN_CTL_PRE_MASK_SFT,
+					   val << DL_2_GAIN_CTL_PRE_SFT);
+			if (mute)
+				usleep_range(500, 700);
+			else
+				usleep_range(900, 1100);
+		}
+	}
+
+	pm_runtime_put(local_afe->dev);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mt6781_adda_dl_gain_fade);
+
 int mt6781_dai_set_priv(struct mtk_base_afe *afe, int id,
 			int priv_size, const void *priv_data)
 {

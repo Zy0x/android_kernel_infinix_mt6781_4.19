@@ -1055,6 +1055,84 @@ void mt6358_sound_control_set_extamp(bool on)
 }
 EXPORT_SYMBOL_GPL(mt6358_sound_control_set_extamp);
 
+void mt6358_sound_control_set_extamp_state(bool on)
+{
+	mutex_lock(&mt6358_sc_lock);
+	WRITE_ONCE(sc_extamp_active, on);
+	mutex_unlock(&mt6358_sc_lock);
+}
+EXPORT_SYMBOL_GPL(mt6358_sound_control_set_extamp_state);
+
+static bool is_valid_hp_pga_idx(int reg_idx);
+
+void mt6358_sound_control_extamp_depop(bool mute)
+{
+	struct mt6358_priv *priv;
+	unsigned int reg_val = 0;
+	int cur_l, idx;
+
+	mutex_lock(&mt6358_sc_lock);
+	priv = g_mt6358_sc_priv;
+	if (!priv || !priv->regmap)
+		goto out;
+
+	regmap_read(priv->regmap, MT6358_ZCD_CON2, &reg_val);
+	cur_l = (reg_val & RG_AUDHPLGAIN_MASK_SFT) >> RG_AUDHPLGAIN_SFT;
+
+	if (mute) {
+		if (cur_l < DL_GAIN_N_10DB) {
+			for (idx = cur_l + 1; idx <= DL_GAIN_N_10DB; idx++) {
+				if (is_valid_hp_pga_idx(idx)) {
+					regmap_update_bits(priv->regmap,
+							   MT6358_ZCD_CON2,
+							   DL_GAIN_REG_MASK,
+							   (idx << 7) | idx);
+					usleep_range(200, 300);
+				}
+			}
+		} else if (cur_l != DL_GAIN_N_10DB && cur_l != DL_GAIN_N_40DB) {
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
+		}
+	} else {
+		int base_l = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTL];
+		int base_r = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTR];
+		int eff_l, eff_r, start_idx, step;
+
+		if (base_l == PGA_MINUS_40_DB_REG_VAL ||
+		    base_l == HP_PGA_MINUS_40_DB_REG_VAL)
+			goto out;
+
+		eff_l = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTL,
+						   base_l);
+		eff_r = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTR,
+						   base_r);
+		start_idx = (cur_l <= DL_GAIN_N_10DB) ? cur_l : DL_GAIN_N_10DB;
+		step = (eff_l >= start_idx) ? 1 : -1;
+
+		for (idx = start_idx; idx != eff_l; idx += step) {
+			int next_idx = idx + step;
+
+			if (is_valid_hp_pga_idx(next_idx)) {
+				regmap_update_bits(priv->regmap,
+						   MT6358_ZCD_CON2,
+						   DL_GAIN_REG_MASK,
+						   (next_idx << 7) | next_idx);
+				usleep_range(200, 300);
+			}
+		}
+
+		if (is_valid_hp_pga_idx(eff_l) && is_valid_hp_pga_idx(eff_r))
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   DL_GAIN_REG_MASK,
+					   (eff_r << 7) | eff_l);
+	}
+
+out:
+	mutex_unlock(&mt6358_sc_lock);
+}
+EXPORT_SYMBOL_GPL(mt6358_sound_control_extamp_depop);
+
 static ssize_t headphone_gain_show(struct kobject *kobj,
 				   struct kobj_attribute *attr, char *buf)
 {
