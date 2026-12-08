@@ -107,7 +107,7 @@ void lru_gen_init_lruvec(struct lruvec *lruvec)
 	int gen, type, zone;
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 
-	lrugen->max_seq = MIN_NR_GENS + 1;
+	lrugen->max_seq = MIN_NR_GENS;
 	lrugen->enabled = READ_ONCE(lru_gen_want_enabled);
 
 	for (i = 0; i < MAX_NR_GENS; i++)

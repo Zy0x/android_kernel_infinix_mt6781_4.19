@@ -158,10 +158,12 @@ static inline bool lru_gen_add_page(struct lruvec *lruvec, struct page *page,
 	if (PageUnevictable(page))
 		return false;
 
-	if (PageActive(page) || (type && PageReferenced(page)) || lru_gen_in_fault())
+	if (PageActive(page) || (type && (PageWorkingset(page) || PageReferenced(page))))
+		gen = lru_gen_from_seq(lrugen->max_seq);
+	else if (!type && !reclaiming)
 		gen = lru_gen_from_seq(lrugen->max_seq);
 	else if (reclaiming)
-		gen = lru_gen_from_seq(lrugen->min_seq[type] + 1);
+		gen = lru_gen_from_seq(min(lrugen->min_seq[type] + 1, lrugen->max_seq));
 	else
 		gen = lru_gen_from_seq(lrugen->min_seq[type]);
 
