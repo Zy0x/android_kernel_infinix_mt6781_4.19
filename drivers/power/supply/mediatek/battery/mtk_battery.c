@@ -1772,15 +1772,15 @@ unsigned int TempConverBattThermistor(int temp)
 	unsigned int TBatt_R_Value = 0xffff;
 
 
-	if (temp >= Fg_Temperature_Table[22].BatteryTemp) {
-		TBatt_R_Value = Fg_Temperature_Table[22].TemperatureR;
+	if (temp >= Fg_Temperature_Table[20].BatteryTemp) {
+		TBatt_R_Value = Fg_Temperature_Table[20].TemperatureR;
 	} else if (temp <= Fg_Temperature_Table[0].BatteryTemp) {
 		TBatt_R_Value = Fg_Temperature_Table[0].TemperatureR;
 	} else {
 		RES1 = Fg_Temperature_Table[0].TemperatureR;
 		TMP1 = Fg_Temperature_Table[0].BatteryTemp;
 
-		for (i = 0; i <= 22; i++) {
+		for (i = 0; i <= 20; i++) {
 			if (temp <= Fg_Temperature_Table[i].BatteryTemp) {
 				RES2 = Fg_Temperature_Table[i].TemperatureR;
 				TMP2 = Fg_Temperature_Table[i].BatteryTemp;
@@ -1814,13 +1814,13 @@ int BattThermistorConverTemp(int Res)
 
 	if (Res >= Fg_Temperature_Table[0].TemperatureR) {
 		TBatt_Value = -400;
-	} else if (Res <= Fg_Temperature_Table[22].TemperatureR) {
-		TBatt_Value = 700;
+	} else if (Res <= Fg_Temperature_Table[20].TemperatureR) {
+		TBatt_Value = 600;
 	} else {
 		RES1 = Fg_Temperature_Table[0].TemperatureR;
 		TMP1 = Fg_Temperature_Table[0].BatteryTemp;
 
-		for (i = 0; i <= 22; i++) {
+		for (i = 0; i <= 20; i++) {
 			if (Res >= Fg_Temperature_Table[i].TemperatureR) {
 				RES2 = Fg_Temperature_Table[i].TemperatureR;
 				TMP2 = Fg_Temperature_Table[i].BatteryTemp;
@@ -1886,6 +1886,9 @@ unsigned int TempToBattVolt(int temp, int update)
 			((fg_current_temp *
 			(fg_meter_res_value + fg_r_value)) / 10000);
 	}
+
+	if (V_IR_comp < 0)
+		V_IR_comp = 0;
 
 	bm_notice("[%s] temp %d R_NTC %d V(%lld %lld) I %d CHG %d\n",
 		__func__,

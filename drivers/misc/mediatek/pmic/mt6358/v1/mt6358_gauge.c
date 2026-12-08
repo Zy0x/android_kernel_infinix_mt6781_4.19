@@ -2313,7 +2313,7 @@ static int fgauge_enable_battery_tmp_lt_interrupt(
 		pmic_set_register_value(PMIC_AUXADC_BAT_TEMP_IRQ_EN_MAX, 0);
 		pmic_set_register_value(PMIC_AUXADC_BAT_TEMP_EN_MAX, 0);
 	} else {
-		tmp_int_lt = MV_to_REG_12_temp_value(threshold);
+		tmp_int_lt = clamp(MV_to_REG_12_temp_value(threshold), 0, 0xfff);
 
 		pmic_set_register_value(
 			PMIC_AUXADC_BAT_TEMP_VOLT_MAX, tmp_int_lt);
@@ -2353,7 +2353,7 @@ static int fgauge_enable_battery_tmp_ht_interrupt(
 		pmic_set_register_value(PMIC_AUXADC_BAT_TEMP_IRQ_EN_MIN, 0);
 		pmic_set_register_value(PMIC_AUXADC_BAT_TEMP_EN_MIN, 0);
 	} else {
-		tmp_int_ht = MV_to_REG_12_temp_value(threshold);
+		tmp_int_ht = clamp(MV_to_REG_12_temp_value(threshold), 0, 0xfff);
 		gauge_enable_interrupt(FG_RG_INT_EN_BAT_TEMP_H, 1);
 		pmic_set_register_value(
 			PMIC_AUXADC_BAT_TEMP_VOLT_MIN, tmp_int_ht);

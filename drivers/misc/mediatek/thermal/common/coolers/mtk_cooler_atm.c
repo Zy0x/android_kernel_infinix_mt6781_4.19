@@ -2232,7 +2232,7 @@ static int adp_cpu_set_cur_state
 
 	if (prev_active_state && !cl_dev_adp_cpu_state_active
 		&& tscpu_g_curr_temp > current_ETJ)
-		tscpu_printk("[Warning] active 1 -> 0 but Tc(%d) > cetj(%d)\n",
+		tscpu_dprintk("[Warning] active 1 -> 0 but Tc(%d) > cetj(%d)\n",
 			tscpu_g_curr_temp, current_ETJ);
 
 

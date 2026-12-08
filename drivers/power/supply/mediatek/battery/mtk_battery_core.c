@@ -1286,6 +1286,13 @@ static void fg_custom_part_ntc_table(const struct device_node *np,
 		gm.rbat.type, gm.rbat.rbat_pull_up_r);
 
 	fg_read_dts_val(np, "rbat_temperature_table_num", &saddles, 1);
+	if (saddles > 21) {
+		bm_err("%s : clamp rbat_temperature_table_num %d -> 21\n",
+		       __func__, saddles);
+		saddles = 21;
+	} else if (saddles < 0) {
+		saddles = 0;
+	}
 	bm_err("%s : rbat_temperature_table_num(%d)\n", __func__, saddles);
 
 	idx = 0;

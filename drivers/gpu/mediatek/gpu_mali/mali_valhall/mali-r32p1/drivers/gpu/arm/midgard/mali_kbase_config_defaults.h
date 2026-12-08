@@ -88,7 +88,7 @@ enum {
  * Default period for DVFS sampling (can be overridden by platform header)
  */
 #ifndef DEFAULT_PM_DVFS_PERIOD
-#define DEFAULT_PM_DVFS_PERIOD 100 /* 100ms */
+#define DEFAULT_PM_DVFS_PERIOD 25 /* 25ms responsive 120Hz default (Virtues R1.180) */
 #endif
 
 /**
