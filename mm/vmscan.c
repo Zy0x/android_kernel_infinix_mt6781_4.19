@@ -3075,7 +3075,8 @@ static bool inc_min_seq(struct lruvec *lruvec, int type)
 	return true;
 }
 
-static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
+static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swappiness,
+		       bool force_file_age)
 {
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
@@ -3106,7 +3107,8 @@ static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	if (file_tot && seq_file - lrugen->min_seq[1] < MAX_NR_GENS - 1) {
 		if (!file_min ||
 		    (file_min < MIN_LRU_BATCH && file_tot > file_min) ||
-		    (file_min * 4 < file_tot))
+		    (file_min * 4 < file_tot) ||
+		    (force_file_age && file_min > 0))
 			need_file = true;
 	}
 
@@ -3431,6 +3433,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 	unsigned long reclaimed = 0;
 	struct blk_plug plug;
 	int tries = 0;
+	bool zero_reclaim = false;
 
 	if (!lru_gen_total_pages(lruvec, sc->reclaim_idx, swappiness > 0))
 		return;
@@ -3440,7 +3443,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 		unsigned long prev_scanned = sc->nr_scanned;
 		unsigned long r;
 
-		age_lruvec(lruvec, sc, swappiness);
+		age_lruvec(lruvec, sc, swappiness, zero_reclaim);
 		if (current_is_kswapd() && sc->priority > DEF_PRIORITY - 3 && lru_gen_min_ttl) {
 			struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 			unsigned long file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
@@ -3453,12 +3456,14 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 				break;
 		}
 		r = evict_pages(lruvec, sc, swappiness);
+		zero_reclaim = (r == 0);
 		reclaimed += r;
 		cond_resched();
 
 		if (sc->nr_reclaimed + reclaimed >= nr_to_reclaim)
 			break;
-		if (!r && tries >= MAX_NR_GENS &&
+		if (!r &&
+		    tries >= (current_is_kswapd() ? MAX_NR_GENS * 2 : MAX_NR_GENS) &&
 		    (sc->priority > DEF_PRIORITY - 4 || sc->nr_scanned == prev_scanned))
 			break;
 	}
