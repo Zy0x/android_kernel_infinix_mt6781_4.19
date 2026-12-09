@@ -1011,6 +1011,12 @@ void Boot_Update_Firmware(struct kthread_work *work)
 
 	mutex_lock(&ts->lock);
 
+	if (nvt_is_display_suspended()) {
+		NVT_LOG("Boot_Update_Firmware skipped while display suspended\n");
+		mutex_unlock(&ts->lock);
+		return;
+	}
+
 	if (ts->fw_ver == 0)
 		nvt_get_fw_info();
 
@@ -1027,8 +1033,10 @@ void Boot_Update_Firmware(struct kthread_work *work)
 			}
 			if (ts && ts->mmap)
 				nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-			nvt_irq_enable(true);
-			bTouchIsAwake = 1;
+			if (!nvt_is_display_suspended()) {
+				nvt_irq_enable(true);
+				bTouchIsAwake = 1;
+			}
 			mutex_unlock(&ts->lock);
 			return;
 		}
@@ -1049,8 +1057,10 @@ void Boot_Update_Firmware(struct kthread_work *work)
 	}
 	if (ts && ts->mmap)
 		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-	nvt_irq_enable(true);
-	bTouchIsAwake = 1;
+	if (!nvt_is_display_suspended()) {
+		nvt_irq_enable(true);
+		bTouchIsAwake = 1;
+	}
 	mutex_unlock(&ts->lock);
 }
 #endif				/* BOOT_UPDATE_FIRMWARE */

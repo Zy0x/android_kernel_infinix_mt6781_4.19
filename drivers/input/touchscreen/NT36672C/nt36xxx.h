@@ -280,6 +280,7 @@ void nvt_reset_touch_stats(void);
 void nvt_set_irq_big_cores(bool enable);
 void nvt_irq_enable(bool enable);
 extern uint8_t bTouchIsAwake;
+bool nvt_is_display_suspended(void);
 #if NVT_TOUCH_ESD_PROTECT
 extern void nvt_esd_check_enable(uint8_t enable);
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */

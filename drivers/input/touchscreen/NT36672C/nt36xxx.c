@@ -73,6 +73,7 @@ static void nvt_ts_early_suspend(struct early_suspend *h);
 static void nvt_ts_late_resume(struct early_suspend *h);
 #endif
 
+static int32_t nvt_ts_resume_internal(struct device *dev, bool force_reinit);
 static int32_t nvt_ts_resume(struct device *dev);
 static int32_t nvt_ts_suspend(struct device *dev);
 
@@ -144,6 +145,12 @@ const struct mtk_chip_config spi_ctrdata = {
 #endif
 
 uint8_t bTouchIsAwake;
+static bool nvt_display_suspended;
+
+bool nvt_is_display_suspended(void)
+{
+	return READ_ONCE(nvt_display_suspended);
+}
 #if WAKEUP_GESTURE
 static bool nvt_irq_wake_enabled;
 #endif
@@ -1693,6 +1700,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		uint8_t finger_status = point_data[1] & 0x07;
 		uint8_t finger_id = point_data[1] >> 3;
 		if ((finger_status == 0x01 || finger_status == 0x02) && (finger_id >= 1 && finger_id <= ts->max_touch_num)) {
+			if (READ_ONCE(nvt_display_suspended)) {
+				pr_info_ratelimited("[novatek,NVT-ts-spi] Ignoring residual normal touch during display suspend\n");
+				mutex_unlock(&ts->lock);
+				return IRQ_HANDLED;
+			}
 			NVT_LOG("Auto-healing: normal touch received while bTouchIsAwake=0, auto-resuming\n");
 			bTouchIsAwake = 1;
 		} else {
@@ -1950,10 +1962,9 @@ static int nvt_tp_power_on_reinit(void)
 	/*
 	 * When LCM sends DCS packets or toggles hardware reset on TDDI IC,
 	 * touch controller must perform bootloader reset and REK calibration.
-	 * Force bTouchIsAwake = 0 so nvt_ts_resume will unconditionally execute.
+	 * Force unconditional reinit under ts->lock via nvt_ts_resume_internal().
 	 */
-	bTouchIsAwake = 0;
-	ret = nvt_ts_resume(&ts->client->dev);
+	ret = nvt_ts_resume_internal(&ts->client->dev, true);
 	if (ret)
 		pr_info("%s is called resume failed %d\n", __func__, ret);
 
@@ -2604,7 +2615,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	uint32_t i = 0;
 #endif
 
-	if (!bTouchIsAwake) {
+	if (!bTouchIsAwake && READ_ONCE(nvt_display_suspended)) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
 	}
@@ -2620,8 +2631,15 @@ static int32_t nvt_ts_suspend(struct device *dev)
 
 	mutex_lock(&ts->lock);
 
+	if (!bTouchIsAwake && READ_ONCE(nvt_display_suspended)) {
+		mutex_unlock(&ts->lock);
+		NVT_LOG("Touch is already suspend\n");
+		return 0;
+	}
+
 	NVT_LOG("start\n");
 
+	WRITE_ONCE(nvt_display_suspended, true);
 	bTouchIsAwake = 0;
 	nvt_update_touch_qos(false);
 	nvt_reset_micro_slots();
@@ -2677,14 +2695,19 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_resume(struct device *dev)
+static int32_t nvt_ts_resume_internal(struct device *dev, bool force_reinit)
 {
-	if (bTouchIsAwake) {
+	int32_t ret;
+
+	mutex_lock(&ts->lock);
+
+	WRITE_ONCE(nvt_display_suspended, false);
+
+	if (!force_reinit && bTouchIsAwake) {
+		mutex_unlock(&ts->lock);
 		NVT_LOG("Touch is already resume\n");
 		return 0;
 	}
-
-	mutex_lock(&ts->lock);
 
 	NVT_LOG("start\n");
 
@@ -2701,7 +2724,24 @@ static int32_t nvt_ts_resume(struct device *dev)
 #endif
 	nvt_bootloader_reset();
 	nvt_boot_ready();
-	nvt_check_fw_reset_state(RESET_STATE_REK);
+	ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+	if (ret != 0) {
+		NVT_ERR("nvt_ts_resume: RESET_STATE_REK failed (%d), retrying eng+bootloader reset\n", ret);
+		nvt_eng_reset();
+		mdelay(5);
+		nvt_bootloader_reset();
+		nvt_boot_ready();
+		ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+#if BOOT_UPDATE_FIRMWARE
+		if (ret != 0 && ts->fw_ver > 0) {
+			NVT_ERR("nvt_ts_resume: REK retry failed (%d), reloading firmware\n", ret);
+			if (nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME) == 0) {
+				nvt_boot_ready();
+				ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+			}
+		}
+#endif
+	}
 
 	/* Always ensure IRQ is re-armed on resume */
 	nvt_irq_enable(true);
@@ -2720,7 +2760,12 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	NVT_LOG("end\n");
 
-	return 0;
+	return ret;
+}
+
+static int32_t nvt_ts_resume(struct device *dev)
+{
+	return nvt_ts_resume_internal(dev, false);
 }
 
 
