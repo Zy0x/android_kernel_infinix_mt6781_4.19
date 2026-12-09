@@ -319,40 +319,40 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 	if (enable) {
 		if (tran_extamp_on)
 			goto out;
-		/* Depop: sync SoundControl state, mute digital + analog before PA wake */
+		/* Depop v2: lock digital=0 + analog=-40dB before pulsing dual PAs */
 		mt6358_sound_control_set_extamp_state(true);
-		mt6781_adda_dl_gain_fade(true);
+		mt6781_adda_dl_depop_arm();
 		mt6358_sound_control_extamp_depop(true);
-		usleep_range(1500, 2000);
+		usleep_range(2000, 2500);
 		/* Pulse both top speaker (GPIO 164) and bottom speaker (GPIO 165) in silence */
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			tran_pulse_gpio(tran_extamp_gpio, tran_extamp_mode);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
-		msleep(40);
-		/* Charge-pump settled: smooth ZCD analog + AFE digital fade-in */
+		msleep(55);
+		/* Charge-pump settled: restore analog ZCD in digital silence, defer AFE fade-in to DL1 start */
 		mt6358_sound_control_extamp_depop(false);
-		mt6781_adda_dl_gain_fade(false);
-		pr_info("tran_ext_amp_switch+++ ON depop (gpio1=%d gpio2=%d)\n",
+		mt6781_adda_dl_depop_schedule_fallback(60);
+		pr_info("tran_ext_amp_switch+++ ON depop-v2 (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
 			goto out;
-		/* Depop: smooth fade-out before PA shutdown + wait Hi-Z before HP disable */
-		mt6781_adda_dl_gain_fade(true);
+		/* Depop v2: mute digital + -40dB analog before PA shutdown + wait 7-8ms Hi-Z */
+		mt6781_adda_dl_depop_disarm(true);
 		mt6358_sound_control_extamp_depop(true);
-		usleep_range(1000, 1500);
+		usleep_range(1500, 2000);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			gpio_set_value(tran_extamp_gpio, 0);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			gpio_set_value(tran_dual_spk_gpio, 0);
-		usleep_range(3500, 4500);
+		usleep_range(7000, 8000);
 		tran_extamp_on = false;
 		mt6358_sound_control_set_extamp_state(false);
 		mt6358_sound_control_extamp_depop(false);
 		mt6781_adda_dl_gain_fade(false);
-		pr_info("tran_ext_amp_switch+++ OFF depop\n");
+		pr_info("tran_ext_amp_switch+++ OFF depop-v2\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);

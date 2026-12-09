@@ -34,12 +34,11 @@ static void *ion_page_pool_alloc_pages(struct ion_page_pool *pool)
 	page = alloc_pages(pool->gfp_mask, pool->order);
 	end = sched_clock();
 
-	if ((end - start > 10000000ULL) &&
-	    (end - last_alloc_ts > 1000000000ULL)) { /* unit is ns, 1s */
+	if ((end - start > 25000000ULL) &&
+	    (end - READ_ONCE(last_alloc_ts) > 5000000000ULL)) { /* unit is ns, 5s */
 		IONMSG("warn: alloc pages order: %d time: %lld ns\n",
 		       pool->order, end - start);
-		show_free_areas(0, NULL);
-		last_alloc_ts = end;
+		WRITE_ONCE(last_alloc_ts, end);
 	}
 
 	if (!page)

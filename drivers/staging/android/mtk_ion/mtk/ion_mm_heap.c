@@ -86,7 +86,7 @@ static unsigned int order_gfp_flags[] = {
 	(GFP_HIGHUSER | __GFP_ZERO | __GFP_NOWARN | __GFP_NORETRY) &
 	    ~__GFP_RECLAIM,
 	(GFP_HIGHUSER | __GFP_ZERO | __GFP_NOWARN | __GFP_NORETRY) &
-	    ~__GFP_DIRECT_RECLAIM,
+	    ~__GFP_RECLAIM,
 	(GFP_HIGHUSER | __GFP_ZERO)
 };
 
@@ -125,6 +125,7 @@ struct page_info {
 unsigned int caller_pid;
 unsigned int caller_tid;
 unsigned long long alloc_large_fail_ts;
+unsigned long long alloc_order4_fail_ts;
 
 static struct page *alloc_buffer_page(struct ion_system_heap *heap,
 				      struct ion_buffer *buffer,
@@ -144,7 +145,10 @@ static struct page *alloc_buffer_page(struct ion_system_heap *heap,
 	if (!page) {
 		pr_debug("[ion_dbg] alloc_pages order=%lu cache=%d\n",
 		       order, cached);
-		alloc_large_fail_ts = sched_clock();
+		if (order >= orders[0])
+			WRITE_ONCE(alloc_large_fail_ts, sched_clock());
+		else if (order == orders[1])
+			WRITE_ONCE(alloc_order4_fail_ts, sched_clock());
 		return NULL;
 	}
 
@@ -371,10 +375,14 @@ static int ion_mm_heap_allocate(struct ion_heap *heap,
 
 	start = sched_clock();
 
-	/* add time interval to alloc 64k page in low memory status*/
-	if (((start - alloc_large_fail_ts) < 1000000000) &&
-	    (ion_mm_pool_total(sys_heap, orders[0],
-				ion_buffer_cached(buffer)) < 10))
+	/* add time interval to bypass order-8/order-4 probes when fragmented */
+	if (((start - READ_ONCE(alloc_order4_fail_ts)) < 500000000ULL) &&
+	    (ion_mm_pool_total(sys_heap, orders[1],
+				ion_buffer_cached(buffer)) < 4))
+		max_order = orders[2];
+	else if (((start - READ_ONCE(alloc_large_fail_ts)) < 1000000000ULL) &&
+		 (ion_mm_pool_total(sys_heap, orders[0],
+				     ion_buffer_cached(buffer)) < 10))
 		max_order = orders[1];
 
 	caller_pid = (unsigned int)current->pid;
@@ -2397,8 +2405,10 @@ int ion_mm_heap_cache_allocate(struct ion_heap *heap,
 	INIT_LIST_HEAD(&pages);
 	start = sched_clock();
 
-	/* add time interval to alloc 64k page in low memory status*/
-	if ((start - alloc_large_fail_ts) < 500000000)
+	/* add time interval to bypass order-8/order-4 probes when fragmented */
+	if ((start - READ_ONCE(alloc_order4_fail_ts)) < 500000000ULL)
+		max_order = orders[2];
+	else if ((start - READ_ONCE(alloc_large_fail_ts)) < 500000000ULL)
 		max_order = orders[1];
 
 	while (size_remaining > 0) {

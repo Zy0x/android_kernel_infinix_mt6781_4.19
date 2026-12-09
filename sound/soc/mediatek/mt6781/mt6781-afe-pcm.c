@@ -211,6 +211,8 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 					       1 << irq_data->irq_en_shift,
 					       1 << irq_data->irq_en_shift);
 #endif
+		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+			mt6781_adda_dl_depop_notify_start();
 		return 0;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:

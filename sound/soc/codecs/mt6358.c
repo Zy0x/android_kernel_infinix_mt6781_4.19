@@ -895,6 +895,7 @@ static int sc_spk_gain;
 static int sc_mic_gain;
 static bool sc_highperf_mode;
 static bool sc_extamp_active;
+static bool sc_extamp_depop_muted;
 static int sc_hp_base_idx = 6; /* X698 SPK_HP/HS HAL default (+2 dB) */
 
 bool mt6358_sound_control_is_highperf(void)
@@ -979,6 +980,11 @@ static void mt6358_sc_sync_hw_dl(struct mt6358_priv *priv, unsigned int id)
 	int base_idx, eff_idx;
 
 	if (!priv || !priv->regmap)
+		return;
+
+	if (READ_ONCE(sc_extamp_depop_muted) &&
+	    (id == AUDIO_ANALOG_VOLUME_HPOUTL ||
+	     id == AUDIO_ANALOG_VOLUME_HPOUTR))
 		return;
 
 	base_idx = priv->ana_gain[id];
@@ -1080,6 +1086,7 @@ void mt6358_sound_control_extamp_depop(bool mute)
 	cur_l = (reg_val & RG_AUDHPLGAIN_MASK_SFT) >> RG_AUDHPLGAIN_SFT;
 
 	if (mute) {
+		WRITE_ONCE(sc_extamp_depop_muted, true);
 		if (cur_l < DL_GAIN_N_10DB) {
 			for (idx = cur_l + 1; idx <= DL_GAIN_N_10DB; idx++) {
 				if (is_valid_hp_pga_idx(idx)) {
@@ -1090,14 +1097,18 @@ void mt6358_sound_control_extamp_depop(bool mute)
 					usleep_range(200, 300);
 				}
 			}
-		} else if (cur_l != DL_GAIN_N_10DB && cur_l != DL_GAIN_N_40DB) {
+		}
+		if (cur_l != DL_GAIN_N_40DB) {
 			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
+					   DL_GAIN_REG_MASK, DL_GAIN_N_40DB_REG);
+			usleep_range(300, 500);
 		}
 	} else {
 		int base_l = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTL];
 		int base_r = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTR];
 		int eff_l, eff_r, start_idx, step;
+
+		WRITE_ONCE(sc_extamp_depop_muted, false);
 
 		if (base_l == PGA_MINUS_40_DB_REG_VAL ||
 		    base_l == HP_PGA_MINUS_40_DB_REG_VAL)
@@ -1107,7 +1118,14 @@ void mt6358_sound_control_extamp_depop(bool mute)
 						   base_l);
 		eff_r = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTR,
 						   base_r);
-		start_idx = (cur_l <= DL_GAIN_N_10DB) ? cur_l : DL_GAIN_N_10DB;
+		if (cur_l == DL_GAIN_N_40DB || cur_l > DL_GAIN_N_10DB) {
+			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
+					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
+			usleep_range(300, 500);
+			start_idx = DL_GAIN_N_10DB;
+		} else {
+			start_idx = cur_l;
+		}
 		step = (eff_l >= start_idx) ? 1 : -1;
 
 		for (idx = start_idx; idx != eff_l; idx += step) {
@@ -1118,7 +1136,7 @@ void mt6358_sound_control_extamp_depop(bool mute)
 						   MT6358_ZCD_CON2,
 						   DL_GAIN_REG_MASK,
 						   (next_idx << 7) | next_idx);
-				usleep_range(200, 300);
+				usleep_range(250, 350);
 			}
 		}
 

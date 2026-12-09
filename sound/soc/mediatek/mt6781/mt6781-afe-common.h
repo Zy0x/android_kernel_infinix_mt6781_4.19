@@ -247,6 +247,10 @@ int mt6781_set_rch_dc_compensation(int value);
 int mt6781_adda_dl_gain_control(bool mute);
 int mt6781_adda_dl_gain_sync(void);
 int mt6781_adda_dl_gain_fade(bool mute);
+void mt6781_adda_dl_depop_arm(void);
+void mt6781_adda_dl_depop_schedule_fallback(unsigned int delay_ms);
+void mt6781_adda_dl_depop_notify_start(void);
+void mt6781_adda_dl_depop_disarm(bool mute_now);
 
 int mt6781_dai_set_priv(struct mtk_base_afe *afe, int id,
 			int priv_size, const void *priv_data);
