@@ -1438,8 +1438,8 @@ static enum page_references page_check_references(struct page *page,
 	int referenced_ptes, referenced_page;
 	unsigned long vm_flags;
 
-	referenced_ptes = page_referenced(page, 1, sc->target_mem_cgroup,
-					  &vm_flags);
+	referenced_ptes = page_referenced_reclaim(page, 1, sc->target_mem_cgroup,
+						  &vm_flags, sc->priority > 1);
 	referenced_page = TestClearPageReferenced(page);
 
 	/*
@@ -3075,17 +3075,25 @@ static bool inc_min_seq(struct lruvec *lruvec, int type)
 	return true;
 }
 
-static bool mglru_file_thrashing(struct lru_gen_struct *lrugen)
+static bool mglru_file_thrashing(struct lru_gen_struct *lrugen,
+				 unsigned long file_pages)
 {
-	int hist = lru_gen_from_seq(READ_ONCE(lrugen->min_seq[1]));
-	unsigned long avg_ref = READ_ONCE(lrugen->avg_refaulted[1][0]) +
-				READ_ONCE(lrugen->avg_refaulted[1][1]);
-	unsigned long avg_tot = READ_ONCE(lrugen->avg_total[1][0]) +
-				READ_ONCE(lrugen->avg_total[1][1]);
-	unsigned long cur_ref = READ_ONCE(lrugen->refaulted[hist][1][0]) +
-				READ_ONCE(lrugen->refaulted[hist][1][1]);
-	unsigned long cur_ev = READ_ONCE(lrugen->evicted[hist][1][0]) +
-			       READ_ONCE(lrugen->evicted[hist][1][1]);
+	int hist;
+	unsigned long avg_ref, avg_tot, cur_ref, cur_ev;
+
+	/* Never trigger forced ZRAM swap-out while healthy >=1.5GB file cache remains */
+	if (file_pages >= 384000UL)
+		return false;
+
+	hist = lru_gen_from_seq(READ_ONCE(lrugen->min_seq[1]));
+	avg_ref = READ_ONCE(lrugen->avg_refaulted[1][0]) +
+		  READ_ONCE(lrugen->avg_refaulted[1][1]);
+	avg_tot = READ_ONCE(lrugen->avg_total[1][0]) +
+		  READ_ONCE(lrugen->avg_total[1][1]);
+	cur_ref = READ_ONCE(lrugen->refaulted[hist][1][0]) +
+		  READ_ONCE(lrugen->refaulted[hist][1][1]);
+	cur_ev = READ_ONCE(lrugen->evicted[hist][1][0]) +
+		 READ_ONCE(lrugen->evicted[hist][1][1]);
 
 	/* >=25% file workingset refault rate over non-trivial sample unlocks cold anon offload */
 	if (avg_tot >= 64 && avg_ref * 4 >= avg_tot)
@@ -3101,7 +3109,7 @@ static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 	bool can_swap = swappiness > 0;
 	unsigned long file_pages;
-	bool file_thrash = mglru_file_thrashing(lrugen);
+	bool file_thrash;
 	bool skip_anon_swap;
 	unsigned long seq_anon, seq_file;
 	unsigned long anon_min, anon_tot;
@@ -3118,6 +3126,7 @@ static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	seq_file = lrugen->max_seq[1];
 	file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
 		     node_page_state(pgdat, NR_INACTIVE_FILE);
+	file_thrash = mglru_file_thrashing(lrugen, file_pages);
 	skip_anon_swap = !can_swap ||
 			 (swappiness <= 10 && sc->priority > 3 && file_pages >= 40960UL && !file_thrash);
 
@@ -3209,16 +3218,17 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 	unsigned long anon_avail, file_avail;
 	unsigned long file_pages;
-	bool file_thrash = mglru_file_thrashing(lrugen);
+	bool file_thrash;
 	int eff_swap;
 	u64 anon_cost, file_cost;
 
 	if (!swappiness)
 		return 1;
 
-	/* Virtues R1.128/R1.190 File Shield with dynamic refault-storm escape hatch */
+	/* Virtues R1.128/R1.191 File Shield with tight <1.5GB refault-storm escape hatch */
 	file_pages = node_page_state(lruvec_pgdat(lruvec), NR_ACTIVE_FILE) +
 		     node_page_state(lruvec_pgdat(lruvec), NR_INACTIVE_FILE);
+	file_thrash = mglru_file_thrashing(lrugen, file_pages);
 
 	if (swappiness <= 10 && priority > 3 && file_pages >= 40960UL && !file_thrash)
 		return 1;
@@ -3242,7 +3252,7 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 			return anon_prot ? 1 : 0;
 	}
 
-	eff_swap = file_thrash ? max(swappiness, 50) : swappiness;
+	eff_swap = file_thrash ? max(swappiness, 25) : swappiness;
 	{
 		int hist = lru_gen_from_seq(READ_ONCE(lrugen->min_seq[1]));
 		u64 file_ref = READ_ONCE(lrugen->avg_refaulted[1][0]) +
@@ -3261,8 +3271,9 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 		if (anon_ref == 0) {
 			u64 file_refault_pct = min_t(u64, 100,
 				(file_ref * 100) / (file_tot + 64));
-			u64 file_penalty = 1 + (file_refault_pct / 4);
-			u64 norm_anon = max_t(u64, anon_tot, file_tot >> 1);
+			u64 file_penalty = 1 + (file_refault_pct / 12);
+			u64 norm_anon = file_thrash ?
+				max_t(u64, anon_tot, file_tot >> 2) : anon_tot;
 
 			anon_cost = (file_tot + 1) * (200 - eff_swap);
 			file_cost = (norm_anon + 1) * max(eff_swap, 1) * file_penalty;
@@ -3379,14 +3390,14 @@ static unsigned long isolate_pages(struct lruvec *lruvec, struct scan_control *s
 }
 
 static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
-				 int swappiness)
+				 int swappiness, bool *scanned_anon_zero)
 {
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	int type = get_type_to_scan(lruvec, swappiness, sc->reclaim_idx, sc->priority);
 	int tier_idx = get_tier_idx(lruvec, type);
 	unsigned long file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
 				   node_page_state(pgdat, NR_INACTIVE_FILE);
-	bool file_thrash = mglru_file_thrashing(&lruvec->lrugen);
+	bool file_thrash = mglru_file_thrashing(&lruvec->lrugen, file_pages);
 	bool allow_anon_fallback = swappiness > 0 &&
 				   (swappiness > 10 || sc->priority <= 3 ||
 				    file_pages < 40960UL || file_thrash);
@@ -3458,6 +3469,9 @@ static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 	mem_cgroup_uncharge_list(&list);
 	free_unref_page_list(&list);
 
+	if (scanned_anon_zero)
+		*scanned_anon_zero = (type == 0 && !nr_reclaimed);
+
 	return nr_reclaimed;
 }
 
@@ -3469,6 +3483,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 	unsigned long reclaimed = 0;
 	struct blk_plug plug;
 	int tries = 0;
+	int anon_zero_cnt = 0;
 
 	if (!lru_gen_total_pages(lruvec, sc->reclaim_idx, swappiness > 0))
 		return;
@@ -3476,22 +3491,29 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 	blk_start_plug(&plug);
 	while (tries++ < MAX_NR_GENS * 4) {
 		unsigned long prev_scanned = sc->nr_scanned;
+		bool anon_zero = false;
 		unsigned long r;
 
 		age_lruvec(lruvec, sc, swappiness);
 		if (current_is_kswapd() && sc->priority > DEF_PRIORITY - 3 && lru_gen_min_ttl) {
-			struct pglist_data *pgdat = lruvec_pgdat(lruvec);
+			struct pglist_data *pgdat __maybe_unused = lruvec_pgdat(lruvec);
 			unsigned long file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
 						   node_page_state(pgdat, NR_INACTIVE_FILE);
 			bool skip_anon = !swappiness ||
 					 (swappiness <= 10 && sc->priority > 3 && file_pages >= 40960UL &&
-					  !mglru_file_thrashing(&lruvec->lrugen));
+					  !mglru_file_thrashing(&lruvec->lrugen, file_pages));
 
 			if (lru_gen_type_protected(lruvec, 1) &&
 			    (skip_anon || lru_gen_type_protected(lruvec, 0)))
 				break;
 		}
-		r = evict_pages(lruvec, sc, swappiness);
+		r = evict_pages(lruvec, sc, swappiness, &anon_zero);
+		if (anon_zero) {
+			if (++anon_zero_cnt >= 2)
+				swappiness = 0;
+		} else if (r) {
+			anon_zero_cnt = 0;
+		}
 		reclaimed += r;
 		cond_resched();
 

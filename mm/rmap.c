@@ -49,6 +49,7 @@
 #include <linux/mm_inline.h>
 #include <linux/sched/mm.h>
 #include <linux/sched/task.h>
+#include <linux/sched/sysctl.h>
 #include <linux/pagemap.h>
 #include <linux/swap.h>
 #include <linux/swapops.h>
@@ -748,6 +749,7 @@ struct page_referenced_arg {
 	int referenced;
 	unsigned long vm_flags;
 	struct mem_cgroup *memcg;
+	bool protect_game_anon;
 };
 /*
  * arg: page_referenced_arg will be passed
@@ -801,6 +803,26 @@ static bool page_referenced_one(struct page *page, struct vm_area_struct *vma,
 		.address = address,
 	};
 	int referenced = 0;
+
+#ifdef CONFIG_MEMCG
+	if (pra->protect_game_anon && PageAnon(page) && vma->vm_mm) {
+		int gpid = READ_ONCE(sysctl_sol_game_pid);
+
+		if (unlikely(gpid > 0)) {
+			struct task_struct *owner;
+
+			rcu_read_lock();
+			owner = rcu_dereference(vma->vm_mm->owner);
+			if (owner && owner->tgid == gpid) {
+				rcu_read_unlock();
+				pra->referenced++;
+				pra->vm_flags |= vma->vm_flags;
+				return false;
+			}
+			rcu_read_unlock();
+		}
+	}
+#endif
 
 	while (page_vma_mapped_walk(&pvmw)) {
 		address = pvmw.address;
@@ -876,15 +898,17 @@ static bool invalid_page_referenced_vma(struct vm_area_struct *vma, void *arg)
  * Quick test_and_clear_referenced for all mappings to a page,
  * returns the number of ptes which referenced the page.
  */
-int page_referenced(struct page *page,
-		    int is_locked,
-		    struct mem_cgroup *memcg,
-		    unsigned long *vm_flags)
+static int __page_referenced(struct page *page,
+			     int is_locked,
+			     struct mem_cgroup *memcg,
+			     unsigned long *vm_flags,
+			     bool protect_game_anon)
 {
 	int we_locked = 0;
 	struct page_referenced_arg pra = {
 		.mapcount = total_mapcount(page),
 		.memcg = memcg,
+		.protect_game_anon = protect_game_anon,
 	};
 	struct rmap_walk_control rwc = {
 		.rmap_one = page_referenced_one,
@@ -921,6 +945,24 @@ int page_referenced(struct page *page,
 		unlock_page(page);
 
 	return pra.referenced;
+}
+
+int page_referenced(struct page *page,
+		    int is_locked,
+		    struct mem_cgroup *memcg,
+		    unsigned long *vm_flags)
+{
+	return __page_referenced(page, is_locked, memcg, vm_flags, false);
+}
+
+int page_referenced_reclaim(struct page *page,
+			    int is_locked,
+			    struct mem_cgroup *memcg,
+			    unsigned long *vm_flags,
+			    bool protect_game_anon)
+{
+	return __page_referenced(page, is_locked, memcg, vm_flags,
+				 protect_game_anon);
 }
 
 static bool page_mkclean_one(struct page *page, struct vm_area_struct *vma,

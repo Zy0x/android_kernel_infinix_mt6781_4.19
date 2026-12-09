@@ -213,6 +213,9 @@ static inline void page_dup_rmap(struct page *page, bool compound)
  */
 int page_referenced(struct page *, int is_locked,
 			struct mem_cgroup *memcg, unsigned long *vm_flags);
+int page_referenced_reclaim(struct page *, int is_locked,
+			    struct mem_cgroup *memcg, unsigned long *vm_flags,
+			    bool protect_game_anon);
 
 bool try_to_unmap(struct page *page, enum ttu_flags flags,
 				struct vm_area_struct *vma);
@@ -306,6 +309,15 @@ void rmap_walk_locked(struct page *page, struct rmap_walk_control *rwc);
 static inline int page_referenced(struct page *page, int is_locked,
 				  struct mem_cgroup *memcg,
 				  unsigned long *vm_flags)
+{
+	*vm_flags = 0;
+	return 0;
+}
+
+static inline int page_referenced_reclaim(struct page *page, int is_locked,
+					  struct mem_cgroup *memcg,
+					  unsigned long *vm_flags,
+					  bool protect_game_anon)
 {
 	*vm_flags = 0;
 	return 0;
