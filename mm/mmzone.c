@@ -107,11 +107,13 @@ void lru_gen_init_lruvec(struct lruvec *lruvec)
 	int gen, type, zone;
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 
-	lrugen->max_seq = MIN_NR_GENS;
 	lrugen->enabled = READ_ONCE(lru_gen_want_enabled);
 
-	for (i = 0; i < MAX_NR_GENS; i++)
-		lrugen->timestamps[i] = jiffies;
+	for (type = 0; type < ANON_AND_FILE; type++) {
+		lrugen->max_seq[type] = MIN_NR_GENS;
+		for (i = 0; i < MAX_NR_GENS; i++)
+			lrugen->timestamps[type][i] = jiffies;
+	}
 
 	for_each_gen_type_zone(gen, type, zone)
 		INIT_LIST_HEAD(&lrugen->lists[gen][type][zone]);

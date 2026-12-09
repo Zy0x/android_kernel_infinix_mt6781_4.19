@@ -65,9 +65,9 @@ static inline int lru_gen_from_seq(unsigned long seq)
 	return seq % MAX_NR_GENS;
 }
 
-static inline bool lru_gen_is_active(struct lruvec *lruvec, int gen)
+static inline bool lru_gen_is_active(struct lruvec *lruvec, int gen, int type)
 {
-	unsigned long max_seq = lruvec->lrugen.max_seq;
+	unsigned long max_seq = lruvec->lrugen.max_seq[type];
 
 	VM_WARN_ON_ONCE(gen >= MAX_NR_GENS);
 
@@ -122,21 +122,21 @@ static inline void lru_gen_update_size(struct lruvec *lruvec, struct page *page,
 			   lrugen->nr_pages[new_gen][type][zone] + delta);
 
 	if (old_gen < 0) {
-		if (lru_gen_is_active(lruvec, new_gen))
+		if (lru_gen_is_active(lruvec, new_gen, type))
 			lru += LRU_ACTIVE;
 		update_lru_size(lruvec, lru, zone, delta);
 		return;
 	}
 
 	if (new_gen < 0) {
-		if (lru_gen_is_active(lruvec, old_gen))
+		if (lru_gen_is_active(lruvec, old_gen, type))
 			lru += LRU_ACTIVE;
 		update_lru_size(lruvec, lru, zone, -delta);
 		return;
 	}
 
-	if (lru_gen_is_active(lruvec, old_gen) != lru_gen_is_active(lruvec, new_gen)) {
-		int adj = lru_gen_is_active(lruvec, new_gen) ? LRU_ACTIVE : 0;
+	if (lru_gen_is_active(lruvec, old_gen, type) != lru_gen_is_active(lruvec, new_gen, type)) {
+		int adj = lru_gen_is_active(lruvec, new_gen, type) ? LRU_ACTIVE : 0;
 
 		update_lru_size(lruvec, lru + (adj ^ LRU_ACTIVE), zone, -delta);
 		update_lru_size(lruvec, lru + adj, zone, delta);
@@ -159,11 +159,11 @@ static inline bool lru_gen_add_page(struct lruvec *lruvec, struct page *page,
 		return false;
 
 	if (PageActive(page) || (type && (PageWorkingset(page) || PageReferenced(page))))
-		gen = lru_gen_from_seq(lrugen->max_seq);
+		gen = lru_gen_from_seq(lrugen->max_seq[type]);
 	else if (!type && !reclaiming)
-		gen = lru_gen_from_seq(lrugen->max_seq);
+		gen = lru_gen_from_seq(lrugen->max_seq[type]);
 	else if (reclaiming)
-		gen = lru_gen_from_seq(min(lrugen->min_seq[type] + 1, lrugen->max_seq));
+		gen = lru_gen_from_seq(min(lrugen->min_seq[type] + 1, lrugen->max_seq[type]));
 	else
 		gen = lru_gen_from_seq(lrugen->min_seq[type]);
 

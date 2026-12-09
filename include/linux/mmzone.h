@@ -257,12 +257,12 @@ enum {
 			for ((zone) = 0; (zone) < MAX_NR_ZONES; (zone)++)
 
 struct lru_gen_struct {
-	/* the aging increments the youngest generation number */
-	unsigned long max_seq;
+	/* the aging increments the youngest generation number per type */
+	unsigned long max_seq[ANON_AND_FILE];
 	/* the eviction increments the oldest generation numbers */
 	unsigned long min_seq[ANON_AND_FILE];
-	/* the birth time of each generation in jiffies */
-	unsigned long timestamps[MAX_NR_GENS];
+	/* the birth time of each generation in jiffies per type */
+	unsigned long timestamps[ANON_AND_FILE][MAX_NR_GENS];
 	/* the multi-gen LRU lists, lazily sorted on eviction */
 	struct list_head lists[MAX_NR_GENS][ANON_AND_FILE][MAX_NR_ZONES];
 	/* the multi-gen LRU sizes, eventually consistent */
