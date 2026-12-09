@@ -943,6 +943,7 @@ static u32 sd_saved_uhs_caps;
 static u32 sd_saved_f_max;
 static bool sd_96m_demoted;
 static unsigned long sd_stepdown_jiffies;
+static unsigned long sd_last_reset_done_jiffies;
 static bool mmc_sd_step_down_tier(struct mmc_host *host);
 
 int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
@@ -1381,15 +1382,23 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	static unsigned long last_reset_jiffies;
 	int max_retries = 1;
 	unsigned long decay_window = 15 * HZ;
+	int err;
 
-	/* R1.131/R1.166 Zero-EIO SD Recovery:
-	 * 96M->78M (1 POR) -> 48M HS (2 PORs) -> 24M DS (1 POR / 30s window).
+	if (sd_last_reset_done_jiffies &&
+	    time_before(jiffies, sd_last_reset_done_jiffies + msecs_to_jiffies(250))) {
+		pr_info_ratelimited("%s: coalescing back-to-back hw_reset (<250ms since clean POR, keeping f_max=%u)\n",
+				    mmc_hostname(host), host->f_max);
+		return 0;
+	}
+
+	/* R1.131/R1.186 Zero-EIO SD Recovery:
+	 * 96M->78M (1 POR) -> 48M HS (3 PORs across 4 hs_phase states) -> 24M DS.
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
 		max_retries = 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
-		max_retries = 1;
+		max_retries = 3;
 		decay_window = 30 * HZ;
 	}
 
@@ -1406,7 +1415,10 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 			mmc_hostname(host), sd_tier_retries, max_retries, host->f_max);
 	}
 	mmc_power_cycle(host, host->card->ocr);
-	return mmc_sd_init_card(host, host->card->ocr, host->card);
+	err = mmc_sd_init_card(host, host->card->ocr, host->card);
+	if (!err)
+		sd_last_reset_done_jiffies = jiffies;
+	return err;
 }
 
 static const struct mmc_bus_ops mmc_sd_ops = {
@@ -1448,8 +1460,10 @@ int mmc_sd_force_reprobe_max(struct mmc_host *host)
 
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
-	if (!err)
+	if (!err) {
+		sd_last_reset_done_jiffies = jiffies;
 		mmc_card_clr_suspended(host->card);
+	}
 	mmc_release_host(host);
 	return err;
 }
@@ -1520,8 +1534,10 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
-	if (!err)
+	if (!err) {
+		sd_last_reset_done_jiffies = jiffies;
 		mmc_card_clr_suspended(host->card);
+	}
 	mmc_release_host(host);
 	return err;
 }
@@ -1570,8 +1586,10 @@ int mmc_sd_force_hs_48mhz(struct mmc_host *host)
 
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
-	if (!err)
+	if (!err) {
+		sd_last_reset_done_jiffies = jiffies;
 		mmc_card_clr_suspended(host->card);
+	}
 	mmc_release_host(host);
 	return err;
 }

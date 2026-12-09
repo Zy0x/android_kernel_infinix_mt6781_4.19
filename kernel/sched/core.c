@@ -971,7 +971,7 @@ static __always_inline bool sol_is_game_render_task(const struct task_struct *p)
 		return false;
 	gpid = READ_ONCE(sysctl_sol_game_pid);
 	if (unlikely(gpid > 0 && p->tgid == gpid &&
-		     p->static_prio <= DEFAULT_PRIO - 10))
+		     p->static_prio <= DEFAULT_PRIO))
 		return true;
 	c = p->comm;
 	switch (c[0]) {
@@ -7921,6 +7921,29 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 	req = capacity_from_percent(buf);
 	if (req.ret)
 		return req.ret;
+
+	if (clamp_id == UCLAMP_MIN) {
+		int gpid = READ_ONCE(sysctl_sol_game_pid);
+		int boost = READ_ONCE(sysctl_sol_game_boost);
+
+		if (gpid > 0 && boost > 0) {
+			struct cgroup_subsys_state *css = of_css(of);
+			struct cgroup *cgrp = css ? css->cgroup : NULL;
+
+			if (cgrp && cgrp->kn && cgrp->kn->name &&
+			    !strcmp(cgrp->kn->name, "top-app")) {
+				unsigned int floor = min_t(unsigned int, boost,
+							   SCHED_CAPACITY_SCALE);
+
+				if (req.util < floor) {
+					req.util = floor;
+					req.percent = DIV_ROUND_CLOSEST_ULL(
+						(u64)floor * UCLAMP_PERCENT_SCALE,
+						SCHED_CAPACITY_SCALE);
+				}
+			}
+		}
+	}
 
 	static_branch_enable(&sched_uclamp_used);
 

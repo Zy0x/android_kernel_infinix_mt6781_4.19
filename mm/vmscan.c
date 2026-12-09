@@ -3197,7 +3197,7 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 	file_pages = node_page_state(lruvec_pgdat(lruvec), NR_ACTIVE_FILE) +
 		     node_page_state(lruvec_pgdat(lruvec), NR_INACTIVE_FILE);
 
-	if (swappiness <= 10 && priority > 2 && file_pages >= 40960UL)
+	if (swappiness <= 10 && priority > 3 && file_pages >= 40960UL)
 		return 1;
 
 	anon_avail = lru_gen_seq_pages(lruvec, 0, READ_ONCE(lrugen->min_seq[0]), reclaim_idx);
@@ -3208,7 +3208,7 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 	if (!anon_avail)
 		return 1;
 
-	if (priority > 2 && file_pages < 40960UL)
+	if (priority > 3 && file_pages < 40960UL)
 		return 0;
 
 	if (priority > DEF_PRIORITY - 4) {
@@ -3347,6 +3347,11 @@ static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	int type = get_type_to_scan(lruvec, swappiness, sc->reclaim_idx, sc->priority);
 	int tier_idx = get_tier_idx(lruvec, type);
+	unsigned long file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
+				   node_page_state(pgdat, NR_INACTIVE_FILE);
+	bool allow_anon_fallback = swappiness > 0 &&
+				   (swappiness > 10 || sc->priority <= 3 ||
+				    file_pages < 40960UL);
 	unsigned long nr_scanned = 0, nr_taken, nr_reclaimed;
 	struct reclaim_stat stat = {};
 	LIST_HEAD(list);
@@ -3354,9 +3359,16 @@ static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 	spin_lock_irq(&pgdat->lru_lock);
 	nr_taken = isolate_pages(lruvec, sc, type, tier_idx, &list, &nr_scanned);
 	if (!nr_taken) {
-		inc_min_seq(lruvec, type);
-		/* Fall back to alternate type (e.g. cold anon to ZRAM) instead of starving reclaim */
-		if ((1 - type) == 1 || swappiness > 0) {
+		if (inc_min_seq(lruvec, type)) {
+			unsigned long retry_scanned = 0;
+
+			tier_idx = get_tier_idx(lruvec, type);
+			nr_taken = isolate_pages(lruvec, sc, type, tier_idx,
+						 &list, &retry_scanned);
+			nr_scanned += retry_scanned;
+		}
+		/* Fall back to alternate type: ANON->FILE always allowed, FILE->ANON only under critical pressure */
+		if (!nr_taken && ((1 - type) == 1 || allow_anon_fallback)) {
 			int alt_type = 1 - type;
 			int alt_tier = get_tier_idx(lruvec, alt_type);
 			unsigned long alt_scanned = 0;
@@ -3434,7 +3446,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 			unsigned long file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
 						   node_page_state(pgdat, NR_INACTIVE_FILE);
 			bool skip_anon = !swappiness ||
-					 (swappiness <= 10 && sc->priority > 2 && file_pages >= 40960UL);
+					 (swappiness <= 10 && sc->priority > 3 && file_pages >= 40960UL);
 
 			if (lru_gen_type_protected(lruvec, 1) &&
 			    (skip_anon || lru_gen_type_protected(lruvec, 0)))
