@@ -3098,7 +3098,7 @@ static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
 		     node_page_state(pgdat, NR_INACTIVE_FILE);
 	skip_anon_swap = !can_swap ||
-			 (swappiness <= 10 && sc->priority > 2 && file_pages >= 40960UL);
+			 (swappiness <= 10 && sc->priority > 3 && file_pages >= 40960UL);
 
 	/* Independent file aging: never blocked by un-swapped anon pages */
 	file_min = lru_gen_seq_pages(lruvec, 1, lrugen->min_seq[1], sc->reclaim_idx);
@@ -3148,13 +3148,20 @@ static int mglru_get_swappiness(struct mem_cgroup *memcg, struct scan_control *s
 				swappiness = 0;
 		} else
 #endif
+		if (sc->priority <= 3 && swappiness > 0)
+			swappiness = (sc->priority <= 2) ? max_t(int, swappiness, 60) : swappiness;
+		else
 			swappiness = direct_vm_swappiness;
 	}
 	if (!sc->may_swap || mem_cgroup_get_nr_swap_pages(memcg) <= (totalswap >> 6))
 		return 0;
 #else
-	if (!current_is_kswapd() && swappiness > 20)
-		swappiness = 20;
+	if (!current_is_kswapd()) {
+		if (sc->priority <= 2 && swappiness > 0)
+			swappiness = max_t(int, swappiness, 60);
+		else if (sc->priority > 3 && swappiness > 20)
+			swappiness = 20;
+	}
 	if (!sc->may_swap || mem_cgroup_get_nr_swap_pages(memcg) <= 0)
 		return 0;
 #endif
@@ -3250,15 +3257,26 @@ static int get_tier_idx(struct lruvec *lruvec, int type)
 }
 
 static bool sort_page(struct lruvec *lruvec, struct page *page,
-		      int type, int tier_idx, int gen, int next_gen)
+		      int type, int tier_idx, int gen, int next_gen,
+		      int priority)
 {
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 	int tier = lru_gen_page_weight(page);
 	int hist = lru_gen_from_seq(lrugen->min_seq[type]);
 	int old_gen;
+	bool ref_prot;
 
-	if (!TestClearPageReferenced(page) && tier < tier_idx)
+	/* Last-resort pre-OOM reclaim must never defer isolation of reclaimable pages */
+	if (priority == 0)
 		return false;
+
+	ref_prot = TestClearPageReferenced(page);
+	if (priority <= 2) {
+		if (!ref_prot)
+			return false;
+	} else if (!ref_prot && tier < tier_idx) {
+		return false;
+	}
 
 	if (!mglru_page_set_gen(page, next_gen, &old_gen))
 		return false;
@@ -3281,21 +3299,25 @@ static unsigned long isolate_pages(struct lruvec *lruvec, struct scan_control *s
 	int gen = lru_gen_from_seq(lrugen->min_seq[type]);
 	int next_gen = lru_gen_from_seq(lrugen->min_seq[type] + 1);
 	int hist = gen;
+	unsigned long max_scan = (sc->priority <= 2) ? (SWAP_CLUSTER_MAX * 32) :
+				 (sc->priority <= DEF_PRIORITY - 4) ? (SWAP_CLUSTER_MAX * 16) :
+				 (SWAP_CLUSTER_MAX * 8);
 	unsigned long scanned = 0, taken = 0;
 	int zone;
 
 	for (zone = min_t(int, sc->reclaim_idx, MAX_NR_ZONES - 1);
-	     zone >= 0 && taken < SWAP_CLUSTER_MAX && scanned < SWAP_CLUSTER_MAX * 2;
+	     zone >= 0 && taken < SWAP_CLUSTER_MAX && scanned < max_scan;
 	     zone--) {
 		struct list_head *head = &lrugen->lists[gen][type][zone];
 
 		while (!list_empty(head) && taken < SWAP_CLUSTER_MAX &&
-		       scanned < SWAP_CLUSTER_MAX * 2) {
+		       scanned < max_scan) {
 			struct page *page = lru_to_page(head);
 			int tier = lru_gen_page_weight(page);
 
 			scanned++;
-			if (sort_page(lruvec, page, type, tier_idx, gen, next_gen))
+			if (sort_page(lruvec, page, type, tier_idx, gen, next_gen,
+				      sc->priority))
 				continue;
 
 			switch (__isolate_lru_page(page, mode)) {
@@ -3331,6 +3353,24 @@ static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 
 	spin_lock_irq(&pgdat->lru_lock);
 	nr_taken = isolate_pages(lruvec, sc, type, tier_idx, &list, &nr_scanned);
+	if (!nr_taken) {
+		inc_min_seq(lruvec, type);
+		/* Fall back to alternate type (e.g. cold anon to ZRAM) instead of starving reclaim */
+		if ((1 - type) == 1 || swappiness > 0) {
+			int alt_type = 1 - type;
+			int alt_tier = get_tier_idx(lruvec, alt_type);
+			unsigned long alt_scanned = 0;
+
+			nr_taken = isolate_pages(lruvec, sc, alt_type, alt_tier,
+						 &list, &alt_scanned);
+			nr_scanned += alt_scanned;
+			if (nr_taken)
+				type = alt_type;
+			else
+				inc_min_seq(lruvec, alt_type);
+		}
+	}
+	sc->nr_scanned += nr_scanned;
 	if (nr_taken) {
 		__mod_node_page_state(pgdat, NR_ISOLATED_ANON + type, nr_taken);
 		if (current_is_kswapd()) {
@@ -3342,8 +3382,6 @@ static unsigned long evict_pages(struct lruvec *lruvec, struct scan_control *sc,
 				__count_vm_events(PGSCAN_DIRECT, nr_scanned);
 			count_memcg_events(lruvec_memcg(lruvec), PGSCAN_DIRECT, nr_scanned);
 		}
-	} else {
-		inc_min_seq(lruvec, type);
 	}
 	spin_unlock_irq(&pgdat->lru_lock);
 
@@ -3387,6 +3425,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 
 	blk_start_plug(&plug);
 	while (tries++ < MAX_NR_GENS * 4) {
+		unsigned long prev_scanned = sc->nr_scanned;
 		unsigned long r;
 
 		age_lruvec(lruvec, sc, swappiness);
@@ -3407,7 +3446,8 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 
 		if (sc->nr_reclaimed + reclaimed >= nr_to_reclaim)
 			break;
-		if (!r && tries >= MAX_NR_GENS)
+		if (!r && tries >= MAX_NR_GENS &&
+		    (sc->priority > DEF_PRIORITY - 4 || sc->nr_scanned == prev_scanned))
 			break;
 	}
 	blk_finish_plug(&plug);
