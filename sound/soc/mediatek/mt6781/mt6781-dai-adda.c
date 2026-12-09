@@ -513,13 +513,46 @@ static int mt6781_adda_dmic_set(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static int mt6781_adda_dl_gain_kctl_get(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+	unsigned int val = 0;
+
+	regmap_read(afe->regmap, AFE_ADDA_DL_SRC2_CON1, &val);
+	ucontrol->value.integer.value[0] =
+		(val & DL_2_GAIN_CTL_PRE_MASK_SFT) >> DL_2_GAIN_CTL_PRE_SFT;
+	return 0;
+}
+
+static int mt6781_adda_dl_gain_kctl_put(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
+	unsigned int gain = ucontrol->value.integer.value[0] & DL_2_GAIN_CTL_PRE_MASK;
+
+	if (mt6781_adda_dl_depop_is_held()) {
+		dev_info(afe->dev,
+			 "mt6781 depop-v5: blocked HAL ADDA_DL_GAIN write 0x%x while held\n",
+			 gain);
+		return 0;
+	}
+	regmap_update_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON1,
+			   DL_2_GAIN_CTL_PRE_MASK_SFT,
+			   gain << DL_2_GAIN_CTL_PRE_SFT);
+	return 0;
+}
+
 static const struct snd_kcontrol_new mtk_adda_controls[] = {
 	SOC_SINGLE("Sidetone_Gain", AFE_SIDETONE_GAIN,
 		   SIDE_TONE_GAIN_SFT, SIDE_TONE_GAIN_MASK, 0),
 	SOC_SINGLE_EXT("Sidetone_Positive_Gain_dB", SND_SOC_NOPM, 0, 100, 0,
 		       stf_positive_gain_get, stf_positive_gain_set),
-	SOC_SINGLE("ADDA_DL_GAIN", AFE_ADDA_DL_SRC2_CON1,
-		   DL_2_GAIN_CTL_PRE_SFT, DL_2_GAIN_CTL_PRE_MASK, 0),
+	SOC_SINGLE_EXT("ADDA_DL_GAIN", SND_SOC_NOPM, 0, DL_2_GAIN_CTL_PRE_MASK, 0,
+		       mt6781_adda_dl_gain_kctl_get,
+		       mt6781_adda_dl_gain_kctl_put),
 	SOC_ENUM_EXT("MTKAIF_DMIC", mt6781_adda_enum[0],
 		     mt6781_adda_dmic_get, mt6781_adda_dmic_set),
 };
