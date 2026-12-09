@@ -1384,21 +1384,25 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	unsigned long decay_window = 15 * HZ;
 	int err;
 
+	host->sd_reset_coalesced = false;
+
 	if (sd_last_reset_done_jiffies &&
-	    time_before(jiffies, sd_last_reset_done_jiffies + msecs_to_jiffies(250))) {
-		pr_info_ratelimited("%s: coalescing back-to-back hw_reset (<250ms since clean POR, keeping f_max=%u)\n",
+	    atomic_read(&host->sd_post_por_data_errs) == 0 &&
+	    time_before(jiffies, sd_last_reset_done_jiffies + msecs_to_jiffies(25))) {
+		pr_info_ratelimited("%s: coalescing back-to-back hw_reset (<25ms, 0 post-POR errs, keeping f_max=%u)\n",
 				    mmc_hostname(host), host->f_max);
+		host->sd_reset_coalesced = true;
 		return 0;
 	}
 
-	/* R1.131/R1.186 Zero-EIO SD Recovery:
-	 * 96M->78M (1 POR) -> 48M HS (3 PORs across 4 hs_phase states) -> 24M DS.
+	/* R1.131/R1.190 Zero-EIO SD Recovery:
+	 * 96M->78M (1 POR) -> 48M HS (2 PORs preserving CRC-rotated hs_phase) -> 24M DS.
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
 		max_retries = 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
-		max_retries = 3;
+		max_retries = 2;
 		decay_window = 30 * HZ;
 	}
 
@@ -1416,8 +1420,10 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	}
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
-	if (!err)
+	if (!err) {
+		atomic_set(&host->sd_post_por_data_errs, 0);
 		sd_last_reset_done_jiffies = jiffies;
+	}
 	return err;
 }
 
@@ -1461,6 +1467,7 @@ int mmc_sd_force_reprobe_max(struct mmc_host *host)
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
 	if (!err) {
+		atomic_set(&host->sd_post_por_data_errs, 0);
 		sd_last_reset_done_jiffies = jiffies;
 		mmc_card_clr_suspended(host->card);
 	}
@@ -1535,6 +1542,7 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 	mmc_power_cycle(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
 	if (!err) {
+		atomic_set(&host->sd_post_por_data_errs, 0);
 		sd_last_reset_done_jiffies = jiffies;
 		mmc_card_clr_suspended(host->card);
 	}

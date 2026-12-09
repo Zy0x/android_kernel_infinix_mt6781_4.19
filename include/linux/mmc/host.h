@@ -593,6 +593,9 @@ struct mmc_host {
 	struct keyslot_manager *ksm;
 #endif /* CONFIG_MMC_CRYPTO */
 
+	atomic_t		sd_post_por_data_errs;
+	bool			sd_reset_coalesced;
+
 	unsigned long		private[0] ____cacheline_aligned;
 };
 

@@ -1039,15 +1039,20 @@ static int mmc_blk_reset(struct mmc_blk_data *md, struct mmc_host *host,
 			 int type)
 {
 	int err;
+	bool step_bumped = false;
 
 	if (md->reset_done & type) {
-		if (!mmc_sd_can_step_down(host) || md->sd_step_resets >= 4)
+		if (!mmc_sd_can_step_down(host) || md->sd_step_resets >= 8)
 			return -EEXIST;
 		md->sd_step_resets++;
+		step_bumped = true;
 	}
 
 	md->reset_done |= type;
+	host->sd_reset_coalesced = false;
 	err = mmc_hw_reset(host);
+	if (host->sd_reset_coalesced && step_bumped && md->sd_step_resets > 0)
+		md->sd_step_resets--;
 	/* Ensure we switch back to the correct partition */
 	if (err != -EOPNOTSUPP) {
 		struct mmc_blk_data *main_md =
@@ -1955,7 +1960,8 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 			return;
 		}
 		if (mmc_card_sd(card) &&
-		    (card->host->f_max != prev_fmax || card->host->caps != prev_caps)) {
+		    (card->host->sd_reset_coalesced ||
+		     card->host->f_max != prev_fmax || card->host->caps != prev_caps)) {
 			mqrq->retries = 0;
 			return;
 		}
@@ -1974,12 +1980,13 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 		prev_caps = card->host->caps;
 		reset_err = mmc_blk_reset(md, card->host, type);
 		if (!reset_err && mmc_card_sd(card)) {
-			if (card->host->f_max != prev_fmax ||
+			if (card->host->sd_reset_coalesced ||
+			    card->host->f_max != prev_fmax ||
 			    card->host->caps != prev_caps) {
 				mqrq->retries = 0;
 				return;
 			}
-			if (mmc_sd_can_step_down(card->host) && md->sd_step_resets < 3) {
+			if (mmc_sd_can_step_down(card->host) && md->sd_step_resets < 7) {
 				mqrq->retries = MMC_MAX_RETRIES - 2;
 				return;
 			}

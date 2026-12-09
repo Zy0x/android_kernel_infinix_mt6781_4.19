@@ -1711,6 +1711,8 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 
 			if (mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK &&
 			    mrq->cmd->opcode != MMC_SEND_TUNING_BLOCK_HS200) {
+				if (data->error && !(host->mmc->caps & MMC_CAP_NONREMOVABLE))
+					atomic_inc(&host->mmc->sd_post_por_data_errs);
 				if (data->error == -EILSEQ) {
 					if (host->mmc->actual_clock > 52000000 &&
 					    host->edge_force_mode == 0) {
