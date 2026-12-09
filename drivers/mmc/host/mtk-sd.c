@@ -2216,7 +2216,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
 		host->edge_force_mode = 0;
-		host->hs_phase = 0;
+		if (mmc->caps & MMC_CAP_UHS_SDR104)
+			host->hs_phase = 0;
 		host->last_tune_sclk = 0;
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
 			msdc_set_ckgen_dly(host, 1, true);
