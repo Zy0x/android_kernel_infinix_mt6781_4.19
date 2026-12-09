@@ -3047,7 +3047,7 @@ static bool inc_min_seq(struct lruvec *lruvec, int type)
 }
 
 /* Called with pgdat->lru_lock held */
-static void lru_gen_advance_stale_anon(struct lruvec *lruvec)
+static bool lru_gen_advance_stale_anon(struct lruvec *lruvec)
 {
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
 	int gen = lru_gen_from_seq(lrugen->min_seq[0]);
@@ -3067,18 +3067,23 @@ static void lru_gen_advance_stale_anon(struct lruvec *lruvec)
 				moved++;
 				continue;
 			}
-			lru_gen_update_size(lruvec, page, gen, next_gen);
+			lru_gen_update_size(lruvec, page, old_gen, next_gen);
 			list_move(&page->lru, &lrugen->lists[next_gen][0][zone]);
 			moved++;
 		}
 	}
-	inc_min_seq(lruvec, 0);
+	return inc_min_seq(lruvec, 0);
 }
 
-static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, bool can_swap)
+static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
 {
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
 	struct lru_gen_struct *lrugen = &lruvec->lrugen;
+	bool can_swap = swappiness > 0;
+	unsigned long file_pages;
+	unsigned long file_min_pages;
+	bool skip_anon_swap;
+	bool count_anon;
 	unsigned long max_seq, min_s;
 	unsigned long min_pages = 0;
 	unsigned long total_pages = 0;
@@ -3091,17 +3096,38 @@ static bool age_lruvec(struct lruvec *lruvec, struct scan_control *sc, bool can_
 		;
 
 	max_seq = lrugen->max_seq;
-	if (!can_swap && lrugen->min_seq[1] > lrugen->min_seq[0] &&
+	file_pages = node_page_state(pgdat, NR_ACTIVE_FILE) +
+		     node_page_state(pgdat, NR_INACTIVE_FILE);
+	file_min_pages = lru_gen_seq_pages(lruvec, 1, lrugen->min_seq[1], sc->reclaim_idx);
+	skip_anon_swap = !can_swap ||
+			 (swappiness <= 10 && sc->priority > 2 &&
+			  file_pages >= 40960UL && file_min_pages < MIN_LRU_BATCH);
+
+	if (skip_anon_swap && lrugen->min_seq[1] > lrugen->min_seq[0] &&
 	    max_seq - lrugen->min_seq[0] >= MAX_NR_GENS - 1) {
-		lru_gen_advance_stale_anon(lruvec);
+		unsigned long orig_min_anon = lrugen->min_seq[0];
+		int loops = 0;
+
+		while (loops++ < 128) {
+			if (lru_gen_advance_stale_anon(lruvec))
+				break;
+			spin_unlock_irq(&pgdat->lru_lock);
+			cond_resched();
+			spin_lock_irq(&pgdat->lru_lock);
+			if (!READ_ONCE(lrugen->enabled) ||
+			    lrugen->min_seq[0] != orig_min_anon ||
+			    lrugen->max_seq - lrugen->min_seq[0] < MAX_NR_GENS - 1)
+				break;
+		}
 		max_seq = lrugen->max_seq;
 	}
 
 	min_s = min(lrugen->min_seq[0], lrugen->min_seq[1]);
-	if (can_swap)
+	count_anon = can_swap && !skip_anon_swap;
+	if (count_anon)
 		min_pages += lru_gen_seq_pages(lruvec, 0, lrugen->min_seq[0], sc->reclaim_idx);
 	min_pages += lru_gen_seq_pages(lruvec, 1, lrugen->min_seq[1], sc->reclaim_idx);
-	total_pages = lru_gen_total_pages(lruvec, sc->reclaim_idx, can_swap);
+	total_pages = lru_gen_total_pages(lruvec, sc->reclaim_idx, count_anon);
 
 	if (total_pages && max_seq - min_s < MAX_NR_GENS - 1) {
 		if (!min_pages ||
@@ -3173,17 +3199,21 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness,
 	if (!swappiness)
 		return 1;
 
-	anon_avail = lru_gen_seq_pages(lruvec, 0, READ_ONCE(lrugen->min_seq[0]), reclaim_idx);
-	file_avail = lru_gen_seq_pages(lruvec, 1, READ_ONCE(lrugen->min_seq[1]), reclaim_idx);
-
-	if (!file_avail)
-		return 0;
-	if (!anon_avail)
-		return 1;
-
 	/* Virtues R1.128 Working-Set File Cache Anti-Thrashing Shield (160MB = 40960 pages) */
 	file_pages = node_page_state(lruvec_pgdat(lruvec), NR_ACTIVE_FILE) +
 		     node_page_state(lruvec_pgdat(lruvec), NR_INACTIVE_FILE);
+
+	anon_avail = lru_gen_seq_pages(lruvec, 0, READ_ONCE(lrugen->min_seq[0]), reclaim_idx);
+	file_avail = lru_gen_seq_pages(lruvec, 1, READ_ONCE(lrugen->min_seq[1]), reclaim_idx);
+
+	if (!file_avail) {
+		if (swappiness <= 10 && priority > 2 && file_pages >= 40960UL)
+			return 1;
+		return 0;
+	}
+	if (!anon_avail)
+		return 1;
+
 	if (priority > 2 && file_pages < 40960UL)
 		return 0;
 
@@ -3372,7 +3402,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct mem_cgroup *memc
 	while (tries++ < MAX_NR_GENS * 4) {
 		unsigned long r;
 
-		age_lruvec(lruvec, sc, swappiness > 0);
+		age_lruvec(lruvec, sc, swappiness);
 		if (current_is_kswapd() && sc->priority > DEF_PRIORITY - 3 && lru_gen_min_ttl) {
 			if (lru_gen_type_protected(lruvec, 1) &&
 			    (!swappiness || lru_gen_type_protected(lruvec, 0)))
