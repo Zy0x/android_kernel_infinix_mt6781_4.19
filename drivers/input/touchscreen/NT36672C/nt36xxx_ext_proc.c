@@ -330,6 +330,11 @@ static int32_t nvt_fw_version_open(struct inode *inode, struct file *file)
 		return -ERESTARTSYS;
 	}
 
+	if (!bTouchIsAwake || nvt_is_display_suspended()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
 	NVT_LOG("++\n");
 
 #if NVT_TOUCH_ESD_PROTECT

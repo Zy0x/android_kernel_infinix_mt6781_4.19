@@ -1356,7 +1356,14 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		return true;
 	}
 	if (host->caps & MMC_CAP_SD_HIGHSPEED) {
-		pr_warn("%s: 3.3V High-Speed (48 MHz) unstable -> stepping cleanly to 3.3V Default-Speed (24 MHz, ~11 MB/s)\n",
+		if (host->f_max > 42000000) {
+			pr_warn("%s: 3.3V High-Speed (48 MHz) unstable -> stepping cleanly to 3.3V High-Speed (39 MHz, ~18 MB/s)\n",
+				mmc_hostname(host));
+			sd_stepdown_jiffies = jiffies;
+			host->f_max = 40000000;
+			return true;
+		}
+		pr_warn("%s: 3.3V High-Speed (39 MHz) unstable -> stepping cleanly to 3.3V Default-Speed (24 MHz, ~11 MB/s)\n",
 			mmc_hostname(host));
 		sd_stepdown_jiffies = jiffies;
 		host->f_max = 25000000;
@@ -1395,14 +1402,14 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 		return 0;
 	}
 
-	/* R1.131/R1.190 Zero-EIO SD Recovery:
-	 * 96M->78M (1 POR) -> 48M HS (2 PORs preserving CRC-rotated hs_phase) -> 24M DS.
+	/* R1.131/R1.190/R1.198 Zero-EIO SD Recovery:
+	 * 96M->78M (1 POR) -> 48M HS (2 PORs) -> 39M HS (1 POR) -> 24M DS.
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
 		max_retries = 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
-		max_retries = 2;
+		max_retries = (host->f_max > 42000000) ? 2 : 1;
 		decay_window = 30 * HZ;
 	}
 

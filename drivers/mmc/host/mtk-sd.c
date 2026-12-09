@@ -1019,6 +1019,7 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	 *   91 MHz        -> MSDCPLL 364M (msdcpll_d2=182M /2=91M, ~42 MB/s)
 	 *   84.5 MHz      -> MSDCPLL 338M (msdcpll_d2=169M /2=84.5M, ~40 MB/s)
 	 *   78 MHz        -> MSDCPLL 312M (msdcpll_d2=156M /2=78M, ~36 MB/s)
+	 *   39 MHz HS     -> MSDCPLL 312M (msdcpll_d2=156M /4=39M, ~18 MB/s)
 	 *   192/96/48 MHz -> MSDCPLL 384M (msdcpll_d2=192M /1,/2,/4)
 	 */
 	if (timing == MMC_TIMING_UHS_SDR104 && hz > 105000000 && hz < 185000000) {
@@ -1036,6 +1037,8 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 		want_pll = 338000000UL;              /* -> 84.5 MHz (/2) */
 	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 70000000 && hz < 82000000) {
 		want_pll = 312000000UL;              /* -> 78 MHz (/2) */
+	} else if (timing == MMC_TIMING_SD_HS && hz >= 35000000 && hz <= 42000000) {
+		want_pll = 312000000UL;              /* -> 39 MHz (/4, ~18 MB/s) */
 	}
 
 	target = __clk_lookup("msdcpll_d2");
@@ -3359,6 +3362,9 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	else if (val == 24 || val == 25) {
 		host->sd_hot_cnt = 0;
 		ret = mmc_sd_reprobe_at_hz(mmc, 25000000);
+	} else if (val == 39 || val == 40) {
+		host->sd_hot_cnt = 0;
+		ret = mmc_sd_reprobe_at_hz(mmc, 40000000);
 	} else if (val == 48 || val == 50) {
 		host->sd_hot_cnt = 0;
 		ret = mmc_sd_force_hs_48mhz(mmc);
