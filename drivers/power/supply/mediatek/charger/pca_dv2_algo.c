@@ -994,20 +994,40 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 		 * - 96% - 100%: True-voltage-gated tapering -> RT9471 4450mV CV / IEOC 200mA.
 		 */
 		{
+			static u8 dv2_tail_cnt;
 			int vbat_true = battery_get_bat_voltage();
 			int ibat_ma = battery_get_bat_current() / 10;
+			int ocv_est_dv2 = vbat_true - (ibat_ma > 0 ? (ibat_ma * 80) / 1000 : 0);
+
+			if (!data->is_dvchg_en[DV2_DVCHG_MASTER])
+				dv2_tail_cnt = 0;
 
 			/*
-			 * R1.097 Fast-CV Sweet Spot:
-			 * Let RT9759 precision 4470mV CV loop naturally taper current down to
-			 * ~1.0A IBAT (idvchg_term=500mA ITA) instead of artificially choking
-			 * 96-99% to 1200/950/750/550mA (which sagged VBAT to 4.40V and handed
-			 * off ~600mAh early to RT9471). Thermal ladder stays active 0-100%.
+			 * R1.184 OCV-Aware DV2 Tail Handoff (above R1.097 Fast-CV):
+			 * Keep legacy <=500mA handoff intact, and add a 3-tick debounced
+			 * handoff when UI=100%, VBAT>=4485mV, IBAT<=750mA & OCV_est>=4444mV
+			 * so RT9759 hands off cleanly to RT9471 without crawling 4-6 min
+			 * at 650-750mA and overheating the TA.
 			 */
 			if ((cur_soc >= 100 && vbat_true >= 4450 && ibat_ma >= 0 && ibat_ma <= 500) ||
 			    (cur_soc >= 99 && vbat_true >= 4460 && ibat_ma >= 0 && ibat_ma <= 500)) {
 				ita = 0U;
+				dv2_tail_cnt = 0;
+			} else if (data->is_dvchg_en[DV2_DVCHG_MASTER] &&
+				   cur_soc >= 100 && vbat_true >= 4485 &&
+				   ibat_ma >= 0 && ibat_ma <= 750 &&
+				   ocv_est_dv2 >= 4444) {
+				if (++dv2_tail_cnt >= 3) {
+					PCA_INFO("R1.184 OCV-aware DV2 tail handoff: soc=%u vbat=%d ibat=%d ocv_est=%d\n",
+						 cur_soc, vbat_true, ibat_ma, ocv_est_dv2);
+					ita = 0U;
+					dv2_tail_cnt = 0;
+				}
 			} else {
+				dv2_tail_cnt = 0;
+			}
+
+			if (ita > 0U) {
 				/*
 				 * R1.177 Smooth 52-55C Thermal Slope + 15s Dwell + Soft VBUS Pre-Clamp:
 				 * Shifts taper start from 51C to 52C (2900/2750/2500/2250mA) and cuts
