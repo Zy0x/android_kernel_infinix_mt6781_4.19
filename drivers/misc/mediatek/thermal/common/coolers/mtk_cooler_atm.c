@@ -1747,7 +1747,7 @@ static int _adaptive_power_ppb
 					prev_temp, curr_temp, total_power);
 
 			if (curr_temp > current_ETJ)
-				tscpu_printk("exit but Tc(%ld) > cetj(%d)\n",
+				tscpu_dprintk("exit but Tc(%ld) > cetj(%d)\n",
 					curr_temp, current_ETJ);
 
 			return P_adaptive(0, 0);

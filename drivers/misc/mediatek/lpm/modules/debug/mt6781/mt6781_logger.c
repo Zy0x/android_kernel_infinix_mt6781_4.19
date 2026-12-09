@@ -736,7 +736,7 @@ static int mt6781_log_timer_func(unsigned long long dur, void *priv)
 					"MCUSYSOFF", NULL);
 		mt6781_logger_help.prev = mt6781_logger_help.cur;
 	} else
-		pr_info("[name:spm&][SPM] MCUSYSOFF Didn't enter low power scenario\n");
+		pr_debug("[name:spm&][SPM] MCUSYSOFF Didn't enter low power scenario\n");
 
 	timer->fired = info->fired;
 	return 0;
