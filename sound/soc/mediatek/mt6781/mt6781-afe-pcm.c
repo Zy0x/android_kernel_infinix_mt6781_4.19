@@ -150,6 +150,8 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
+		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+			mt6781_adda_dl_depop_trigger_mute(afe);
 #if defined(CONFIG_SND_SOC_MTK_AUDIO_DSP) ||\
 	defined(CONFIG_MTK_VOW_BARGE_IN_SUPPORT)
 		/* with dsp enable, not to set when stop_threshold = ~(0U) */
@@ -269,6 +271,8 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 #endif
 			regmap_write(afe->regmap, irq_data->irq_clr_reg,
 				     1 << irq_data->irq_clr_shift);
+		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+			mt6781_adda_dl_depop_trigger_mute(afe);
 		return ret;
 	default:
 		return -EINVAL;

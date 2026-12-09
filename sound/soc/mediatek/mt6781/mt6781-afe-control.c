@@ -334,13 +334,33 @@ void mt6781_adda_dl_depop_schedule_fallback(unsigned int delay_ms)
 }
 EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_schedule_fallback);
 
+void mt6781_adda_dl_depop_trigger_mute(struct mtk_base_afe *afe)
+{
+	if (!afe || !afe->regmap)
+		return;
+	regmap_update_bits(afe->regmap,
+			   AFE_ADDA_DL_SRC2_CON1,
+			   DL_2_GAIN_CTL_PRE_MASK_SFT,
+			   MTK_AFE_ADDA_DL_GAIN_MUTE << DL_2_GAIN_CTL_PRE_SFT);
+}
+EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_trigger_mute);
+
 void mt6781_adda_dl_depop_notify_start(void)
 {
-	if (likely(atomic_read(&dl_depop_hold) != 1))
-		return;
-	if (atomic_cmpxchg(&dl_depop_hold, 1, 2) == 1)
+	int prev = atomic_read(&dl_depop_hold);
+
+	if (prev == 1) {
+		if (atomic_cmpxchg(&dl_depop_hold, 1, 2) == 1)
+			mod_delayed_work(system_wq, &dl_depop_fade_work,
+					 msecs_to_jiffies(10));
+	} else if (prev == 0) {
+		if (atomic_cmpxchg(&dl_depop_hold, 0, 2) == 0)
+			mod_delayed_work(system_wq, &dl_depop_fade_work,
+					 msecs_to_jiffies(6));
+	} else {
 		mod_delayed_work(system_wq, &dl_depop_fade_work,
-				 msecs_to_jiffies(10));
+				 msecs_to_jiffies(6));
+	}
 }
 EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_notify_start);
 

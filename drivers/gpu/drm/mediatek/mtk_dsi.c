@@ -1038,7 +1038,7 @@ CONFIG_REG:
 		writel(value, dsi->regs + DSI_PHY_TIMECON3);
 	if (handle)
 		cmdq_pkt_write((struct cmdq_pkt *)handle, comp->cmdq_base,
-			comp->regs_pa+DSI_PHY_TIMECON0, 0x012c003, ~0);
+			comp->regs_pa + DSI_CPHY_CON0, 0x012c0003, ~0);
 	else
 		writel(0x012c0003, dsi->regs + DSI_CPHY_CON0);
 }
@@ -4590,19 +4590,21 @@ static void mtk_dsi_clk_change(struct mtk_dsi *dsi, int en)
 		goto done;
 	}
 
-	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
-		mtk_dsi_phy_timconfig(dsi, NULL);
-		mtk_dsi_calc_vdo_timing(dsi);
+	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO)
 		mtk_crtc_pkt_create(&cmdq_handle, &mtk_crtc->base,
 				mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
-	}
 	else
 		mtk_crtc_pkt_create(&cmdq_handle, &mtk_crtc->base,
 			mtk_crtc->gce_obj.client[CLIENT_CFG]);
 
 	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
+		cmdq_pkt_clear_event(cmdq_handle,
+			mtk_crtc->gce_obj.event[EVENT_DSI0_SOF]);
 		cmdq_pkt_wait_no_clear(cmdq_handle,
-			mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
+			mtk_crtc->gce_obj.event[EVENT_DSI0_SOF]);
+
+		mtk_dsi_phy_timconfig(dsi, cmdq_handle);
+		mtk_dsi_calc_vdo_timing(dsi);
 
 		if (dsi->slave_dsi)
 			mtk_dsi_phy_timconfig(dsi->slave_dsi, cmdq_handle);
@@ -6982,10 +6984,14 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 
 		panel_ext = mtk_dsi_get_panel_ext(comp);
 
-		if (!panel_ext && !panel_ext->params) {
+		if (!panel_ext || !panel_ext->params) {
 			DDPINFO("%s, DSI_VFP_DEFAULT_MODE fail, panel_ext is NULL\n", __func__);
 			break;
 		}
+
+		if (!(dsi->mipi_hopping_sta && panel_ext->params->dyn.vfp_lp_dyn) &&
+		    !panel_ext->params->vfp_low_power)
+			break;
 
 		if (dsi->mipi_hopping_sta &&
 			panel_ext->params->dyn.vfp)
@@ -6995,7 +7001,8 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 
 		DDPINFO("vfront_porch=%d\n", vfront_porch);
 
-		if (panel_ext && panel_ext->params->wait_sof_before_dec_vfp) {
+		if (panel_ext->params->wait_sof_before_dec_vfp ||
+		    !dsi->driver_data->support_shadow) {
 			cmdq_pkt_clear_event(handle,
 				crtc->gce_obj.event[EVENT_DSI0_SOF]);
 			cmdq_pkt_wait_no_clear(handle,

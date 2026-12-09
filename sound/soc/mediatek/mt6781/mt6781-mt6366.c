@@ -334,7 +334,7 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 		/* Charge-pump settled: restore analog ZCD in digital silence, defer AFE fade-in to DL1 start */
 		mt6358_sound_control_extamp_depop(false);
 		mt6781_adda_dl_depop_schedule_fallback(60);
-		pr_info("tran_ext_amp_switch+++ ON depop-v2 (gpio1=%d gpio2=%d)\n",
+		pr_info("tran_ext_amp_switch+++ ON depop-v3 (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
@@ -352,7 +352,7 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 		mt6358_sound_control_set_extamp_state(false);
 		mt6358_sound_control_extamp_depop(false);
 		mt6781_adda_dl_gain_fade(false);
-		pr_info("tran_ext_amp_switch+++ OFF depop-v2\n");
+		pr_info("tran_ext_amp_switch+++ OFF depop-v3\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);

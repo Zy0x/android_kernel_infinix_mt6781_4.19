@@ -1097,11 +1097,9 @@ void mt6358_sound_control_extamp_depop(bool mute)
 					usleep_range(200, 300);
 				}
 			}
-		}
-		if (cur_l != DL_GAIN_N_40DB) {
+		} else if (cur_l != DL_GAIN_N_10DB && cur_l != DL_GAIN_N_40DB) {
 			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-					   DL_GAIN_REG_MASK, DL_GAIN_N_40DB_REG);
-			usleep_range(300, 500);
+					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
 		}
 	} else {
 		int base_l = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTL];
@@ -1118,14 +1116,7 @@ void mt6358_sound_control_extamp_depop(bool mute)
 						   base_l);
 		eff_r = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTR,
 						   base_r);
-		if (cur_l == DL_GAIN_N_40DB || cur_l > DL_GAIN_N_10DB) {
-			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
-			usleep_range(300, 500);
-			start_idx = DL_GAIN_N_10DB;
-		} else {
-			start_idx = cur_l;
-		}
+		start_idx = (cur_l <= DL_GAIN_N_10DB) ? cur_l : DL_GAIN_N_10DB;
 		step = (eff_l >= start_idx) ? 1 : -1;
 
 		for (idx = start_idx; idx != eff_l; idx += step) {
