@@ -16,6 +16,7 @@
 
 #include <linux/mm.h>
 #include <linux/sched/mm.h>
+#include <linux/sched/sysctl.h>
 #include <linux/module.h>
 #include <linux/gfp.h>
 #include <linux/kernel_stat.h>
@@ -3080,10 +3081,24 @@ static bool mglru_file_thrashing(struct lru_gen_struct *lrugen,
 {
 	int hist;
 	unsigned long avg_ref, avg_tot, cur_ref, cur_ev;
+	bool game_active = READ_ONCE(sysctl_sol_game_pid) > 0;
+	unsigned long ratio = 4;
 
-	/* Never trigger forced ZRAM swap-out while healthy >=1.5GB file cache remains */
-	if (file_pages >= 384000UL)
-		return false;
+	/*
+	 * Daily multitasking: keep strict 1.50 GB file-cache ceiling.
+	 * Active heavy game (sysctl_sol_game_pid > 0): widen ceiling to 2.00 GB
+	 * (524288 pages) with stricter >=33% refault gate above 1.50 GB so hot
+	 * game assets stay cached and idle BG anon spills to empty ZRAM.
+	 */
+	if (!game_active) {
+		if (file_pages >= 384000UL)
+			return false;
+	} else {
+		if (file_pages >= 524288UL)
+			return false;
+		if (file_pages >= 384000UL)
+			ratio = 3;
+	}
 
 	hist = lru_gen_from_seq(READ_ONCE(lrugen->min_seq[1]));
 	avg_ref = READ_ONCE(lrugen->avg_refaulted[1][0]) +
@@ -3095,10 +3110,10 @@ static bool mglru_file_thrashing(struct lru_gen_struct *lrugen,
 	cur_ev = READ_ONCE(lrugen->evicted[hist][1][0]) +
 		 READ_ONCE(lrugen->evicted[hist][1][1]);
 
-	/* >=25% file workingset refault rate over non-trivial sample unlocks cold anon offload */
-	if (avg_tot >= 64 && avg_ref * 4 >= avg_tot)
+	/* >=25% (<1.5GB) or >=33% (1.5-2.0GB game) file workingset refault unlocks BG anon offload */
+	if (avg_tot >= 64 && avg_ref * ratio >= avg_tot)
 		return true;
-	if (cur_ev >= 256 && cur_ref * 4 >= cur_ev)
+	if (cur_ev >= 256 && cur_ref * ratio >= cur_ev)
 		return true;
 	return false;
 }
