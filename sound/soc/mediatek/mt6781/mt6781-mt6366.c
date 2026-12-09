@@ -319,40 +319,52 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 	if (enable) {
 		if (tran_extamp_on)
 			goto out;
-		/* Depop v2: lock digital=0 + analog=-40dB before pulsing dual PAs */
-		mt6358_sound_control_set_extamp_state(true);
+		/*
+		 * Depop v4:
+		 * 1) Lock AFE digital gain to 0 (silent DAC input).
+		 * 2) Sync final speaker analog ZCD_CON2 while both external PAs are STILL OFF.
+		 * 3) Wait 32ms (> 30ms MT6358 ZCD_CON0 timeout) so mtk_hp_enable()'s
+		 *    headset_volume_ramp() and any SoundControl gain sync finish settling
+		 *    completely BEFORE GPIO 210/211 power on the external PAs.
+		 * 4) NEVER write ZCD_CON2 after the PAs are live; defer smooth quadratic
+		 *    digital fade-in to first playback DL trigger (or 60ms fallback).
+		 */
 		mt6781_adda_dl_depop_arm();
-		mt6358_sound_control_extamp_depop(true);
-		usleep_range(2000, 2500);
-		/* Pulse both top speaker (GPIO 164) and bottom speaker (GPIO 165) in silence */
+		mt6358_sound_control_set_extamp(true);
+		msleep(32);
+		/* Pulse both top speaker (GPIO 210) and bottom speaker (GPIO 211) in silence */
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			tran_pulse_gpio(tran_extamp_gpio, tran_extamp_mode);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
-		msleep(55);
-		/* Charge-pump settled: restore analog ZCD in digital silence, defer AFE fade-in to DL1 start */
-		mt6358_sound_control_extamp_depop(false);
+		msleep(50);
 		mt6781_adda_dl_depop_schedule_fallback(60);
-		pr_info("tran_ext_amp_switch+++ ON depop-v3 (gpio1=%d gpio2=%d)\n",
+		pr_info("tran_ext_amp_switch+++ ON depop-v4 (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
 			goto out;
-		/* Depop v2: mute digital + -40dB analog before PA shutdown + wait 7-8ms Hi-Z */
+		/*
+		 * Depop v4 shutdown:
+		 * 1) Quadratic digital fade-out to 0 + flush SDM/MTKAIF FIFO (2ms).
+		 * 2) Pull both PA GPIOs LOW and wait 10-12ms for full Hi-Z before
+		 *    mtk_hp_disable() runs. Do NOT bounce ZCD_CON2.
+		 * 3) Restore digital gain ONLY if a playback stream remains active
+		 *    (e.g. hot-switching from speaker to wired headset mid-playback).
+		 */
 		mt6781_adda_dl_depop_disarm(true);
-		mt6358_sound_control_extamp_depop(true);
-		usleep_range(1500, 2000);
+		usleep_range(2000, 2500);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			gpio_set_value(tran_extamp_gpio, 0);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			gpio_set_value(tran_dual_spk_gpio, 0);
-		usleep_range(7000, 8000);
+		usleep_range(10000, 12000);
 		tran_extamp_on = false;
 		mt6358_sound_control_set_extamp_state(false);
-		mt6358_sound_control_extamp_depop(false);
-		mt6781_adda_dl_gain_fade(false);
-		pr_info("tran_ext_amp_switch+++ OFF depop-v3\n");
+		if (mt6781_adda_dl_has_active_stream())
+			mt6781_adda_dl_gain_fade(false);
+		pr_info("tran_ext_amp_switch+++ OFF depop-v4\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);

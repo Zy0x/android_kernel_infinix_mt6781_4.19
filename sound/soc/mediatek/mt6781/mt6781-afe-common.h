@@ -249,8 +249,14 @@ int mt6781_adda_dl_gain_sync(void);
 int mt6781_adda_dl_gain_fade(bool mute);
 void mt6781_adda_dl_depop_arm(void);
 void mt6781_adda_dl_depop_schedule_fallback(unsigned int delay_ms);
-void mt6781_adda_dl_depop_notify_start(void);
-void mt6781_adda_dl_depop_trigger_mute(struct mtk_base_afe *afe);
+bool mt6781_adda_dl_depop_on_trigger_start(struct mtk_base_afe *afe,
+					   int memif_id);
+void mt6781_adda_dl_depop_notify_start(bool first_stream);
+void mt6781_adda_dl_depop_on_trigger_stop(struct mtk_base_afe *afe,
+					  int memif_id);
+void mt6781_adda_dl_depop_on_shutdown(int memif_id);
+bool mt6781_adda_dl_depop_is_held(void);
+bool mt6781_adda_dl_has_active_stream(void);
 void mt6781_adda_dl_depop_disarm(bool mute_now);
 
 int mt6781_dai_set_priv(struct mtk_base_afe *afe, int id,

@@ -994,7 +994,9 @@ static int mtk_dai_adda_hw_params(struct snd_pcm_substream *substream,
 			dl_src2_con0 |= 0x01 << DL_2_VOICE_MODE_CTL_PRE_SFT;
 
 		/* Apply Sol-SoundControl digital gain (stock -0.3dB at 0dB) */
-		dl_src2_con1 = mt6358_sound_control_dl_digital_gain() <<
+		dl_src2_con1 = (mt6781_adda_dl_depop_is_held() ?
+				MTK_AFE_ADDA_DL_GAIN_MUTE :
+				mt6358_sound_control_dl_digital_gain()) <<
 			       DL_2_GAIN_CTL_PRE_SFT;
 
 		/* turn on down-link gain */
