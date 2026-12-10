@@ -404,14 +404,14 @@ void mt6781_adda_dl_depop_notify_start(bool first_stream)
 	if (prev == 1) {
 		if (atomic_cmpxchg(&dl_depop_hold, 1, 2) == 1)
 			mod_delayed_work(system_wq, &dl_depop_fade_work,
-					 msecs_to_jiffies(10));
+					 msecs_to_jiffies(18));
 	} else if (prev == 0) {
 		if (atomic_cmpxchg(&dl_depop_hold, 0, 2) == 0)
 			mod_delayed_work(system_wq, &dl_depop_fade_work,
-					 msecs_to_jiffies(6));
+					 msecs_to_jiffies(18));
 	} else {
 		mod_delayed_work(system_wq, &dl_depop_fade_work,
-				 msecs_to_jiffies(6));
+				 msecs_to_jiffies(18));
 	}
 }
 EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_notify_start);

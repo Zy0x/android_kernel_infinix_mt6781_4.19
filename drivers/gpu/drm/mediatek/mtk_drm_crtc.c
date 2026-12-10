@@ -2406,8 +2406,8 @@ static void mtk_crtc_disp_mode_switch_begin(struct drm_crtc *crtc,
 		fps_chg_index = output_comp->mtk_crtc->fps_change_index;
 	}
 	//to do fps change index adjust
-	if (fps_chg_index &
-		(DYNFPS_DSI_HFP | DYNFPS_DSI_MIPI_CLK)) {
+	if ((fps_chg_index & (DYNFPS_DSI_HFP | DYNFPS_DSI_MIPI_CLK)) ||
+	    ((fps_chg_index & DYNFPS_DSI_VFP) && fps_dst > fps_src)) {
 		/*ToDo HFP/MIPI CLOCK solution*/
 		DDPMSG("%s,Update RDMA golden_setting\n", __func__);
 

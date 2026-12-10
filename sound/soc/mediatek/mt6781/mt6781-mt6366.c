@@ -320,46 +320,39 @@ static void tran_extamp_switch(struct device *dev, bool enable)
 		if (tran_extamp_on)
 			goto out;
 		/*
-		 * Depop v5:
-		 * 1) Lock digital AFE gain = 0 (blocks HAL ADDA_DL_GAIN too).
-		 * 2) Clamp HPL/HPR to 0.000V (hp_pull_down=true), bypass 30ms ZCD timeout,
-		 *    and drop ZCD_CON2 to -10dB while both external PAs are STILL OFF.
-		 * 3) Pulse GPIO 210 & 211 and wait 55ms for charge pumps to settle vs 0.000V.
-		 * 4) Smoothly release hp_pull_down (7 steps) & direct-ramp ZCD_CON2 1dB/ms
-		 *    (-10dB -> target) with ZCD bypassed, then re-enable ZCD.
-		 * 5) Defer 24-step quadratic digital fade-in to first playback DL trigger.
+		 * Depop v6 (Zero-Analog-Disturbance Digital-Only Depop):
+		 * Leave MT6358 HPL/HPR at rock-steady analog DC equilibrium set by
+		 * mtk_hp_enable() (no hp_pull_down or ZCD_CON2 steps while external PAs
+		 * are alive), mute 100% in AFE digital domain (DL_SRC2=0), wake PAs
+		 * cleanly across 50ms, and defer 24-step fade to DL1 playback start.
 		 */
 		mt6781_adda_dl_depop_arm();
-		mt6358_sound_control_extamp_depop(true);
 		mt6358_sound_control_set_extamp_state(true);
-		usleep_range(2000, 2500);
+		usleep_range(3000, 3500);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			tran_pulse_gpio(tran_extamp_gpio, tran_extamp_mode);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
-		msleep(55);
-		mt6358_sound_control_extamp_depop(false);
-		mt6781_adda_dl_depop_schedule_fallback(60);
-		pr_info("tran_ext_amp_switch+++ ON depop-v5 (gpio1=%d gpio2=%d)\n",
+		msleep(50);
+		mt6781_adda_dl_depop_schedule_fallback(250);
+		pr_info("tran_ext_amp_switch+++ ON depop-v6 (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
 			goto out;
 		mt6781_adda_dl_depop_disarm(true);
-		mt6358_sound_control_extamp_depop(true);
-		usleep_range(2000, 2500);
+		usleep_range(4000, 4500);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			gpio_set_value(tran_extamp_gpio, 0);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			gpio_set_value(tran_dual_spk_gpio, 0);
-		usleep_range(10000, 12000);
+		usleep_range(12000, 14000);
 		tran_extamp_on = false;
 		mt6358_sound_control_set_extamp_state(false);
-		mt6358_sound_control_extamp_depop(false);
 		if (mt6781_adda_dl_has_active_stream())
 			mt6781_adda_dl_gain_fade(false);
-		pr_info("tran_ext_amp_switch+++ OFF depop-v5\n");
+		pr_info("tran_ext_amp_switch+++ OFF depop-v6\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);
