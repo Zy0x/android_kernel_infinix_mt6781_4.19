@@ -1070,7 +1070,6 @@ void mt6358_sound_control_set_extamp_state(bool on)
 EXPORT_SYMBOL_GPL(mt6358_sound_control_set_extamp_state);
 
 static bool is_valid_hp_pga_idx(int reg_idx);
-static void hp_pull_down(struct mt6358_priv *priv, bool enable);
 static bool sc_extamp_zcd_saved;
 
 void mt6358_sound_control_extamp_depop(bool mute)
@@ -1093,41 +1092,38 @@ void mt6358_sound_control_extamp_depop(bool mute)
 			sc_extamp_zcd_saved = !!(zcd0 & RG_AUDZCDENABLE_MASK_SFT);
 		WRITE_ONCE(sc_extamp_depop_muted, true);
 
-		if (!READ_ONCE(sc_extamp_active)) {
-			/* Cold wake: ground-clamp HPL/R BEFORE bypassing ZCD & pulsing PAs */
-			hp_pull_down(priv, true);
-			regmap_update_bits(priv->regmap, MT6358_ZCD_CON0,
-					   RG_AUDZCDENABLE_MASK_SFT, 0);
+		/*
+		 * Depop v7: never invoke hp_pull_down() while external Class-K PAs
+		 * are live/waking (avoids DC common-mode step). Temporarily bypass ZCD
+		 * so 1 dB PGA attenuation to -10 dB completes smoothly even on silence.
+		 */
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON0,
+				   RG_AUDZCDENABLE_MASK_SFT, 0);
+		if (cur_l < DL_GAIN_N_10DB) {
+			for (idx = cur_l + 1; idx <= DL_GAIN_N_10DB; idx++) {
+				if (is_valid_hp_pga_idx(idx)) {
+					regmap_update_bits(priv->regmap,
+							   MT6358_ZCD_CON2,
+							   DL_GAIN_REG_MASK,
+							   (idx << 7) | idx);
+					usleep_range(500, 650);
+				}
+			}
+		} else if (cur_l != DL_GAIN_N_10DB && cur_l != DL_GAIN_N_40DB) {
 			regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
 					   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
-		} else {
-			/* PA live shutdown: bypass 30ms ZCD lag, step down smoothly, clamp GND */
-			regmap_update_bits(priv->regmap, MT6358_ZCD_CON0,
-					   RG_AUDZCDENABLE_MASK_SFT, 0);
-			if (cur_l < DL_GAIN_N_10DB) {
-				for (idx = cur_l + 1; idx <= DL_GAIN_N_10DB; idx++) {
-					if (is_valid_hp_pga_idx(idx)) {
-						regmap_update_bits(priv->regmap,
-								   MT6358_ZCD_CON2,
-								   DL_GAIN_REG_MASK,
-								   (idx << 7) | idx);
-						usleep_range(500, 600);
-					}
-				}
-			} else if (cur_l != DL_GAIN_N_10DB && cur_l != DL_GAIN_N_40DB) {
-				regmap_update_bits(priv->regmap, MT6358_ZCD_CON2,
-						   DL_GAIN_REG_MASK, DL_GAIN_N_10DB_REG);
-			}
-			hp_pull_down(priv, true);
 		}
 	} else {
 		int base_l = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTL];
 		int base_r = priv->ana_gain[AUDIO_ANALOG_VOLUME_HPOUTR];
 
-		hp_pull_down(priv, false);
-		usleep_range(1000, 1500);
-
-		if (base_l != PGA_MINUS_40_DB_REG_VAL &&
+		/*
+		 * Only ramp PGA gain back up when external PAs have settled ON.
+		 * On PA OFF completion (sc_extamp_active == false), keep -10 dB so
+		 * mtk_hp_disable() shuts down cleanly without jumping back to +2 dB.
+		 */
+		if (READ_ONCE(sc_extamp_active) &&
+		    base_l != PGA_MINUS_40_DB_REG_VAL &&
 		    base_l != HP_PGA_MINUS_40_DB_REG_VAL) {
 			int eff_l = mt6358_sc_effective_dl_idx(AUDIO_ANALOG_VOLUME_HPOUTL,
 							       base_l);
@@ -1144,7 +1140,7 @@ void mt6358_sound_control_extamp_depop(bool mute)
 							   MT6358_ZCD_CON2,
 							   DL_GAIN_REG_MASK,
 							   (next_idx << 7) | next_idx);
-					usleep_range(1000, 1200);
+					usleep_range(700, 900);
 				}
 			}
 
