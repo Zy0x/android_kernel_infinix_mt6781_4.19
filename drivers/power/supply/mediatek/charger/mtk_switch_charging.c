@@ -898,8 +898,8 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 		 * Holds higher IR-CV steps longer then finishes cleanly once OCV_est >= 4436mV
 		 * (cell truly full ~4422mV resting), trimming ~5-7 min from the 99%->Full tail.
 		 */
-		ibat_cap = (uisoc >= 100 && real_soc >= 10000) ? 320 : 280;
-		ocv_min = (uisoc >= 100 && real_soc >= 10000) ? 4434 : 4430;
+		ibat_cap = (uisoc >= 100 && real_soc >= 10000) ? 320 : (real_soc >= 9950 ? 300 : 280);
+		ocv_min = (uisoc >= 100 && real_soc >= 9950) ? 4434 : 4430;
 
 		if (uisoc >= 99 && vbat >= 4445 &&
 		    (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
@@ -917,13 +917,14 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 
 		{
 			unsigned long sat_wait =
-				(real_soc >= 10000 && ocv_est_mv >= 4436) ?
+				(real_soc >= 9950 && ocv_est_mv >= 4436) ?
 				(45 * HZ) : (180 * HZ);
 			bool sat_wdog = sat_99_start_jiffies &&
 					time_after(jiffies, sat_99_start_jiffies + sat_wait);
 
 			if (uisoc >= 99 && (ibat_ma >= 10 || vbat >= 4450) && ibat_ma >= 0 &&
 			    (((vbat >= 4448 && ibat_ma <= 265) && ocv_est_mv >= 4436) ||
+			     (real_soc >= 9950 && vbat >= 4448 && ibat_ma <= 290 && ocv_est_mv >= 4436) ||
 			     (vbat >= 4448 && ibat_ma <= 210) ||
 			     sat_wdog)) {
 				full_sat_cnt++;

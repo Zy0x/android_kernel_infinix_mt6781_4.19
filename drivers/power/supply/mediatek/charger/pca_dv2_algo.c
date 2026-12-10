@@ -3018,9 +3018,9 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		vbus = 0;
 	if (vbat > 0) {
 		bool cv_taper = g_lynx_hyper_charge &&
-			(battery_get_uisoc() >= 85 || data->ita_measure < 1800U);
-		vbus_errhi_hold = ((u32)vbat * (cv_taper ? 2095U : 2125U)) / 1000U;
-		vbus_errhi_back = ((u32)vbat * (cv_taper ? 2105U : 2132U)) / 1000U;
+			(battery_get_uisoc() >= 92 || data->ita_measure < 1450U);
+		vbus_errhi_hold = ((u32)vbat * (cv_taper ? 2095U : 2130U)) / 1000U;
+		vbus_errhi_back = ((u32)vbat * (cv_taper ? 2105U : 2137U)) / 1000U;
 		if (g_lynx_hyper_charge) {
 			vbus_errhi_hold = min_t(u32, vbus_errhi_hold, 9950U);
 			vbus_errhi_back = min_t(u32, vbus_errhi_back, 10050U);
@@ -3153,9 +3153,9 @@ cc_cv:
 		u32 eff_ita = (vbat >= 4380) ?
 			(data->ita_measure + 300U) :
 			max_t(u32, data->ita_measure, idvchg_lmt);
-		bool cv_taper_cap = (battery_get_uisoc() >= 85 || data->ita_measure < 1800U);
+		bool cv_taper_cap = (battery_get_uisoc() >= 92 || data->ita_measure < 1450U);
 		u32 vbus_pct_cap = (vbat > 0) ?
-			(((u32)vbat * (cv_taper_cap ? 105U : 132U)) / 1000U) : 580U;
+			(((u32)vbat * (cv_taper_cap ? 120U : 135U)) / 1000U) : 580U;
 		u32 vbus_headroom = min_t(u32, 240U + div1000(eff_ita * 180U), vbus_pct_cap);
 		u32 cable_drop = div1000(eff_ita * cable_r);
 		u32 vta_cap_vbat = (vbat > 0) ?
@@ -4162,7 +4162,7 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 			    !g_dv2_cv_finished &&
-			    bat_t < 50 &&
+			    bat_t < 52 &&
 			    vbat_ret == 0 && vbat_mv < 4505 &&
 			    soc_ret == 0 && cur_soc <= 96 &&
 			    dv2_rearm_cnt < 3 &&
