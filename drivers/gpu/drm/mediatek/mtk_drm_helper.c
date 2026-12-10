@@ -180,6 +180,9 @@ void mtk_drm_helper_init(struct device *dev, struct mtk_drm_helper **helper_opt)
 		/* On X698 VDO mode, disable SF_PF so HWC uses PRESENT_FENCE for full 60/90/120Hz */
 		if (tmp_opt[i].opt == MTK_DRM_OPT_SF_PF)
 			value = 0;
+		/* Disable VDO idle GPU-rollback repaint to prevent mid-video MDP PQ/DRE & RenderEngine flickers */
+		if (tmp_opt[i].opt == MTK_DRM_OPT_IDLEMGR_BY_REPAINT)
+			value = 0;
 		tmp_opt[i].val = value;
 		DDPINFO("%s %d\n", tmp_opt[i].desc, tmp_opt[i].val);
 	}
