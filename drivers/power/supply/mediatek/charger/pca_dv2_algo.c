@@ -3017,8 +3017,10 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 	if (__dv2_get_adc(info, PCA_ADCCHAN_VBUS, &vbus) < 0)
 		vbus = 0;
 	if (vbat > 0) {
-		vbus_errhi_hold = ((u32)vbat * 2130U) / 1000U;
-		vbus_errhi_back = ((u32)vbat * 2137U) / 1000U;
+		bool cv_taper = g_lynx_hyper_charge &&
+			(battery_get_uisoc() >= 85 || data->ita_measure < 1800U);
+		vbus_errhi_hold = ((u32)vbat * (cv_taper ? 2095U : 2125U)) / 1000U;
+		vbus_errhi_back = ((u32)vbat * (cv_taper ? 2105U : 2132U)) / 1000U;
 		if (g_lynx_hyper_charge) {
 			vbus_errhi_hold = min_t(u32, vbus_errhi_hold, 9950U);
 			vbus_errhi_back = min_t(u32, vbus_errhi_back, 10050U);
@@ -3110,9 +3112,11 @@ cc_cv:
 			 idvchg_lmt);
 	} else if (g_lynx_hyper_charge && vbus_errhi_back > 0 &&
 		   vbus >= (int)vbus_errhi_back) {
-		vta -= auth_data->vta_step;
-		PCA_INFO("--vta vbus_errhi_guard: vbus=%d vbat=%d lim=%u\n",
-			 vbus, vbat, vbus_errhi_back);
+		u32 down_step = (vbus >= (int)vbus_errhi_back + 40) ?
+				(auth_data->vta_step * 2U) : auth_data->vta_step;
+		vta = (vta > down_step) ? (vta - down_step) : auth_data->vcap_min;
+		PCA_INFO("--vta vbus_errhi_guard: vbus=%d vbat=%d lim=%u step=%u\n",
+			 vbus, vbat, vbus_errhi_back, down_step);
 	} else if (!data->is_vbat_over_cv && vbat <= data->cv_lower_bound &&
 		   data->ita_measure <= (idvchg_lmt - ita_gap_per_vstep) &&
 		   vta < auth_data->vcap_max && !data->suspect_ta_cc &&
@@ -3149,8 +3153,10 @@ cc_cv:
 		u32 eff_ita = (vbat >= 4380) ?
 			(data->ita_measure + 300U) :
 			max_t(u32, data->ita_measure, idvchg_lmt);
-		u32 vbus_headroom = min_t(u32, 240U + div1000(eff_ita * 180U),
-					  (vbat > 0) ? (((u32)vbat * 135U) / 1000U) : 580U);
+		bool cv_taper_cap = (battery_get_uisoc() >= 85 || data->ita_measure < 1800U);
+		u32 vbus_pct_cap = (vbat > 0) ?
+			(((u32)vbat * (cv_taper_cap ? 105U : 132U)) / 1000U) : 580U;
+		u32 vbus_headroom = min_t(u32, 240U + div1000(eff_ita * 180U), vbus_pct_cap);
 		u32 cable_drop = div1000(eff_ita * cable_r);
 		u32 vta_cap_vbat = (vbat > 0) ?
 			((u32)vbat * 2U + vbus_headroom + cable_drop) :
@@ -4156,10 +4162,10 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 			    !g_dv2_cv_finished &&
-			    bat_t < 54 &&
-			    vbat_ret == 0 && vbat_mv < 4465 &&
-			    soc_ret == 0 && cur_soc <= 95 &&
-			    dv2_rearm_cnt < 2 &&
+			    bat_t < 50 &&
+			    vbat_ret == 0 && vbat_mv < 4505 &&
+			    soc_ret == 0 && cur_soc <= 96 &&
+			    dv2_rearm_cnt < 3 &&
 			    (!dv2_last_rearm_jiffies ||
 			     time_after(jiffies, dv2_last_rearm_jiffies + 30 * HZ))) {
 				dv2_rearm_cnt++;
