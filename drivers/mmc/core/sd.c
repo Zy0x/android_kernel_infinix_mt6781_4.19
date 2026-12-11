@@ -1128,6 +1128,8 @@ static void mmc_sd_remove(struct mmc_host *host)
 {
 	mmc_remove_card(host->card);
 	host->card = NULL;
+	host->sd_stable_cap_hz = 0;
+	host->sd_stepdown_cnt = 0;
 }
 
 /*
@@ -1224,6 +1226,7 @@ static int _mmc_sd_resume(struct mmc_host *host)
 	 */
 	/* Only auto-promote back to UHS SDR104 when battery temp is cool (< 39.0C). */
 	if (sd_saved_uhs_caps &&
+	    (!host->sd_stable_cap_hz || host->sd_stable_cap_hz >= 79000000) &&
 	    (!(host->caps & MMC_CAP_UHS_SDR104) ||
 	     (!sd_96m_demoted && host->f_max < 90000000)) &&
 	    time_after(jiffies, sd_stepdown_jiffies + 180 * HZ)) {
@@ -1301,6 +1304,14 @@ static int mmc_sd_runtime_resume(struct mmc_host *host)
 	return 0;
 }
 
+static inline bool mmc_sd_record_stepdown(struct mmc_host *host)
+{
+	host->sd_stepdown_cnt++;
+	if (!host->sd_stable_cap_hz || host->f_max < host->sd_stable_cap_hz)
+		host->sd_stable_cap_hz = host->f_max;
+	return true;
+}
+
 static bool mmc_sd_step_down_tier(struct mmc_host *host)
 {
 	if (!sd_saved_f_max) {
@@ -1319,7 +1330,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 				mmc_hostname(host), host->f_max / 1000000);
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 97000000;
-			return true;
+			return mmc_sd_record_stepdown(host);
 		}
 		if (host->f_max > 85000000) {
 			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
@@ -1327,7 +1338,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 			sd_96m_demoted = true;
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 79000000;
-			return true;
+			return mmc_sd_record_stepdown(host);
 		}
 		pr_warn("%s: SDR104 78MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
 			mmc_hostname(host));
@@ -1336,7 +1347,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		host->caps &= ~(MMC_CAP_UHS_SDR104 | MMC_CAP_UHS_SDR50 |
 				MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 |
 				MMC_CAP_UHS_SDR12);
-		return true;
+		return mmc_sd_record_stepdown(host);
 	}
 	if (host->caps & MMC_CAP_UHS_SDR50) {
 		pr_warn("%s: SDR50 unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
@@ -1345,7 +1356,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		host->f_max = 50000000;
 		host->caps &= ~(MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50 |
 				MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
-		return true;
+		return mmc_sd_record_stepdown(host);
 	}
 	if (host->caps & MMC_CAP_UHS_DDR50) {
 		pr_warn("%s: DDR50 unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
@@ -1353,7 +1364,7 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 		sd_stepdown_jiffies = jiffies;
 		host->f_max = 50000000;
 		host->caps &= ~(MMC_CAP_UHS_DDR50 | MMC_CAP_UHS_SDR25 | MMC_CAP_UHS_SDR12);
-		return true;
+		return mmc_sd_record_stepdown(host);
 	}
 	if (host->caps & MMC_CAP_SD_HIGHSPEED) {
 		if (host->f_max > 42000000) {
@@ -1361,14 +1372,14 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 				mmc_hostname(host));
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 40000000;
-			return true;
+			return mmc_sd_record_stepdown(host);
 		}
 		pr_warn("%s: 3.3V High-Speed (39 MHz) unstable -> stepping cleanly to 3.3V Default-Speed (24 MHz, ~11 MB/s)\n",
 			mmc_hostname(host));
 		sd_stepdown_jiffies = jiffies;
 		host->f_max = 25000000;
 		host->caps &= ~MMC_CAP_SD_HIGHSPEED;
-		return true;
+		return mmc_sd_record_stepdown(host);
 	}
 	return false;
 }
@@ -1466,6 +1477,8 @@ int mmc_sd_force_reprobe_max(struct mmc_host *host)
 	}
 	sd_96m_demoted = false;
 	sd_tier_retries = 0;
+	host->sd_stable_cap_hz = 0;
+	host->sd_stepdown_cnt = 0;
 
 	pr_info("%s: force reprobe max UHS tier (f_max=%u sdr104=%d) via 120ms POR\n",
 		mmc_hostname(host), host->f_max,

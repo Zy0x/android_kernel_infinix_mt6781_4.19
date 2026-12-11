@@ -3350,11 +3350,12 @@ static ssize_t sd_reprobe_show(struct device *dev,
 	struct msdc_host *host = mmc_priv(mmc);
 
 	return scnprintf(buf, PAGE_SIZE,
-			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d hs=%d hs_phase=%u\n",
+			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d hs=%d hs_phase=%u cap_hz=%u stepdowns=%u\n",
 			 mmc->actual_clock, host->mclk, mmc->ios.timing, mmc->f_max,
 			 !!(mmc->caps & MMC_CAP_UHS_SDR104),
 			 !!(mmc->caps & MMC_CAP_SD_HIGHSPEED),
-			 host->hs_phase);
+			 host->hs_phase, mmc->sd_stable_cap_hz,
+			 mmc->sd_stepdown_cnt);
 }
 
 static ssize_t sd_reprobe_store(struct device *dev,

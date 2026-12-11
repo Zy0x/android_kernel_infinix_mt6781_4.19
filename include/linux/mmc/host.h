@@ -595,6 +595,8 @@ struct mmc_host {
 
 	atomic_t		sd_post_por_data_errs;
 	bool			sd_reset_coalesced;
+	u32			sd_stable_cap_hz;
+	u32			sd_stepdown_cnt;
 
 	unsigned long		private[0] ____cacheline_aligned;
 };
