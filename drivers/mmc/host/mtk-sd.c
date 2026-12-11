@@ -497,7 +497,7 @@ struct msdc_host {
 	u8 edge_force_mode; /* 0=auto, 1=force RISE, 2=force FALL after CRC err */
 	u8 active_ckgen_dly;
 	u8 last_tune_tap;
-	u8 hs_phase; /* 0..3: bit0=FALL edge, bit1=DATRRDLY=8 for 24-48MHz CRC recovery */
+	u8 hs_phase; /* 0..7: bit0=FALL edge, bits[2:1]=DATRRDLY (0/8/16/24) for 24-48MHz CRC recovery */
 	u32 hs_phase_fmax; /* f_max when hs_phase was last tuned; reset hs_phase on tier step-down */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
@@ -1275,8 +1275,8 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 		}
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE) &&
 		    host->mmc->actual_clock >= 20000000 &&
-		    (host->hs_phase & 2))
-			msdc_set_data_delay(host, 8);
+		    (host->hs_phase >> 1))
+			msdc_set_data_delay(host, ((host->hs_phase >> 1) & 3) * 8);
 	} else {
 		writel(host->saved_tune_para.iocon, host->base + MSDC_IOCON);
 		writel(host->saved_tune_para.pad_cmd_tune,
@@ -1733,15 +1733,15 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 					} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
 						   host->mmc->actual_clock >= 20000000 &&
 						   host->mmc->actual_clock <= 52000000) {
-						/* 24-48MHz 3.3V SD_HS/DS: cycle 4-phase (edge x dat_dly) on CRC err */
-						host->hs_phase = (host->hs_phase + 1) & 3;
+						/* 24-48MHz 3.3V SD_HS/DS: sweep 8-phase (edge x 0/8/16/24 DATRRDLY) on CRC err */
+						host->hs_phase = (host->hs_phase + 1) & 7;
 						if (host->hs_phase & 1)
 							sdr_set_bits(host->base + MSDC_IOCON,
 								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
 						else
 							sdr_clr_bits(host->base + MSDC_IOCON,
 								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
-						msdc_set_data_delay(host, (host->hs_phase & 2) ? 8 : 0);
+						msdc_set_data_delay(host, ((host->hs_phase >> 1) & 3) * 8);
 					}
 				}
 				dev_warn_ratelimited(host->dev,
@@ -3668,8 +3668,8 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
 		if (mmc->f_max > 100000000)
 			mmc->f_max = 100000000;
-		/* R1.141: 256KB ext-SD burst cap (no 1MB rail droop); retune stays CRC-driven */
-		mmc->max_req_size = 256 * 1024;
+		/* R1.209: 128KB ext-SD boot burst cap eliminates blocks=512 rail droop */
+		mmc->max_req_size = 128 * 1024;
 		mmc->max_blk_count = mmc->max_req_size / 512;
 	}
 	ret = mmc_add_host(mmc);
