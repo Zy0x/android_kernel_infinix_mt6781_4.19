@@ -245,27 +245,21 @@ static bool tran_extamp_inited;
 static bool tran_extamp_on;
 static bool tran_2n1_rcv_on;
 static bool tran_loopback_on;
-static DEFINE_SPINLOCK(tran_extamp_lock);
 static DEFINE_MUTEX(tran_extamp_mutex);
 
 static void tran_pulse_gpio(int gpio, u32 pulses)
 {
-	unsigned long flags;
 	u32 i;
 
 	if (!gpio_is_valid(gpio) || pulses < 1)
 		return;
 
-	gpio_set_value(gpio, 0);
-	usleep_range(500, 700);
-	spin_lock_irqsave(&tran_extamp_lock, flags);
 	for (i = 0; i < pulses; i++) {
 		gpio_set_value(gpio, 0);
 		udelay(2);
 		gpio_set_value(gpio, 1);
 		udelay(2);
 	}
-	spin_unlock_irqrestore(&tran_extamp_lock, flags);
 }
 
 static void tran_extamp_init(struct device *dev)
@@ -313,48 +307,39 @@ static void tran_extamp_init(struct device *dev)
 
 static void tran_extamp_switch(struct device *dev, bool enable)
 {
+	bool changed = false;
+
 	mutex_lock(&tran_extamp_mutex);
 	tran_extamp_init(dev);
 
 	if (enable) {
 		if (tran_extamp_on)
 			goto out;
-		/*
-		 * Depop v8 (Zero-Analog-Disturbance + Silent-Hold Shutdown):
-		 * Keep MT6358 HPL/HPR at rock-steady analog DC equilibrium set by
-		 * mtk_hp_enable() (never step ZCD_CON2/CON0 while Class-K PAs are active),
-		 * lock AFE digital gain at 0, wake PAs across 50ms, and defer 24-step
-		 * quadratic digital fade-in to DL1 playback start.
-		 */
-		mt6781_adda_dl_depop_arm();
-		mt6358_sound_control_set_extamp(true);
-		usleep_range(5000, 6000);
+		/* Pulse both top speaker (GPIO 164) and bottom speaker (GPIO 165) */
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			tran_pulse_gpio(tran_extamp_gpio, tran_extamp_mode);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			tran_pulse_gpio(tran_dual_spk_gpio, tran_extamp_mode);
 		tran_extamp_on = true;
-		msleep(50);
-		mt6781_adda_dl_depop_schedule_fallback(250);
-		pr_info("tran_ext_amp_switch+++ ON depop-v8 (gpio1=%d gpio2=%d)\n",
+		changed = true;
+		pr_info("tran_ext_amp_switch+++ ON (gpio1=%d gpio2=%d)\n",
 			tran_extamp_gpio, tran_dual_spk_gpio);
 	} else {
 		if (!tran_extamp_on)
 			goto out;
-		mt6781_adda_dl_depop_arm();
-		usleep_range(5000, 6000);
 		if (!tran_loopback_on && gpio_is_valid(tran_extamp_gpio))
 			gpio_set_value(tran_extamp_gpio, 0);
 		if (gpio_is_valid(tran_dual_spk_gpio))
 			gpio_set_value(tran_dual_spk_gpio, 0);
-		usleep_range(12000, 14000);
+		udelay(500);
 		tran_extamp_on = false;
-		mt6358_sound_control_set_extamp_state(false);
-		mt6781_adda_dl_depop_disarm(false);
-		pr_info("tran_ext_amp_switch+++ OFF depop-v8\n");
+		changed = true;
+		pr_info("tran_ext_amp_switch+++ OFF\n");
 	}
 out:
 	mutex_unlock(&tran_extamp_mutex);
+	if (changed)
+		mt6358_sound_control_set_extamp(enable);
 }
 
 static const char *const tran_switch_str[] = {"Off", "On"};
@@ -387,7 +372,7 @@ static int tran_2n1_spk_set(struct snd_kcontrol *kcontrol,
 		pr_info("Tran_2N1_Speaker_Change+++ OFF\n");
 		if (gpio_is_valid(tran_extamp_gpio) && !tran_extamp_on) {
 			gpio_set_value(tran_extamp_gpio, 0);
-			usleep_range(3000, 4000);
+			usleep_range(500, 700);
 		}
 	}
 	mutex_unlock(&tran_extamp_mutex);
@@ -447,8 +432,9 @@ static int mt6781_mt6366_spk_amp_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
-		/* spk amp on control (40ms settle handled inside silent depop window) */
+		/* spk amp on control */
 		tran_extamp_switch(card->dev, true);
+		msleep(40);
 #if defined(CONFIG_SND_SOC_DSPK_LOL_HP)
 		if (1 == spk_amp_mode) {
 			pr_info("%s(), spk_amp_audio_krcv()\n", __func__);

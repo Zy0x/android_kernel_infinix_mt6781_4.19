@@ -3101,8 +3101,6 @@ int mt6358_set_codec_ops(struct snd_soc_component *cmpnt,
 bool mt6358_sound_control_is_highperf(void);
 unsigned int mt6358_sound_control_dl_digital_gain(void);
 void mt6358_sound_control_set_extamp(bool on);
-void mt6358_sound_control_set_extamp_state(bool on);
-void mt6358_sound_control_extamp_depop(bool mute);
 
 int mt6358_set_mtkaif_protocol(struct snd_soc_component *cmpnt,
 			       int mtkaif_protocol);

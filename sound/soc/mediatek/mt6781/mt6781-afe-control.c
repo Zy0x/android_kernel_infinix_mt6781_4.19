@@ -8,25 +8,13 @@
 
 #include "mt6781-afe-common.h"
 #include "../../codecs/mt6358.h"
-#include <linux/atomic.h>
-#include <linux/bitops.h>
 #include <linux/pm_runtime.h>
-#include <linux/spinlock.h>
-#include <linux/workqueue.h>
 
 #include "../common/mtk-sp-afe-external.h"
 #include "../common/mtk-sram-manager.h"
 
 /* don't use this directly if not necessary */
 static struct mtk_base_afe *local_afe;
-/* 0 = idle, 1 = armed (waiting DL start or fallback), 2 = fade scheduled */
-static atomic_t dl_depop_hold = ATOMIC_INIT(0);
-static DEFINE_SPINLOCK(dl_depop_lock);
-static unsigned long active_dl_mask;
-static atomic_t dl_depop_gen = ATOMIC_INIT(0);
-static void mt6781_adda_dl_depop_fade_workfn(struct work_struct *work);
-static DECLARE_DELAYED_WORK(dl_depop_fade_work,
-			    mt6781_adda_dl_depop_fade_workfn);
 
 int mt6781_set_local_afe(struct mtk_base_afe *afe)
 {
@@ -222,9 +210,6 @@ int mt6781_adda_dl_gain_control(bool mute)
 	if (!local_afe)
 		return -EPERM;
 
-	if (!mute && atomic_read(&dl_depop_hold) != 0)
-		return 0;
-
 	if (pm_runtime_status_suspended(local_afe->dev))
 		dev_warn(local_afe->dev, "%s(), status suspended\n", __func__);
 
@@ -254,9 +239,6 @@ int mt6781_adda_dl_gain_sync(void)
 	if (!local_afe || pm_runtime_status_suspended(local_afe->dev))
 		return 0;
 
-	if (atomic_read(&dl_depop_hold) != 0)
-		return 0;
-
 	pm_runtime_get_sync(local_afe->dev);
 	regmap_read(local_afe->regmap, AFE_ADDA_DL_SRC2_CON1, &cur_val);
 	cur_gain = (cur_val & DL_2_GAIN_CTL_PRE_MASK_SFT) >> DL_2_GAIN_CTL_PRE_SFT;
@@ -272,196 +254,6 @@ int mt6781_adda_dl_gain_sync(void)
 	pm_runtime_put(local_afe->dev);
 	return 0;
 }
-
-int mt6781_adda_dl_gain_fade(bool mute)
-{
-	unsigned int cur_val = 0, cur_gain, target_gain;
-	int diff, step;
-	int gen = atomic_read(&dl_depop_gen);
-
-	if (!local_afe || pm_runtime_status_suspended(local_afe->dev))
-		return 0;
-
-	pm_runtime_get_sync(local_afe->dev);
-	regmap_read(local_afe->regmap, AFE_ADDA_DL_SRC2_CON1, &cur_val);
-	cur_gain = (cur_val & DL_2_GAIN_CTL_PRE_MASK_SFT) >> DL_2_GAIN_CTL_PRE_SFT;
-	target_gain = mute ? MTK_AFE_ADDA_DL_GAIN_MUTE :
-		mt6358_sound_control_dl_digital_gain();
-
-	if (cur_gain != target_gain) {
-		int steps = mute ? 12 : 24;
-
-		diff = (int)target_gain - (int)cur_gain;
-		for (step = 1; step <= steps; step++) {
-			unsigned int val;
-
-			if (!mute && atomic_read(&dl_depop_gen) != gen)
-				break;
-
-			if (mute) {
-				int rem = steps - step;
-
-				val = (unsigned int)(((u64)cur_gain * rem * rem) /
-						     (steps * steps));
-			} else {
-				val = (unsigned int)((int)cur_gain +
-					(int)(((s64)diff * step * step) /
-					      (steps * steps)));
-			}
-			regmap_update_bits(local_afe->regmap,
-					   AFE_ADDA_DL_SRC2_CON1,
-					   DL_2_GAIN_CTL_PRE_MASK_SFT,
-					   val << DL_2_GAIN_CTL_PRE_SFT);
-			if (mute)
-				usleep_range(450, 550);
-			else
-				usleep_range(700, 800);
-		}
-	}
-
-	pm_runtime_put(local_afe->dev);
-	return 0;
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_gain_fade);
-
-bool mt6781_adda_dl_depop_is_held(void)
-{
-	return atomic_read(&dl_depop_hold) != 0;
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_is_held);
-
-bool mt6781_adda_dl_has_active_stream(void)
-{
-	unsigned long flags;
-	bool active;
-
-	spin_lock_irqsave(&dl_depop_lock, flags);
-	active = (active_dl_mask != 0);
-	spin_unlock_irqrestore(&dl_depop_lock, flags);
-	return active;
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_has_active_stream);
-
-static void mt6781_adda_dl_depop_fade_workfn(struct work_struct *work)
-{
-	int gen = atomic_read(&dl_depop_gen);
-
-	if (atomic_read(&dl_depop_hold) == 0)
-		return;
-	mt6781_adda_dl_gain_fade(false);
-	if (atomic_read(&dl_depop_gen) == gen)
-		atomic_set(&dl_depop_hold, 0);
-}
-
-void mt6781_adda_dl_depop_arm(void)
-{
-	atomic_inc(&dl_depop_gen);
-	cancel_delayed_work_sync(&dl_depop_fade_work);
-	atomic_set(&dl_depop_hold, 1);
-	mt6781_adda_dl_gain_fade(true);
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_arm);
-
-void mt6781_adda_dl_depop_schedule_fallback(unsigned int delay_ms)
-{
-	if (atomic_read(&dl_depop_hold) == 1)
-		mod_delayed_work(system_wq, &dl_depop_fade_work,
-				 msecs_to_jiffies(delay_ms));
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_schedule_fallback);
-
-bool mt6781_adda_dl_depop_on_trigger_start(struct mtk_base_afe *afe,
-					   int memif_id)
-{
-	unsigned long flags;
-	bool first;
-
-	spin_lock_irqsave(&dl_depop_lock, flags);
-	first = (active_dl_mask == 0);
-	if (memif_id >= 0 && memif_id < BITS_PER_LONG)
-		active_dl_mask |= BIT(memif_id);
-	spin_unlock_irqrestore(&dl_depop_lock, flags);
-
-	if (first && afe && afe->regmap)
-		regmap_update_bits(afe->regmap,
-				   AFE_ADDA_DL_SRC2_CON1,
-				   DL_2_GAIN_CTL_PRE_MASK_SFT,
-				   MTK_AFE_ADDA_DL_GAIN_MUTE <<
-				   DL_2_GAIN_CTL_PRE_SFT);
-
-	return first;
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_on_trigger_start);
-
-void mt6781_adda_dl_depop_notify_start(bool first_stream)
-{
-	int prev;
-
-	if (!first_stream)
-		return;
-
-	prev = atomic_read(&dl_depop_hold);
-	if (prev == 1) {
-		if (atomic_cmpxchg(&dl_depop_hold, 1, 2) == 1)
-			mod_delayed_work(system_wq, &dl_depop_fade_work,
-					 msecs_to_jiffies(18));
-	} else if (prev == 0) {
-		if (atomic_cmpxchg(&dl_depop_hold, 0, 2) == 0)
-			mod_delayed_work(system_wq, &dl_depop_fade_work,
-					 msecs_to_jiffies(18));
-	} else {
-		mod_delayed_work(system_wq, &dl_depop_fade_work,
-				 msecs_to_jiffies(18));
-	}
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_notify_start);
-
-void mt6781_adda_dl_depop_on_trigger_stop(struct mtk_base_afe *afe,
-					  int memif_id)
-{
-	unsigned long flags;
-	bool last;
-
-	spin_lock_irqsave(&dl_depop_lock, flags);
-	if (memif_id >= 0 && memif_id < BITS_PER_LONG)
-		active_dl_mask &= ~BIT(memif_id);
-	last = (active_dl_mask == 0);
-	spin_unlock_irqrestore(&dl_depop_lock, flags);
-
-	if (last) {
-		atomic_inc(&dl_depop_gen);
-		cancel_delayed_work(&dl_depop_fade_work);
-		atomic_set(&dl_depop_hold, 0);
-		if (afe && afe->regmap)
-			regmap_update_bits(afe->regmap,
-					   AFE_ADDA_DL_SRC2_CON1,
-					   DL_2_GAIN_CTL_PRE_MASK_SFT,
-					   MTK_AFE_ADDA_DL_GAIN_MUTE <<
-					   DL_2_GAIN_CTL_PRE_SFT);
-	}
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_on_trigger_stop);
-
-void mt6781_adda_dl_depop_on_shutdown(int memif_id)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&dl_depop_lock, flags);
-	if (memif_id >= 0 && memif_id < BITS_PER_LONG)
-		active_dl_mask &= ~BIT(memif_id);
-	spin_unlock_irqrestore(&dl_depop_lock, flags);
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_on_shutdown);
-
-void mt6781_adda_dl_depop_disarm(bool mute_now)
-{
-	atomic_inc(&dl_depop_gen);
-	cancel_delayed_work_sync(&dl_depop_fade_work);
-	atomic_set(&dl_depop_hold, 0);
-	if (mute_now)
-		mt6781_adda_dl_gain_fade(true);
-}
-EXPORT_SYMBOL_GPL(mt6781_adda_dl_depop_disarm);
 
 int mt6781_dai_set_priv(struct mtk_base_afe *afe, int id,
 			int priv_size, const void *priv_data)

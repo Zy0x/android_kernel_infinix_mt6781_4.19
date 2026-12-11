@@ -124,9 +124,6 @@ void mt6781_fe_shutdown(struct snd_pcm_substream *substream,
 		memif->irq_usage = -1;
 		memif->substream = NULL;
 	}
-
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		mt6781_adda_dl_depop_on_shutdown(memif_num);
 }
 
 int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
@@ -146,7 +143,6 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	int fs;
 	int ret = 0;
 	bool dsp_reset = false;
-	bool first_dl_stream = false;
 
 	dev_info(afe->dev, "%s(), %s cmd %d, irq_id %d dsp_reset %d\n",
 		 __func__, memif->data->name, cmd, irq_id, dsp_reset);
@@ -154,9 +150,6 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
-		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-			first_dl_stream =
-				mt6781_adda_dl_depop_on_trigger_start(afe, id);
 #if defined(CONFIG_SND_SOC_MTK_AUDIO_DSP) ||\
 	defined(CONFIG_MTK_VOW_BARGE_IN_SUPPORT)
 		/* with dsp enable, not to set when stop_threshold = ~(0U) */
@@ -183,8 +176,6 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 		}
 
 		if (ret) {
-			if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-				mt6781_adda_dl_depop_on_shutdown(id);
 			dev_err(afe->dev, "%s(), error, id %d, memif enable, ret %d\n",
 				__func__, id, ret);
 			return ret;
@@ -202,11 +193,8 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 		/* set irq fs */
 		fs = afe->irq_fs(substream, runtime->rate);
 
-		if (fs < 0) {
-			if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-				mt6781_adda_dl_depop_on_shutdown(id);
+		if (fs < 0)
 			return -EINVAL;
-		}
 
 		mtk_regmap_update_bits(afe->regmap, irq_data->irq_fs_reg,
 				       irq_data->irq_fs_maskbit
@@ -223,8 +211,6 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 					       1 << irq_data->irq_en_shift,
 					       1 << irq_data->irq_en_shift);
 #endif
-		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-			mt6781_adda_dl_depop_notify_start(first_dl_stream);
 		return 0;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
@@ -281,8 +267,6 @@ int mt6781_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 #endif
 			regmap_write(afe->regmap, irq_data->irq_clr_reg,
 				     1 << irq_data->irq_clr_shift);
-		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-			mt6781_adda_dl_depop_on_trigger_stop(afe, id);
 		return ret;
 	default:
 		return -EINVAL;
