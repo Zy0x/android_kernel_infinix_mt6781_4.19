@@ -1409,7 +1409,7 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 		max_retries = 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
-		max_retries = (host->f_max > 42000000) ? 2 : 1;
+		max_retries = 2;
 		decay_window = 30 * HZ;
 	}
 

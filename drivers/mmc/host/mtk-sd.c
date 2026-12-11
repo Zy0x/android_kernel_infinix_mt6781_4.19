@@ -498,6 +498,7 @@ struct msdc_host {
 	u8 active_ckgen_dly;
 	u8 last_tune_tap;
 	u8 hs_phase; /* 0..3: bit0=FALL edge, bit1=DATRRDLY=8 for 24-48MHz CRC recovery */
+	u32 hs_phase_fmax; /* f_max when hs_phase was last tuned; reset hs_phase on tier step-down */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
 	struct delayed_work sd_therm_work;
@@ -1248,6 +1249,14 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 		u32 hs_iocon = host->def_tune_para.iocon;
 
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
+			if (timing == MMC_TIMING_LEGACY &&
+			    host->mmc->actual_clock >= 20000000 &&
+			    host->mmc->actual_clock < 26000000 &&
+			    host->hs_phase != 0 &&
+			    host->hs_phase_fmax != mmc->f_max) {
+				host->hs_phase = 0;
+				host->hs_phase_fmax = mmc->f_max;
+			}
 			msdc_set_ckgen_dly(host, 1, false);
 			if (host->mmc->actual_clock >= 20000000 &&
 			    (host->hs_phase & 1))
@@ -2221,8 +2230,11 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		host->retune_burst_cnt = 0;
 		host->retune_window_jiffies = jiffies;
 		host->edge_force_mode = 0;
-		if (mmc->caps & MMC_CAP_UHS_SDR104)
+		if ((mmc->caps & MMC_CAP_UHS_SDR104) ||
+		    host->hs_phase_fmax != mmc->f_max) {
 			host->hs_phase = 0;
+			host->hs_phase_fmax = mmc->f_max;
+		}
 		host->last_tune_sclk = 0;
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
 			msdc_set_ckgen_dly(host, 1, true);
@@ -2972,6 +2984,7 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		return -EIO;
 	}
 	host->hs_phase = 0;
+	host->hs_phase_fmax = 0;
 	return 0;
 }
 
