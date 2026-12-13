@@ -516,7 +516,8 @@ static int mtk_pm_qos_dbg_show_requests(struct seq_file *s, void *unused)
 
 	/* Lock to ensure we have a snapshot */
 	spin_lock_irqsave(&mtk_pm_qos_lock, flags);
-	if (plist_head_empty(&c->list)) {
+	if (!c->list.node_list.next || !c->list.node_list.prev ||
+	    plist_head_empty(&c->list)) {
 		seq_puts(s, "Empty!\n");
 		goto out;
 	}
@@ -535,16 +536,28 @@ static int mtk_pm_qos_dbg_show_requests(struct seq_file *s, void *unused)
 		type = "Unknown";
 	}
 
-	plist_for_each_entry(req, &c->list, node) {
-		char *state = "Default";
+	{
+		struct list_head *pos;
+		int guard = 0;
 
-		if ((req->node).prio != c->default_value) {
-			active_reqs++;
-			state = "Active";
+		for (pos = c->list.node_list.next;
+		     pos && pos != &c->list.node_list && guard < 256;
+		     pos = pos->next, guard++) {
+			char *state = "Default";
+
+			if (IS_ERR_OR_NULL(pos) ||
+			    (unsigned long)pos < PAGE_OFFSET)
+				break;
+			req = container_of(pos, struct mtk_pm_qos_request,
+					   node.node_list);
+			if ((req->node).prio != c->default_value) {
+				active_reqs++;
+				state = "Active";
+			}
+			tot_reqs++;
+			seq_printf(s, "[%s] : %d: %s\n", req->owner,
+				   (req->node).prio, state);
 		}
-		tot_reqs++;
-		seq_printf(s, "[%s] : %d: %s\n", req->owner,
-			   (req->node).prio, state);
 	}
 
 	seq_printf(s, "Type=%s, Value=%d, Requests: active=%d / total=%d\n",
