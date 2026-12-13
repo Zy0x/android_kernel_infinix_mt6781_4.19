@@ -536,7 +536,8 @@ done:
 	 * current setting, enable the charger immediately
 	 */
 	if (pdata->input_current_limit > aicr1_min &&
-	    pdata->charging_current_limit > ichg1_min && info->can_charging)
+	    pdata->charging_current_limit > ichg1_min && info->can_charging &&
+	    !lynx_is_bypass_effective())
 		charger_dev_enable(info->chg1_dev, true);
 	mutex_unlock(&swchgalg->ichg_aicr_access_mutex);
 }

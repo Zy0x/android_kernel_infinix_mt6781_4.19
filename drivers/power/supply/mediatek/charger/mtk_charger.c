@@ -1924,12 +1924,14 @@ EXPORT_SYMBOL(lynx_sync_bypass_charger);
 
 void lynx_sync_charge_limit(u32 limit_ma)
 {
-	if (!pinfo)
+	if (!pinfo || lynx_is_bypass_effective())
 		return;
 
-	if (limit_ma > 0 && limit_ma <= 2200) {
-		lynx_drop_hv_to_5v(pinfo);
-	} else if (limit_ma == 0 && !lynx_is_bypass_effective()) {
+	if (limit_ma > 0) {
+		pinfo->polling_interval = CHARGING_INTERVAL;
+		if (limit_ma <= 2200)
+			lynx_drop_hv_to_5v(pinfo);
+	} else {
 		mtk_pe_set_is_enable(pinfo, true);
 		mtk_pe20_set_is_enable(pinfo, true);
 		mtk_pe40_set_is_enable(pinfo, true);
