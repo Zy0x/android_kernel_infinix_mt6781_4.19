@@ -69,8 +69,11 @@ int mtk_pe50_deinit(struct charger_manager *chgmgr)
 bool mtk_pe50_is_ready(struct charger_manager *chgmgr)
 {
 	struct mtk_pe50 *pe50 = &chgmgr->pe5;
+	u32 cap_ma = lynx_get_charge_limit_ma();
 
 	if (!chgmgr->enable_pe_5 || !chgmgr->enable_hv_charging)
+		return false;
+	if (lynx_is_bypass_effective() || (cap_ma > 0 && cap_ma <= 2500))
 		return false;
 	return prop_chgalgo_is_algo_ready(pe50->pca_algo);
 }

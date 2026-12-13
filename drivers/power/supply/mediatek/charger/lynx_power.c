@@ -38,6 +38,9 @@ EXPORT_SYMBOL(g_lynx_hyper_charge);
 
 bool g_lynx_thermal_silencer = false;
 
+u32 g_lynx_charge_limit_ma = 0;
+EXPORT_SYMBOL(g_lynx_charge_limit_ma);
+
 void __weak thrm_aware_lynx_release(void)
 {
 }
@@ -289,6 +292,59 @@ static const struct file_operations lynx_hyper_charge_fops = {
 	.release = single_release,
 };
 
+/* 4b. Gaming / Session Charge Current Limit proc interface */
+static int lynx_charge_limit_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%u\n", lynx_get_charge_limit_ma());
+	return 0;
+}
+
+static int lynx_charge_limit_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, lynx_charge_limit_show, NULL);
+}
+
+static ssize_t lynx_charge_limit_write(struct file *file, const char __user *buffer,
+				       size_t count, loff_t *pos)
+{
+	char kbuf[16];
+	u32 val = 0;
+	u32 prev;
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buffer, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (kstrtouint(strim(kbuf), 10, &val) < 0)
+		return -EINVAL;
+
+	if (val > 0)
+		val = clamp_t(u32, val, 500U, 4500U);
+
+	mutex_lock(&lynx_proc_mutex);
+	prev = READ_ONCE(g_lynx_charge_limit_ma);
+	WRITE_ONCE(g_lynx_charge_limit_ma, val);
+	if (val != prev)
+		lynx_sync_charge_limit(val);
+	mutex_unlock(&lynx_proc_mutex);
+
+	if (val != prev)
+		pr_info("LYNX_POWER: Charge Current Cap -> %u mA\n", val);
+
+	return count;
+}
+
+static const struct file_operations lynx_charge_limit_fops = {
+	.owner = THIS_MODULE,
+	.open = lynx_charge_limit_open,
+	.read = seq_read,
+	.write = lynx_charge_limit_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 /* 5. Thermal Silencer proc interface */
 static int lynx_thermal_silencer_show(struct seq_file *m, void *v)
 {
@@ -488,6 +544,10 @@ static int lynx_status_show(struct seq_file *m, void *v)
 		   vbat, vbus, ibat_ma, uisoc);
 	seq_printf(m, "Precise UI SOC (0.01%%)   : %d.%02d%% (centi=%d raw_ui=%d fg=%d)\n",
 		   centi / 100, centi % 100, centi, centi_raw, centi_fg);
+	{
+		u32 cap_lim = lynx_get_charge_limit_ma();
+		seq_printf(m, "Charge Current Cap (mA)  : %u%s\n", cap_lim, cap_lim ? " (ACTIVE)" : " (OFF)");
+	}
 	seq_printf(m, "Hyper Charge (Unthrottle): %s\n", g_lynx_hyper_charge ? "ENABLED" : "DISABLED");
 	seq_printf(m, "Thermal Silencer (CPU/GPU): %s\n", g_lynx_thermal_silencer ? "ENABLED" : "DISABLED");
 	seq_printf(m, "GPU Max Cap (kHz): %u\n", mt_gpufreq_lynx_get_oc_khz());
@@ -579,6 +639,7 @@ static int __init lynx_power_init(void)
 	proc_create("full_bypass", 0666, lynx_proc_dir, &lynx_full_bypass_fops);
 	proc_create("bypass_active", 0444, lynx_proc_dir, &lynx_bypass_active_fops);
 	proc_create("hyper_charge", 0666, lynx_proc_dir, &lynx_hyper_charge_fops);
+	proc_create("charge_limit_ma", 0666, lynx_proc_dir, &lynx_charge_limit_fops);
 	proc_create("thermal_silencer", 0666, lynx_proc_dir, &lynx_thermal_silencer_fops);
 	proc_create("gpu_max_khz", 0664, lynx_proc_dir, &lynx_gpu_max_khz_fops);
 	proc_create("soc_centi", 0444, lynx_proc_dir, &lynx_soc_centi_fops);

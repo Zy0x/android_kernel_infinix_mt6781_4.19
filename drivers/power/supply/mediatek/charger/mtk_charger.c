@@ -1860,6 +1860,33 @@ static int mtk_charger_plug_in(struct charger_manager *info,
 	return 0;
 }
 
+static void lynx_drop_hv_to_5v(struct charger_manager *info)
+{
+	if (!info)
+		return;
+
+	if (mtk_pe50_is_running(info) || mtk_pe50_get_is_connect(info)) {
+		mtk_pe50_stop_algo(info, true);
+		info->pe5.online = false;
+	}
+	if (mtk_pe40_get_is_connect(info))
+		mtk_pe40_end(info, 3, true);
+	mtk_pe40_set_is_enable(info, false);
+	mtk_pe50_set_is_enable(info, false);
+	if (mtk_pe20_get_is_enable(info)) {
+		mtk_pe20_set_is_enable(info, false);
+		if (mtk_pe20_get_is_connect(info))
+			mtk_pe20_reset_ta_vchr(info);
+	}
+	if (mtk_pe_get_is_enable(info)) {
+		mtk_pe_set_is_enable(info, false);
+		if (mtk_pe_get_is_connect(info))
+			mtk_pe_reset_ta_vchr(info);
+	}
+	if (mtk_pdc_check_charger(info))
+		mtk_pdc_reset(info);
+}
+
 void lynx_sync_bypass_charger(bool entering_bypass)
 {
 	struct power_supply *bat_psy;
@@ -1868,11 +1895,19 @@ void lynx_sync_bypass_charger(bool entering_bypass)
 		return;
 
 	if (entering_bypass) {
-		if (mtk_pe50_is_running(pinfo) || mtk_pe50_get_is_connect(pinfo))
-			mtk_pe50_stop_algo(pinfo, true);
+		lynx_drop_hv_to_5v(pinfo);
+		pinfo->polling_interval = CHARGING_FULL_INTERVAL;
 		charger_manager_notifier(pinfo, CHARGER_NOTIFY_NORMAL);
 	} else if (!lynx_is_bypass_effective()) {
+		u32 cap_ma = lynx_get_charge_limit_ma();
 		pinfo->cmd_discharging = false;
+		pinfo->polling_interval = CHARGING_INTERVAL;
+		if (cap_ma == 0 || cap_ma > 2200) {
+			mtk_pe_set_is_enable(pinfo, true);
+			mtk_pe20_set_is_enable(pinfo, true);
+			mtk_pe40_set_is_enable(pinfo, true);
+			mtk_pe50_set_is_enable(pinfo, true);
+		}
 		if (mt_get_charger_type() != CHARGER_UNKNOWN)
 			charger_manager_notifier(pinfo, CHARGER_NOTIFY_START_CHARGING);
 	}
@@ -1886,6 +1921,27 @@ void lynx_sync_bypass_charger(bool entering_bypass)
 	}
 }
 EXPORT_SYMBOL(lynx_sync_bypass_charger);
+
+void lynx_sync_charge_limit(u32 limit_ma)
+{
+	if (!pinfo)
+		return;
+
+	if (limit_ma > 0 && limit_ma <= 2200) {
+		lynx_drop_hv_to_5v(pinfo);
+	} else if (limit_ma == 0 && !lynx_is_bypass_effective()) {
+		mtk_pe_set_is_enable(pinfo, true);
+		mtk_pe20_set_is_enable(pinfo, true);
+		mtk_pe40_set_is_enable(pinfo, true);
+		mtk_pe50_set_is_enable(pinfo, true);
+		if (g_lynx_hyper_charge)
+			lynx_dv2_rearm();
+	}
+
+	_mtk_charger_change_current_setting(pinfo);
+	_wake_up_charger(pinfo);
+}
+EXPORT_SYMBOL(lynx_sync_charge_limit);
 
 void lynx_sync_hyper_hv(bool en)
 {
@@ -3536,6 +3592,7 @@ static ssize_t store_input_current(struct device *dev,
 			pinfo->chg2_data.thermal_input_current_limit = reg;
 		pr_debug("[Battery] %s: %x\n",
 			__func__, pinfo->chg1_data.thermal_input_current_limit);
+		_wake_up_charger(pinfo);
 	}
 	return size;
 }
@@ -3567,6 +3624,7 @@ static ssize_t store_chg1_current(struct device *dev,
 		pinfo->chg1_data.thermal_charging_current_limit = reg;
 		pr_debug("[Battery] %s: %x\n", __func__,
 			pinfo->chg1_data.thermal_charging_current_limit);
+		_wake_up_charger(pinfo);
 	}
 	return size;
 }

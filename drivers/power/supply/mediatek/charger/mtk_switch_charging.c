@@ -370,7 +370,9 @@ hyper_check:
 	{
 		int bat_t = battery_get_bat_temperature();
 		int uisoc = battery_get_uisoc();
-		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56);
+		u32 cap_ma = lynx_get_charge_limit_ma();
+		bool hyper_unthrottle = g_lynx_hyper_charge && (bat_t < 56) &&
+			!(cap_ma > 0 && cap_ma <= 2200);
 
 		if (hyper_unthrottle && info->chr_type == STANDARD_CHARGER) {
 			int vbus_mv = battery_get_vbus();
@@ -464,6 +466,28 @@ hyper_check:
 		    pdata->input_current_limit)
 			pdata->input_current_limit =
 					pdata->input_current_limit_by_aicl;
+	}
+	{
+		u32 cap_ma = lynx_get_charge_limit_ma();
+		if (cap_ma > 0) {
+			u32 cap_ichg_ua = cap_ma * 1000U;
+			int vbus_mv = battery_get_vbus();
+			u32 headroom_5v = clamp_t(u32, cap_ichg_ua + 800000U, 2400000U, 3000000U);
+			u32 cap_aicr_ua = (vbus_mv >= 6500) ?
+				clamp_t(u32, (u32)(((u64)headroom_5v * 4200ULL) / (u64)vbus_mv), 1000000U, 3000000U) :
+				headroom_5v;
+			if (info->chr_type == STANDARD_HOST)
+				cap_aicr_ua = min_t(u32, cap_aicr_ua, 1500000U);
+			if (pdata->charging_current_limit > cap_ichg_ua)
+				pdata->charging_current_limit = cap_ichg_ua;
+			if (pdata->input_current_limit < cap_aicr_ua)
+				pdata->input_current_limit = cap_aicr_ua;
+			if (cap_ma <= 2200 && pdata->input_current_limit > cap_aicr_ua)
+				pdata->input_current_limit = cap_aicr_ua;
+			if (pdata->input_current_limit_by_aicl != -1 &&
+			    pdata->input_current_limit > (u32)pdata->input_current_limit_by_aicl)
+				pdata->input_current_limit = (u32)pdata->input_current_limit_by_aicl;
+		}
 	}
 done:
 	ret = charger_dev_get_min_charging_current(info->chg1_dev, &ichg1_min);
@@ -670,9 +694,12 @@ static void swchg_turn_on_charging(struct charger_manager *info)
 					info->chg1_data.input_current_limit);
 		chr_err("In meta mode, disable charging and set input current limit to 200mA\n");
 	} else {
-		mtk_pe20_start_algorithm(info);
-		if (mtk_pe20_get_is_connect(info) == false)
-			mtk_pe_start_algorithm(info);
+		u32 cap_ma = lynx_get_charge_limit_ma();
+		if (!(cap_ma > 0 && cap_ma <= 2200)) {
+			mtk_pe20_start_algorithm(info);
+			if (mtk_pe20_get_is_connect(info) == false)
+				mtk_pe_start_algorithm(info);
+		}
 
 		swchg_select_charging_current_limit(info);
 		if (info->chg1_data.input_current_limit == 0
@@ -768,7 +795,12 @@ static int mtk_switch_chr_pe50_running(struct charger_manager *info)
 {
 	struct switch_charging_alg_data *swchgalg = info->algorithm_data;
 	struct charger_data *dvchg_data = &info->dvchg1_data;
+	u32 cap_ma = lynx_get_charge_limit_ma();
 
+	if (lynx_is_bypass_effective() || (cap_ma > 0 && cap_ma <= 2200)) {
+		mtk_pe50_stop_algo(info, true);
+		goto stop;
+	}
 	if (!mtk_pe50_is_running(info))
 		goto stop;
 	if (!info->enable_hv_charging) {
@@ -1051,7 +1083,23 @@ static int mtk_switch_charging_current(struct charger_manager *info)
 static int mtk_switch_charging_run(struct charger_manager *info)
 {
 	struct switch_charging_alg_data *swchgalg = info->algorithm_data;
+	u32 cap_ma = lynx_get_charge_limit_ma();
 	int ret = 0;
+
+	if (lynx_is_bypass_effective()) {
+		if (info->pe5.online || mtk_pe50_is_running(info)) {
+			mtk_pe50_stop_algo(info, true);
+			info->pe5.online = false;
+		}
+		if (swchgalg->state == CHR_PE50_RUNNING ||
+		    swchgalg->state == CHR_PE50_READY ||
+		    swchgalg->state == CHR_PE40_INIT ||
+		    swchgalg->state == CHR_PE40_CC)
+			swchgalg->state = CHR_CC;
+		mtk_switch_enter_hw_bypass(info);
+		info->polling_interval = CHARGING_FULL_INTERVAL;
+		return 0;
+	}
 
 	chr_err("%s [%d %d], timer=%d\n", __func__, swchgalg->state,
 		info->pd_type,
@@ -1059,7 +1107,8 @@ static int mtk_switch_charging_run(struct charger_manager *info)
 
 	if (mtk_pdc_check_charger(info) == false &&
 	    mtk_is_TA_support_pd_pps(info) == false &&
-	    !info->pe5.online) {
+	    !info->pe5.online &&
+	    !(cap_ma > 0 && cap_ma <= 2200)) {
 		mtk_pe20_check_charger(info);
 		if (mtk_pe20_get_is_connect(info) == false)
 			mtk_pe_check_charger(info);

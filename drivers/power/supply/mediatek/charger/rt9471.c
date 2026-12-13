@@ -2363,19 +2363,25 @@ EXPORT_SYMBOL(rt9471_lynx_get_hw_info);
 int rt9471_set_bypass_mode(bool enable)
 {
 	struct rt9471_chip *chip = g_rt9471_chip;
+	bool cur_hz = true, cur_chg = true;
+	u32 aicr = 0, mivr = 0;
 
 	if (!chip) {
 		pr_warn("rt9471: g_rt9471_chip is NULL\n");
 		return -ENODEV;
 	}
 
-	pr_info("rt9471: set bypass mode: %d (effective=%d)\n",
-		enable ? 1 : 0, lynx_is_bypass_effective() ? 1 : 0);
-
 	if (enable) {
-		u32 aicr = 0, mivr = 0;
 		u32 min_aicr = (mt_get_charger_type() == STANDARD_HOST) ? 500000 : 3200000;
 
+		if (__rt9471_is_hz_enabled(chip, &cur_hz) >= 0 && !cur_hz &&
+		    __rt9471_is_chg_enabled(chip, &cur_chg) >= 0 && !cur_chg &&
+		    __rt9471_get_aicr(chip, &aicr) >= 0 && aicr >= min_aicr &&
+		    __rt9471_get_mivr(chip, &mivr) >= 0 && mivr <= 4400000)
+			return 0;
+
+		pr_info("rt9471: set bypass mode: 1 (effective=%d)\n",
+			lynx_is_bypass_effective() ? 1 : 0);
 		mutex_lock(&chip->hz_lock);
 		chip->hz_users[RT9471_HZU_PP] = false;
 		chip->hz_users[RT9471_HZU_VBUS_GD] = false;
@@ -2387,11 +2393,13 @@ int rt9471_set_bypass_mode(bool enable)
 		__rt9471_enable_chg(chip, false);
 		__rt9471_enable_safe_tmr(chip, false);
 
-		if (__rt9471_get_aicr(chip, &aicr) >= 0 && aicr < min_aicr)
+		if (aicr < min_aicr)
 			__rt9471_set_aicr(chip, min_aicr);
-		if (__rt9471_get_mivr(chip, &mivr) >= 0 && mivr > 4400000)
+		if (mivr > 4400000)
 			__rt9471_set_mivr(chip, 4400000);
 	} else if (!lynx_is_bypass_effective()) {
+		if (__rt9471_is_chg_enabled(chip, &cur_chg) >= 0 && !cur_chg)
+			pr_info("rt9471: set bypass mode: 0 (normal resumed)\n");
 		__rt9471_enable_safe_tmr(chip, chip->desc->en_safe_tmr);
 		__rt9471_enable_chg(chip, true);
 	}

@@ -9,6 +9,7 @@ extern bool g_lynx_full_bypass_enabled;
 extern bool g_lynx_full_bypass_latched;
 extern bool g_lynx_hyper_charge;
 extern bool g_lynx_thermal_silencer;
+extern u32 g_lynx_charge_limit_ma;
 
 static inline bool lynx_is_manual_bypass_active(void)
 {
@@ -40,7 +41,13 @@ void lynx_bypass_clear_manual_emergency(void);
 int rt9471_set_bypass_mode(bool enable);
 int rt9471_lynx_get_hw_info(bool *hz, bool *chg_en, bool *chg_done,
 			    bool *vbus_gd, u32 *aicr_ua);
+static inline u32 lynx_get_charge_limit_ma(void)
+{
+	return READ_ONCE(g_lynx_charge_limit_ma);
+}
+
 void lynx_sync_bypass_charger(bool entering_bypass);
+void lynx_sync_charge_limit(u32 limit_ma);
 void lynx_sync_hyper_hv(bool en);
 void lynx_dv2_rearm(void);
 

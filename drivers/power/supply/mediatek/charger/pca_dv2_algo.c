@@ -4135,7 +4135,8 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 	mutex_lock(&data->lock);
 	PCA_DBG("++\n");
 
-	if (!data->inited) {
+	if (!data->inited || lynx_is_bypass_effective() ||
+	    (lynx_get_charge_limit_ma() > 0 && lynx_get_charge_limit_ma() <= 2500)) {
 		rdy = false;
 		goto out;
 	}
@@ -4565,7 +4566,8 @@ void lynx_dv2_rearm(void)
 	int bat_t;
 
 	if (!info || !info->data || !g_lynx_hyper_charge ||
-	    lynx_is_bypass_effective())
+	    lynx_is_bypass_effective() ||
+	    (lynx_get_charge_limit_ma() > 0 && lynx_get_charge_limit_ma() <= 2500))
 		return;
 	if (g_dv2_cv_finished && battery_get_bat_voltage() >= 4360)
 		return;
