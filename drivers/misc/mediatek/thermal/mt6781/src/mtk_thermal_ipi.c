@@ -12,6 +12,7 @@
 #include <linux/uidgid.h>
 #include <linux/delay.h>
 #include <linux/seq_file.h>
+#include <linux/sched/signal.h>
 #include "mt-plat/mtk_thermal_monitor.h"
 
 #if THERMAL_ENABLE_TINYSYS_SSPM || THERMAL_ENABLE_ONLY_TZ_SSPM
@@ -234,6 +235,21 @@ end:
 	return ret;
 }
 
+static int thermal_to_sspm_bounded(
+	unsigned int cmd, struct thermal_ipi_data *thermal_data)
+{
+	int retry;
+
+	for (retry = 0; retry < 5; retry++) {
+		if (fatal_signal_pending(current))
+			return -EINTR;
+		if (thermal_to_sspm(cmd, thermal_data) == 0)
+			return 0;
+		usleep_range(500, 1000);
+	}
+	return -EIO;
+}
+
 static int get_sspm_tz_temp_read(struct seq_file *m, void *v)
 {
 	struct thermal_ipi_data thermal_data;
@@ -242,8 +258,10 @@ static int get_sspm_tz_temp_read(struct seq_file *m, void *v)
 	thermal_data.u.data.arg[1] = 0;
 	thermal_data.u.data.arg[2] = 0;
 
-	while (thermal_to_sspm(THERMAL_IPI_GET_TEMP, &thermal_data) != 0)
-		udelay(500);
+	if (thermal_to_sspm_bounded(THERMAL_IPI_GET_TEMP, &thermal_data) != 0) {
+		seq_puts(m, "SSPM IPI command unsupported or busy\n");
+		return 0;
+	}
 
 	seq_puts(m, "Show current temperature in SSPM UART log\n");
 
@@ -291,9 +309,13 @@ static ssize_t set_sspm_big_limit_threshold_write
 		thermal_data.u.data.arg[1] = bigCoreTj;
 		thermal_data.u.data.arg[2] = bigCoreFreqUpperBound;
 
-		while (thermal_to_sspm(THERMAL_IPI_SET_BIG_FREQ_THRESHOLD,
-			&thermal_data) != 0)
-			udelay(500);
+		{
+			int ret = thermal_to_sspm_bounded(
+				THERMAL_IPI_SET_BIG_FREQ_THRESHOLD,
+				&thermal_data);
+			if (ret)
+				return ret;
+		}
 
 		return count;
 	} else if (sscanf(desc, "%d %d", &arrayIndex, &bigCoreExitTj) == 2) {
@@ -308,9 +330,13 @@ static ssize_t set_sspm_big_limit_threshold_write
 		thermal_data.u.data.arg[1] = bigCoreExitTj;
 		thermal_data.u.data.arg[2] = 0;
 
-		while (thermal_to_sspm(THERMAL_IPI_SET_BIG_FREQ_THRESHOLD,
-			&thermal_data) != 0)
-			udelay(500);
+		{
+			int ret = thermal_to_sspm_bounded(
+				THERMAL_IPI_SET_BIG_FREQ_THRESHOLD,
+				&thermal_data);
+			if (ret)
+				return ret;
+		}
 
 		return count;
 	}
@@ -343,9 +369,11 @@ static int set_sspm_big_limit_threshold_read(struct seq_file *m, void *v)
 	thermal_data.u.data.arg[1] = 0;
 	thermal_data.u.data.arg[2] = 0;
 
-	while (thermal_to_sspm(THERMAL_IPI_GET_BIG_FREQ_THRESHOLD,
-		&thermal_data) != 0)
-		udelay(500);
+	if (thermal_to_sspm_bounded(THERMAL_IPI_GET_BIG_FREQ_THRESHOLD,
+		&thermal_data) != 0) {
+		seq_puts(m, "SSPM IPI command unsupported or busy\n");
+		return 0;
+	}
 
 	seq_puts(m, "Show big core frequency thresholds in SSPM UART log\n");
 
