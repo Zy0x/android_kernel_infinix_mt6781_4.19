@@ -912,6 +912,12 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 	charger_dev_is_charging_done(info->chg1_dev, &chg_done);
 	if (info->pe5.online)
 		chg_done = false;
+	if (chg_done && battery_get_uisoc() < 98) {
+		chr_err("%s: ignore premature HW CHGDONE (uisoc=%d%% vbat=%dmV tbat=%dC)\n",
+			__func__, battery_get_uisoc(),
+			battery_get_bat_voltage(), info->battery_temp);
+		chg_done = false;
+	}
 	if (!chg_done) {
 		static int full_sat_cnt;
 		static int sat_miss_cnt;
@@ -978,7 +984,8 @@ static int mtk_switch_chr_cc(struct charger_manager *info)
 
 	if (chg_done) {
 		swchgalg->state = CHR_BATFULL;
-		if (lynx_is_full_bypass_enabled() && !lynx_is_manual_bypass_active()) {
+		if (lynx_is_full_bypass_enabled() && !lynx_is_manual_bypass_active() &&
+		    battery_get_uisoc() >= 98) {
 			lynx_bypass_set_full_latch(true);
 			mtk_switch_enter_hw_bypass(info);
 			info->polling_interval = CHARGING_FULL_INTERVAL;
@@ -1087,6 +1094,17 @@ static int mtk_switch_charging_run(struct charger_manager *info)
 	u32 cap_ma = lynx_get_charge_limit_ma();
 	int ret = 0;
 
+	if (lynx_is_full_bypass_active() && !lynx_is_manual_bypass_active()) {
+		int uisoc = battery_get_uisoc();
+		int vbat_mv = battery_get_bat_voltage();
+		if (uisoc >= 0 && uisoc < 98 && !(uisoc >= 90 && vbat_mv >= 4350)) {
+			chr_err("%s: auto-releasing premature full_bypass latch (uisoc=%d%% vbat=%dmV)\n",
+				__func__, uisoc, vbat_mv);
+			lynx_bypass_set_full_latch(false);
+			swchgalg->state = CHR_CC;
+		}
+	}
+
 	if (lynx_is_bypass_effective()) {
 		if (info->pe5.online || mtk_pe50_is_running(info)) {
 			mtk_pe50_stop_algo(info, true);
@@ -1170,11 +1188,10 @@ int charger_dev_event(struct notifier_block *nb, unsigned long event, void *v)
 	switch (event) {
 	case CHARGER_DEV_NOTIFY_EOC:
 		if (info->pe5.online ||
-		    (g_lynx_hyper_charge &&
-		     info->chr_type == STANDARD_CHARGER &&
+		    (info->chr_type != CHARGER_UNKNOWN &&
 		     battery_get_uisoc() < 98)) {
-			chr_err("%s: ignore spurious EOC (pe5=%d uisoc=%d)\n",
-				__func__, info->pe5.online,
+			chr_err("%s: ignore spurious EOC (pe5=%d hyper=%d uisoc=%d)\n",
+				__func__, info->pe5.online, g_lynx_hyper_charge,
 				battery_get_uisoc());
 			break;
 		}

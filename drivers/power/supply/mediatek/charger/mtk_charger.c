@@ -2403,6 +2403,8 @@ static void charger_check_status(struct charger_manager *info)
 			charging = false;
 			goto stop_charging;
 		}
+		if (thermal->sm != BAT_TEMP_NORMAL)
+			thermal->sm = BAT_TEMP_NORMAL;
 	} else {
 
 		if (thermal->enable_min_charge_temp) {
