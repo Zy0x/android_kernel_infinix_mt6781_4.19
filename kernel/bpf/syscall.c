@@ -4394,8 +4394,19 @@ SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, siz
 		case BPF_MAP_UPDATE_ELEM:
 		case BPF_MAP_DELETE_ELEM:
 		case BPF_MAP_GET_NEXT_KEY:
+		case BPF_MAP_LOOKUP_AND_DELETE_ELEM:
+		case BPF_MAP_LOOKUP_BATCH:
+		case BPF_MAP_LOOKUP_AND_DELETE_BATCH:
+		case BPF_MAP_UPDATE_BATCH:
+		case BPF_MAP_DELETE_BATCH:
 		case BPF_OBJ_GET_INFO_BY_FD:
 			break;
+		case BPF_PROG_ATTACH:
+		case BPF_PROG_DETACH:
+		case BPF_PROG_QUERY:
+			if (capable(CAP_NET_ADMIN))
+				break;
+			return -EPERM;
 		default:
 			return -EPERM;
 		}
