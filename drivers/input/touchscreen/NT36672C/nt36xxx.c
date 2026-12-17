@@ -153,7 +153,18 @@ bool nvt_is_display_suspended(void)
 }
 #if WAKEUP_GESTURE
 static bool nvt_irq_wake_enabled;
+atomic_t nvt_dt2w_enabled = ATOMIC_INIT(1);
 #endif
+
+bool nvt_is_dt2w_enabled(void)
+{
+#if WAKEUP_GESTURE
+	return atomic_read(&nvt_dt2w_enabled) != 0;
+#else
+	return false;
+#endif
+}
+EXPORT_SYMBOL_GPL(nvt_is_dt2w_enabled);
 
 /*******************************************************
 Description:
@@ -1385,7 +1396,12 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 		break;
 	}
 
-	if (keycode > 0) {
+	if (gesture_id == GESTURE_DOUBLE_CLICK) {
+		input_report_key(ts->input_dev, KEY_WAKEUP, 1);
+		input_sync(ts->input_dev);
+		input_report_key(ts->input_dev, KEY_WAKEUP, 0);
+		input_sync(ts->input_dev);
+	} else if (keycode > 0) {
 		input_report_key(ts->input_dev, keycode, 1);
 		input_report_key(ts->input_dev, KEY_WAKEUP, 1);
 		input_sync(ts->input_dev);
@@ -2619,7 +2635,10 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
 	}
-#if !WAKEUP_GESTURE
+#if WAKEUP_GESTURE
+	if (!atomic_read(&nvt_dt2w_enabled))
+		nvt_irq_enable(false);
+#else
 	nvt_irq_enable(false);
 #endif
 
@@ -2645,17 +2664,30 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	nvt_reset_micro_slots();
 
 #if WAKEUP_GESTURE
-	//---write command to enter "wakeup gesture mode"---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = 0x13;
-	CTP_SPI_WRITE(ts->client, buf, 2);
+	if (atomic_read(&nvt_dt2w_enabled)) {
+		//---write command to enter "wakeup gesture mode"---
+		buf[0] = EVENT_MAP_HOST_CMD;
+		buf[1] = 0x13;
+		CTP_SPI_WRITE(ts->client, buf, 2);
 
-	if (!nvt_irq_wake_enabled) {
-		enable_irq_wake(ts->client->irq);
-		nvt_irq_wake_enabled = true;
+		if (!nvt_irq_wake_enabled) {
+			enable_irq_wake(ts->client->irq);
+			nvt_irq_wake_enabled = true;
+		}
+
+		NVT_LOG("Enabled touch wakeup gesture\n");
+	} else {
+		if (nvt_irq_wake_enabled) {
+			disable_irq_wake(ts->client->irq);
+			nvt_irq_wake_enabled = false;
+		}
+		//---write command to enter "deep sleep mode"---
+		buf[0] = EVENT_MAP_HOST_CMD;
+		buf[1] = 0x11;
+		CTP_SPI_WRITE(ts->client, buf, 2);
+
+		NVT_LOG("DT2W disabled, entered touch deep sleep\n");
 	}
-
-	NVT_LOG("Enabled touch wakeup gesture\n");
 
 #else				// WAKEUP_GESTURE
 	//---write command to enter "deep sleep mode"---

@@ -16,6 +16,7 @@
 #include <linux/leds.h>
 /* Stubs for standalone portable compatibility */
 static inline void oplus_display_reset_hbm_state(void) {}
+extern bool nvt_is_dt2w_enabled(void);
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
@@ -367,18 +368,20 @@ static int lcm_unprepare(struct drm_panel *panel)
 	mipi_dsi_dcs_write_buffer(dsi, &dcs_sleep_in, 1);
 	msleep(120);
 
-	/* 2. Cut dual-rail bias power: VNEG (-5.5V) -> 2ms delay -> VPOS (+5.5V) */
-	bias_neg = devm_gpiod_get_index(ctx->dev, "bias", 1, GPIOD_OUT_LOW);
-	if (!IS_ERR(bias_neg)) {
-		gpiod_set_value(bias_neg, 0);
-		devm_gpiod_put(ctx->dev, bias_neg);
-	}
-	usleep_range(2000, 2001);
+	/* 2. Cut dual-rail bias power only when DT2W is disabled; TDDI needs VPOS/VNEG for wakeup gesture */
+	if (!nvt_is_dt2w_enabled()) {
+		bias_neg = devm_gpiod_get_index(ctx->dev, "bias", 1, GPIOD_OUT_LOW);
+		if (!IS_ERR(bias_neg)) {
+			gpiod_set_value(bias_neg, 0);
+			devm_gpiod_put(ctx->dev, bias_neg);
+		}
+		usleep_range(2000, 2001);
 
-	bias_pos = devm_gpiod_get_index(ctx->dev, "bias", 0, GPIOD_OUT_LOW);
-	if (!IS_ERR(bias_pos)) {
-		gpiod_set_value(bias_pos, 0);
-		devm_gpiod_put(ctx->dev, bias_pos);
+		bias_pos = devm_gpiod_get_index(ctx->dev, "bias", 0, GPIOD_OUT_LOW);
+		if (!IS_ERR(bias_pos)) {
+			gpiod_set_value(bias_pos, 0);
+			devm_gpiod_put(ctx->dev, bias_pos);
+		}
 	}
 
 	ctx->error = 0;
@@ -396,14 +399,14 @@ static int lcm_prepare(struct drm_panel *panel)
 		return 0;
 
 	/* 1. Sequence LCD Dual-Rail Bias Voltage: VPOS (+5.5V) -> 2ms -> VNEG (-5.5V) */
-	bias_pos = devm_gpiod_get_index(ctx->dev, "bias", 0, GPIOD_OUT_LOW);
+	bias_pos = devm_gpiod_get_index(ctx->dev, "bias", 0, GPIOD_OUT_HIGH);
 	if (!IS_ERR(bias_pos)) {
 		gpiod_set_value(bias_pos, 1);
 		devm_gpiod_put(ctx->dev, bias_pos);
 	}
 	msleep(10);
 
-	bias_neg = devm_gpiod_get_index(ctx->dev, "bias", 1, GPIOD_OUT_LOW);
+	bias_neg = devm_gpiod_get_index(ctx->dev, "bias", 1, GPIOD_OUT_HIGH);
 	if (!IS_ERR(bias_neg)) {
 		gpiod_set_value(bias_neg, 1);
 		devm_gpiod_put(ctx->dev, bias_neg);
