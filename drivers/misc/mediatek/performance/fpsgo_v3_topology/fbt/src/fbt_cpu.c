@@ -183,10 +183,10 @@ enum FPSGO_JERK_STAGE {
 
 static struct kobject *fbt_kobj;
 
-static int bhr;
+static int bhr = 20;
 static int bhr_opp;
 static int bhr_opp_l;
-static int rescue_opp_f;
+static int rescue_opp_f = 8;
 static int rescue_enhance_f;
 static int rescue_opp_c;
 static int rescue_percent;
@@ -208,13 +208,13 @@ static int adjust_loading;
 static int fps_level_range;
 static int check_running;
 static int uboost_enhance_f;
-static int boost_affinity;
-static int cm_big_cap;
+static int boost_affinity = 1;
+static int cm_big_cap = 80;
 static int cm_tdiff;
 static int rescue_second_time;
 static int rescue_second_group;
 static int rescue_second_copp;
-static int rescue_second_enable;
+static int rescue_second_enable = 1;
 static int rescue_second_enhance_f;
 static int qr_enable;
 static int qr_t2wnt_x;

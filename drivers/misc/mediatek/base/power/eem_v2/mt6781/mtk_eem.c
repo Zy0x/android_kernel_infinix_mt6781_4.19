@@ -2340,16 +2340,16 @@ static void eem_init_det(struct eem_det *det, struct eem_devinfo *devinfo)
 #if ENABLE_LOO_B
 		case EEM_DET_B_HI:
 #endif
-			eem_calculate_aging_margin(det, -6, 0);
+			eem_calculate_aging_margin(det, -9, 0);
 			break;
 		case EEM_DET_GPU:
 #if ENABLE_LOO_G
 		case EEM_DET_GPU_HI:
 #endif
-			eem_calculate_aging_margin(det, -1, 0);
+			eem_calculate_aging_margin(det, -3, 0);
 			break;
 		case EEM_DET_CCI:
-			eem_calculate_aging_margin(det, -11, 0);
+			eem_calculate_aging_margin(det, -16, 0);
 			break;
 		default:
 			break;
