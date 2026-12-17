@@ -28,6 +28,7 @@
 #include <linux/ratelimit.h>
 #endif
 #include <linux/pm_wakeup.h>
+#include <linux/fb.h>
 
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_crtc.h"
@@ -3157,6 +3158,15 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	DDPINFO("%s -\n", __func__);
 
+	{
+		int blank_mode = FB_BLANK_UNBLANK;
+		struct fb_event event;
+
+		event.info = NULL;
+		event.data = &blank_mode;
+		fb_notifier_call_chain(FB_EVENT_BLANK, &event);
+	}
+
 	dsi->output_en = true;
 	te_cnt = 1;
 	dsi->doze_enabled = new_doze_state;
@@ -3266,6 +3276,16 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi,
 	DDPINFO("%s+ doze_enabled:%d\n", __func__, new_doze_state);
 	if (!dsi->output_en)
 		return;
+
+	{
+		int blank_mode = FB_BLANK_POWERDOWN;
+		struct fb_event event;
+
+		event.info = NULL;
+		event.data = &blank_mode;
+		fb_notifier_call_chain(FB_EARLY_EVENT_BLANK, &event);
+		usleep_range(15 * 1000, 15 * 1000);
+	}
 
 	if (dsi->ddp_comp.mtk_crtc && dsi->ddp_comp.mtk_crtc->mi_esd_ctx) {
 		dsi->ddp_comp.mtk_crtc->mi_esd_ctx->panel_init = false;

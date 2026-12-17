@@ -36,6 +36,7 @@
 #define NVT_MICRO_GAIN "nvt_micro_gain"
 #define NVT_EDGE_GUARD "nvt_edge_guard"
 #define NVT_IRQ_BIG_CORES "nvt_irq_big_cores"
+#define NVT_WAKEUP_GESTURE "nvt_wakeup_gesture"
 
 #define BUS_TRANSFER_LENGTH  256
 
@@ -60,6 +61,7 @@ static struct proc_dir_entry *NVT_proc_touch_stats_entry;
 static struct proc_dir_entry *NVT_proc_micro_gain_entry;
 static struct proc_dir_entry *NVT_proc_edge_guard_entry;
 static struct proc_dir_entry *NVT_proc_irq_big_cores_entry;
+static struct proc_dir_entry *NVT_proc_wakeup_gesture_entry;
 
 /*******************************************************
 Description:
@@ -844,6 +846,46 @@ static const struct file_operations nvt_touch_stats_fops = {
 };
 
 
+static int nvt_wakeup_gesture_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%d\n", atomic_read(&nvt_dt2w_enabled) ? 1 : 0);
+	return 0;
+}
+
+static int nvt_wakeup_gesture_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_wakeup_gesture_show, NULL);
+}
+
+static ssize_t nvt_wakeup_gesture_write(struct file *file, const char __user *buf,
+					size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	unsigned int val;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (kstrtouint(strim(kbuf), 10, &val))
+		return -EINVAL;
+
+	atomic_set(&nvt_dt2w_enabled, val ? 1 : 0);
+	NVT_LOG("nvt_dt2w_enabled=%d\n", val ? 1 : 0);
+	return (ssize_t)count;
+}
+
+static const struct file_operations nvt_wakeup_gesture_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_wakeup_gesture_open,
+	.read = seq_read,
+	.write = nvt_wakeup_gesture_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 /*******************************************************
 Description:
 	Novatek touchscreen extra function proc. file node
@@ -913,6 +955,10 @@ int32_t nvt_extra_proc_init(void)
 	NVT_proc_irq_big_cores_entry = proc_create(NVT_IRQ_BIG_CORES, 0664, NULL, &nvt_irq_big_cores_fops);
 	if (NVT_proc_irq_big_cores_entry == NULL)
 		NVT_ERR("create proc/%s Failed!\n", NVT_IRQ_BIG_CORES);
+
+	NVT_proc_wakeup_gesture_entry = proc_create(NVT_WAKEUP_GESTURE, 0664, NULL, &nvt_wakeup_gesture_fops);
+	if (NVT_proc_wakeup_gesture_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_WAKEUP_GESTURE);
 
 	return 0;
 }
@@ -984,6 +1030,11 @@ void nvt_extra_proc_deinit(void)
 	if (NVT_proc_irq_big_cores_entry != NULL) {
 		remove_proc_entry(NVT_IRQ_BIG_CORES, NULL);
 		NVT_proc_irq_big_cores_entry = NULL;
+	}
+
+	if (NVT_proc_wakeup_gesture_entry != NULL) {
+		remove_proc_entry(NVT_WAKEUP_GESTURE, NULL);
+		NVT_proc_wakeup_gesture_entry = NULL;
 	}
 }
 #endif
