@@ -58,7 +58,7 @@ uint8_t esd_check;
 uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
-#define NVT_FW_ALIVE_PERIOD_MS		2500
+#define NVT_FW_ALIVE_PERIOD_MS		5000
 #define NVT_FW_ALIVE_RETRY_MS		300
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
 #define NVT_FW_STUCK_FINGER_MS		4000
@@ -143,9 +143,9 @@ const struct mtk_chip_config spi_ctrdata = {
 	.tx_mlsb = 1,
 	.sample_sel = 0,
 
-	.cs_setuptime = 0,
-	.cs_holdtime = 0,
-	.cs_idletime = 0,
+	.cs_setuptime = 128,
+	.cs_holdtime = 128,
+	.cs_idletime = 128,
 	.deassert_mode = false,
 	.tick_delay = 0,
 };
@@ -215,7 +215,9 @@ static inline int32_t spi_read_write(struct spi_device *client, uint8_t *buf, si
 		.len = len,
 	};
 
-	memcpy(ts->xbuf, buf, len + DUMMY_BYTES);
+	memcpy(ts->xbuf, buf, len);
+	if (rw == NVTREAD)
+		memset(ts->xbuf + len, 0x00, DUMMY_BYTES);
 
 	switch (rw) {
 	case NVTREAD:
@@ -312,12 +314,17 @@ return:
 int32_t nvt_set_page(uint32_t addr)
 {
 	uint8_t buf[4] = { 0 };
+	int32_t ret;
 
 	buf[0] = 0xFF;		//set index/page/addr command
 	buf[1] = (addr >> 15) & 0xFF;
 	buf[2] = (addr >> 7) & 0xFF;
 
-	return CTP_SPI_WRITE(ts->client, buf, 3);
+	ret = CTP_SPI_WRITE(ts->client, buf, 3);
+	if (ret == 0)
+		udelay(50);
+
+	return ret;
 }
 
 /*******************************************************
@@ -364,6 +371,18 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 
 	if (!ts || !ts->client || !ts->mmap)
 		return -ENODEV;
+
+	if (cmd == EVENTBUFFER_HOPPING_FIX_FREQ_ON) {
+		ts->hopping_fix_freq = false;
+		ts->last_cmd = cmd;
+		ts->last_cmd_sub = has_subcmd ? subcmd : 0;
+		ts->last_cmd_val = has_val ? val : 0;
+		ts->last_cmd_ack = 0x00;
+		ts->last_cmd_ret = 0;
+		if (ack_out)
+			*ack_out = 0x00;
+		return 0;
+	}
 
 	mutex_lock(&ts->lock);
 
@@ -475,8 +494,12 @@ int32_t nvt_set_spi_speed(uint32_t hz)
 
 	if (!ts || !ts->client)
 		return -ENODEV;
-	if (hz < NVT_SPI_SPEED_MIN || hz > NVT_SPI_SPEED_MAX)
+	if (hz < NVT_SPI_SPEED_MIN)
 		return -EINVAL;
+	if (hz > NVT_SPI_SPEED_MAX) {
+		NVT_LOG("spi max_speed_hz clamped from %u to %u\n", hz, NVT_SPI_SPEED_MAX);
+		hz = NVT_SPI_SPEED_MAX;
+	}
 
 	mutex_lock(&ts->lock);
 	ts->client->max_speed_hz = hz;
@@ -1016,19 +1039,31 @@ return:
 *******************************************************/
 int32_t nvt_read_pid(void)
 {
-	uint8_t buf[3] = { 0 };
+	uint8_t buf[4] = { 0 };
 	int32_t ret = 0;
+	int32_t retry = 0;
+	uint16_t pid = 0;
 
-	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_PROJECTID);
+	for (retry = 0; retry < 5; retry++) {
+		//---set xdata index to EVENT BUF ADDR---
+		nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_PROJECTID);
 
-	//---read project id---
-	buf[0] = EVENT_MAP_PROJECTID;
-	buf[1] = 0x00;
-	buf[2] = 0x00;
-	CTP_SPI_READ(ts->client, buf, 3);
+		//---read project id---
+		buf[0] = EVENT_MAP_PROJECTID;
+		buf[1] = 0x00;
+		buf[2] = 0x00;
+		CTP_SPI_READ(ts->client, buf, 3);
 
-	ts->nvt_pid = (buf[2] << 8) + buf[1];
+		pid = (buf[2] << 8) + buf[1];
+		if (ts->expected_pid == 0 || pid == ts->expected_pid)
+			break;
+
+		msleep(5);
+	}
+
+	ts->nvt_pid = pid;
+	if (ts->expected_pid == 0 && ts->nvt_pid != 0x0000 && ts->nvt_pid != 0xFFFF)
+		ts->expected_pid = ts->nvt_pid;
 
 	//---set xdata index to EVENT BUF ADDR---
 	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
@@ -1079,6 +1114,7 @@ info_retry:
 		if (retry_count < 3) {
 			retry_count++;
 			NVT_ERR("retry_count=%d\n", retry_count);
+			msleep(5);
 			goto info_retry;
 		} else {
 			NVT_ERR("Set default fw_ver=%d, x_num=%d, y_num=%d, "
@@ -2001,9 +2037,14 @@ static void nvt_release_all_touches_locked(void)
 
 static void nvt_fw_alive_work_func(struct work_struct *work)
 {
-	uint8_t buf[4] = { 0 };
+	uint8_t buf[12] = { 0 };
 	int32_t ret;
 	unsigned long last_irq;
+	bool fw_ok = false;
+	bool stuck_touch = false;
+	bool doze_alive = false;
+	uint16_t max_x = 0;
+	uint16_t max_y = 0;
 
 	if (!ts || !ts->client || !ts->mmap || !bTouchIsAwake ||
 	    READ_ONCE(nvt_display_suspended))
@@ -2025,49 +2066,63 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 		return;
 	}
 
-	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_FWINFO);
+	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 	if (ret >= 0) {
 		buf[0] = EVENT_MAP_FWINFO;
-		buf[1] = 0x00;
-		buf[2] = 0x00;
-		ret = CTP_SPI_READ(ts->client, buf, 3);
+		ret = CTP_SPI_READ(ts->client, buf, 10);
 	}
-	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 	ts->fw_alive_last_status = buf[1];
+	max_x = (uint16_t)((buf[5] << 8) | buf[6]);
+	max_y = (uint16_t)((buf[7] << 8) | buf[8]);
 
-	if (ret >= 0 && buf[1] != 0x00 && buf[1] != 0xFF &&
-	    (uint8_t)(buf[1] + buf[2]) == 0xFF) {
+	doze_alive = (ret >= 0 && ts->expected_pid != 0 &&
+		      ((uint16_t)((buf[2] << 8) | buf[1]) == ts->expected_pid));
+
+	fw_ok = ((ret >= 0 && buf[1] != 0x00 && buf[1] != 0xFF &&
+		  (uint8_t)(buf[1] + buf[2]) == 0xFF &&
+		  buf[3] > 0 && buf[4] > 0 &&
+		  max_x == ts->abs_x_max &&
+		  max_y == ts->abs_y_max) || doze_alive);
+
+	stuck_touch = (ts->has_active_touch &&
+		       time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
+				  msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS)));
+
+	if (fw_ok && !stuck_touch) {
 		ts->fw_alive_fail_cnt = 0;
-		if (ts->has_active_touch &&
-		    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
-			       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS))) {
-			NVT_LOG("Releasing stuck touch pointer after idle timeout\n");
-			nvt_release_all_touches_locked();
-		}
 		mutex_unlock(&ts->lock);
 		goto rearm;
 	}
 
-	ts->fw_alive_fail_cnt++;
-	if (ts->fw_alive_fail_cnt < 2) {
-		mutex_unlock(&ts->lock);
-		if (ts->fw_alive_wq && bTouchIsAwake &&
-		    !READ_ONCE(nvt_display_suspended))
-			queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
-					   msecs_to_jiffies(NVT_FW_ALIVE_RETRY_MS));
-		return;
+	if (stuck_touch) {
+		NVT_ERR("Stuck touch pointer timeout (>%ums without IRQ), forcing full MCU recovery\n",
+			NVT_FW_STUCK_FINGER_MS);
+	} else {
+		ts->fw_alive_fail_cnt++;
+		if (ts->fw_alive_fail_cnt < 2) {
+			mutex_unlock(&ts->lock);
+			if (ts->fw_alive_wq && bTouchIsAwake &&
+			    !READ_ONCE(nvt_display_suspended))
+				queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+						   msecs_to_jiffies(NVT_FW_ALIVE_RETRY_MS));
+			return;
+		}
+		NVT_ERR("FW alive watchdog triggered (ret=%d, fw=0x%02X, inv=0x%02X, xy=%ux%u, max=%ux%u), recovering MCU...\n",
+			ret, buf[1], buf[2], buf[3], buf[4], max_x, max_y);
 	}
-
-	NVT_ERR("FW alive watchdog triggered (ret=%d, fw=0x%02X, inv=0x%02X), recovering MCU...\n",
-		ret, buf[1], buf[2]);
 	nvt_irq_enable(false);
 	nvt_release_all_touches_locked();
 
-	nvt_eng_reset();
-	mdelay(5);
 	nvt_bootloader_reset();
 	nvt_boot_ready();
 	ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+	if (ret != 0) {
+		nvt_eng_reset();
+		mdelay(5);
+		nvt_bootloader_reset();
+		nvt_boot_ready();
+		ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+	}
 #if BOOT_UPDATE_FIRMWARE
 	if (ret != 0) {
 		NVT_ERR("FW alive recovery REK failed (%d), reloading firmware\n", ret);
@@ -2077,6 +2132,7 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 		}
 	}
 #endif
+	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 	nvt_irq_enable(true);
 	atomic_inc(&ts->fw_rec_cnt);
 	ts->fw_alive_fail_cnt = 0;
@@ -2096,14 +2152,17 @@ static int nvt_fw_watchdog_proc_show(struct seq_file *m, void *v)
 	if (!ts)
 		return -ENODEV;
 	seq_printf(m,
-		   "enabled=1 period_ms=%u awake=%u suspended=%u recoveries=%d fail_cnt=%u last_status=0x%02x active_touch=%u\n",
+		   "enabled=1 period_ms=%u awake=%u suspended=%u recoveries=%d fail_cnt=%u last_status=0x%02x active_touch=%u spi_hz=%u pid=0x%04x exp_pid=0x%04x\n",
 		   NVT_FW_ALIVE_PERIOD_MS,
 		   bTouchIsAwake ? 1 : 0,
 		   READ_ONCE(nvt_display_suspended) ? 1 : 0,
 		   atomic_read(&ts->fw_rec_cnt),
 		   ts->fw_alive_fail_cnt,
 		   ts->fw_alive_last_status,
-		   ts->has_active_touch ? 1 : 0);
+		   ts->has_active_touch ? 1 : 0,
+		   ts->client ? ts->client->max_speed_hz : 0,
+		   ts->nvt_pid,
+		   ts->expected_pid);
 	return 0;
 }
 
@@ -2207,11 +2266,6 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->client->bits_per_word = 8;
 	ts->client->mode = SPI_MODE_0;
 
-	ret = spi_setup(ts->client);
-	if (ret < 0) {
-		NVT_ERR("Failed to perform SPI setup\n");
-		goto err_spi_setup;
-	}
 #ifdef CONFIG_MTK_SPI
 	/* old usage of MTK spi API */
 	memcpy(&ts->spi_ctrl, &spi_ctrdata, sizeof(struct mt_chip_conf));
@@ -2224,9 +2278,18 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->client->controller_data = (void *)&ts->spi_ctrl;
 #endif
 
-	ts->spi_max_hz_req = 15000000;
+	if (ts->client->max_speed_hz == 0 || ts->client->max_speed_hz > NVT_SPI_SPEED_MAX)
+		ts->client->max_speed_hz = NVT_SPI_SPEED_MAX;
+
+	ret = spi_setup(ts->client);
+	if (ret < 0) {
+		NVT_ERR("Failed to perform SPI setup\n");
+		goto err_spi_setup;
+	}
+
+	ts->spi_max_hz_req = ts->client->max_speed_hz;
 	ts->game_mode_enabled = true;
-	ts->hopping_fix_freq = true;
+	ts->hopping_fix_freq = false;
 	ts->has_jitter_level = true;
 	ts->jitter_level = 0x00;
 	ts->has_smooth_level = true;

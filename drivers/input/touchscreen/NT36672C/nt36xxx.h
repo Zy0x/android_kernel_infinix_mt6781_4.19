@@ -84,8 +84,8 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define NVT_MICRO_GAIN_MAX_OFF_CEIL 120
 #define NVT_EDGE_GUARD_MAX 240
 #define NVT_EDGE_GUARD_DEFAULT 48
-#define NVT_SPI_SPEED_MIN 4800000
-#define NVT_SPI_SPEED_MAX 24000000
+#define NVT_SPI_SPEED_MIN 4000000
+#define NVT_SPI_SPEED_MAX 4800000
 
 /* Enable only when module have tp reset pin and connected to host */
 #define NVT_TOUCH_SUPPORT_HW_RST 0
@@ -205,6 +205,7 @@ struct nvt_ts_data {
 	uint8_t fw_alive_last_status;
 	bool has_active_touch;
 	atomic_t fw_rec_cnt;
+	uint16_t expected_pid;
 	struct proc_dir_entry *fw_watchdog_proc;
 };
 

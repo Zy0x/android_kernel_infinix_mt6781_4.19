@@ -951,6 +951,8 @@ static int mtk_spi_probe(struct platform_device *pdev)
 	if (!IS_ERR(mdata->spare_clk))
 		clk_disable_unprepare(mdata->spare_clk);
 
+	pm_runtime_set_autosuspend_delay(&pdev->dev, 50);
+	pm_runtime_use_autosuspend(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
 
 	ret = devm_spi_register_master(&pdev->dev, master);
@@ -1007,6 +1009,7 @@ static int mtk_spi_probe(struct platform_device *pdev)
 	return 0;
 
 err_disable_runtime_pm:
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 err_put_master:
 	spi_master_put(master);
@@ -1020,6 +1023,7 @@ static int mtk_spi_remove(struct platform_device *pdev)
 	struct mtk_spi *mdata = spi_master_get_devdata(master);
 
 	pm_qos_remove_request(&mdata->spi_qos_request);
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 
 	mtk_spi_reset(mdata);
