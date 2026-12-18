@@ -25,6 +25,8 @@
 #include <linux/sched.h>
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <linux/jiffies.h>
 #include <linux/input/mt.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
@@ -55,6 +57,11 @@ static unsigned long irq_timer;
 uint8_t esd_check;
 uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
+
+#define NVT_FW_ALIVE_PERIOD_MS		2500
+#define NVT_FW_ALIVE_RETRY_MS		300
+#define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
+#define NVT_FW_STUCK_FINGER_MS		4000
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -1882,6 +1889,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 	nvt_update_touch_qos(finger_cnt > 0);
 	input_sync(ts->input_dev);
+	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
+	ts->has_active_touch = (finger_cnt > 0);
 
 XFER_ERROR:
 
@@ -1965,6 +1974,152 @@ static int8_t nvt_ts_check_chip_ver_trim(void)
 out:
 	return ret;
 }
+
+static void nvt_release_all_touches_locked(void)
+{
+#if MT_PROTOCOL_B
+	uint32_t i;
+
+	for (i = 0; i < ts->max_touch_num; i++) {
+		input_mt_slot(ts->input_dev, i);
+		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
+		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
+		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
+	}
+#endif
+	input_report_key(ts->input_dev, BTN_TOUCH, 0);
+#if !MT_PROTOCOL_B
+	input_mt_sync(ts->input_dev);
+#endif
+	input_sync(ts->input_dev);
+	nvt_reset_micro_slots();
+	nvt_update_touch_qos(false);
+	ts->last_xy_valid = false;
+	ts->last_frame_kt = 0;
+	ts->has_active_touch = false;
+}
+
+static void nvt_fw_alive_work_func(struct work_struct *work)
+{
+	uint8_t buf[4] = { 0 };
+	int32_t ret;
+	unsigned long last_irq;
+
+	if (!ts || !ts->client || !ts->mmap || !bTouchIsAwake ||
+	    READ_ONCE(nvt_display_suspended))
+		return;
+
+	last_irq = READ_ONCE(ts->last_irq_jiffies);
+	if (time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ALIVE_IDLE_GUARD_MS)))
+		goto rearm;
+
+	if (!mutex_trylock(&ts->lock)) {
+		if (ts->fw_alive_wq)
+			queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+					   msecs_to_jiffies(1000));
+		return;
+	}
+
+	if (!bTouchIsAwake || READ_ONCE(nvt_display_suspended)) {
+		mutex_unlock(&ts->lock);
+		return;
+	}
+
+	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_FWINFO);
+	if (ret >= 0) {
+		buf[0] = EVENT_MAP_FWINFO;
+		buf[1] = 0x00;
+		buf[2] = 0x00;
+		ret = CTP_SPI_READ(ts->client, buf, 3);
+	}
+	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+	ts->fw_alive_last_status = buf[1];
+
+	if (ret >= 0 && buf[1] != 0x00 && buf[1] != 0xFF &&
+	    (uint8_t)(buf[1] + buf[2]) == 0xFF) {
+		ts->fw_alive_fail_cnt = 0;
+		if (ts->has_active_touch &&
+		    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
+			       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS))) {
+			NVT_LOG("Releasing stuck touch pointer after idle timeout\n");
+			nvt_release_all_touches_locked();
+		}
+		mutex_unlock(&ts->lock);
+		goto rearm;
+	}
+
+	ts->fw_alive_fail_cnt++;
+	if (ts->fw_alive_fail_cnt < 2) {
+		mutex_unlock(&ts->lock);
+		if (ts->fw_alive_wq && bTouchIsAwake &&
+		    !READ_ONCE(nvt_display_suspended))
+			queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+					   msecs_to_jiffies(NVT_FW_ALIVE_RETRY_MS));
+		return;
+	}
+
+	NVT_ERR("FW alive watchdog triggered (ret=%d, fw=0x%02X, inv=0x%02X), recovering MCU...\n",
+		ret, buf[1], buf[2]);
+	nvt_irq_enable(false);
+	nvt_release_all_touches_locked();
+
+	nvt_eng_reset();
+	mdelay(5);
+	nvt_bootloader_reset();
+	nvt_boot_ready();
+	ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+#if BOOT_UPDATE_FIRMWARE
+	if (ret != 0) {
+		NVT_ERR("FW alive recovery REK failed (%d), reloading firmware\n", ret);
+		if (nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME) == 0) {
+			nvt_boot_ready();
+			ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+		}
+	}
+#endif
+	nvt_irq_enable(true);
+	atomic_inc(&ts->fw_rec_cnt);
+	ts->fw_alive_fail_cnt = 0;
+	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
+	mutex_unlock(&ts->lock);
+
+	nvt_reapply_touch_modes();
+
+rearm:
+	if (ts->fw_alive_wq && bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
+		queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+				   msecs_to_jiffies(NVT_FW_ALIVE_PERIOD_MS));
+}
+
+static int nvt_fw_watchdog_proc_show(struct seq_file *m, void *v)
+{
+	if (!ts)
+		return -ENODEV;
+	seq_printf(m,
+		   "enabled=1 period_ms=%u awake=%u suspended=%u recoveries=%d fail_cnt=%u last_status=0x%02x active_touch=%u\n",
+		   NVT_FW_ALIVE_PERIOD_MS,
+		   bTouchIsAwake ? 1 : 0,
+		   READ_ONCE(nvt_display_suspended) ? 1 : 0,
+		   atomic_read(&ts->fw_rec_cnt),
+		   ts->fw_alive_fail_cnt,
+		   ts->fw_alive_last_status,
+		   ts->has_active_touch ? 1 : 0);
+	return 0;
+}
+
+static int nvt_fw_watchdog_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_fw_watchdog_proc_show, NULL);
+}
+
+static const struct file_operations nvt_fw_watchdog_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_fw_watchdog_proc_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 
 #ifdef CONFIG_DRM_MEDIATEK
 static int nvt_tp_power_on_reinit(void)
@@ -2333,6 +2488,19 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 			   msecs_to_jiffies(NVT_TOUCH_ESD_CHECK_PERIOD));
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
+	atomic_set(&ts->fw_rec_cnt, 0);
+	ts->fw_alive_fail_cnt = 0;
+	ts->fw_alive_last_status = 0;
+	ts->has_active_touch = false;
+	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
+	INIT_DELAYED_WORK(&ts->fw_alive_work, nvt_fw_alive_work_func);
+	ts->fw_alive_wq = create_singlethread_workqueue("nvt_fw_alive_wq");
+	if (!ts->fw_alive_wq)
+		NVT_ERR("create nvt_fw_alive_wq failed\n");
+	ts->fw_watchdog_proc = proc_create("nvt_fw_watchdog", 0444, NULL, &nvt_fw_watchdog_fops);
+	if (!ts->fw_watchdog_proc)
+		NVT_ERR("create /proc/nvt_fw_watchdog failed\n");
+
 	//---set device node---
 #if NVT_TOUCH_PROC
 	ret = nvt_flash_proc_init();
@@ -2399,6 +2567,9 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #else
 	bTouchIsAwake = 1;
 	nvt_irq_enable(true);
+	if (ts->fw_alive_wq)
+		mod_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+				 msecs_to_jiffies(NVT_FW_ALIVE_PERIOD_MS));
 #endif
 
 	return 0;
@@ -2522,6 +2693,15 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 		nvt_esd_check_wq = NULL;
 	}
 #endif
+	if (ts->fw_watchdog_proc) {
+		remove_proc_entry("nvt_fw_watchdog", NULL);
+		ts->fw_watchdog_proc = NULL;
+	}
+	if (ts->fw_alive_wq) {
+		cancel_delayed_work_sync(&ts->fw_alive_work);
+		destroy_workqueue(ts->fw_alive_wq);
+		ts->fw_alive_wq = NULL;
+	}
 
 #if BOOT_UPDATE_FIRMWARE
 	if (nvt_fwu_worker) {
@@ -2600,7 +2780,16 @@ static void nvt_ts_shutdown(struct spi_device *client)
 		destroy_workqueue(nvt_esd_check_wq);
 		nvt_esd_check_wq = NULL;
 	}
-#endif				/* #if NVT_TOUCH_ESD_PROTECT */
+#endif
+	if (ts->fw_watchdog_proc) {
+		remove_proc_entry("nvt_fw_watchdog", NULL);
+		ts->fw_watchdog_proc = NULL;
+	}
+	if (ts->fw_alive_wq) {
+		cancel_delayed_work_sync(&ts->fw_alive_work);
+		destroy_workqueue(ts->fw_alive_wq);
+		ts->fw_alive_wq = NULL;
+	}
 
 #if BOOT_UPDATE_FIRMWARE
 	if (nvt_fwu_worker) {
@@ -2647,6 +2836,8 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	cancel_delayed_work_sync(&nvt_esd_check_work);
 	nvt_esd_check_enable(false);
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
+	if (ts->fw_alive_wq)
+		cancel_delayed_work_sync(&ts->fw_alive_work);
 
 	mutex_lock(&ts->lock);
 
@@ -2662,6 +2853,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	bTouchIsAwake = 0;
 	nvt_update_touch_qos(false);
 	nvt_reset_micro_slots();
+	ts->has_active_touch = false;
 
 #if WAKEUP_GESTURE
 	if (atomic_read(&nvt_dt2w_enabled)) {
@@ -2785,10 +2977,17 @@ static int32_t nvt_ts_resume_internal(struct device *dev, bool force_reinit)
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 	bTouchIsAwake = 1;
+	ts->fw_alive_fail_cnt = 0;
+	ts->has_active_touch = false;
+	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
 
 	mutex_unlock(&ts->lock);
 
 	nvt_reapply_touch_modes();
+
+	if (ts->fw_alive_wq && !READ_ONCE(nvt_display_suspended))
+		mod_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+				 msecs_to_jiffies(ts->fw_ver == 0 ? 5000 : NVT_FW_ALIVE_PERIOD_MS));
 
 	NVT_LOG("end\n");
 

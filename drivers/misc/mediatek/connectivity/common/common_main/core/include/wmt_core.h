@@ -563,6 +563,7 @@ extern WMT_IC_OPS wmt_ic_ops_soc;
 #endif
 
 extern P_WMT_GEN_CONF wmt_get_gen_conf_pointer(VOID);
+void wmt_send_bt_tssi_cmd(void);
 
 VOID wmt_core_set_blank_status(UINT32 on_off_flag);
 extern UINT32 wmt_core_get_blank_status(VOID);

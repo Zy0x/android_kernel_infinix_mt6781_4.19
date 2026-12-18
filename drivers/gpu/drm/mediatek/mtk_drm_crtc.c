@@ -2415,6 +2415,8 @@ static void mtk_crtc_disp_mode_switch_begin(struct drm_crtc *crtc,
 		cfg.w = crtc->state->adjusted_mode.hdisplay;
 		cfg.h = crtc->state->adjusted_mode.vdisplay;
 		cfg.vrefresh = crtc->state->adjusted_mode.vrefresh;
+		if ((fps_chg_index & DYNFPS_DSI_VFP) && mtk_crtc->max_fps > cfg.vrefresh)
+			cfg.vrefresh = mtk_crtc->max_fps;
 		cfg.bpc = mtk_crtc->bpc;
 		cfg.p_golden_setting_context =
 			__get_golden_setting_context(mtk_crtc);

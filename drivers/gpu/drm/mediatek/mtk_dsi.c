@@ -6261,6 +6261,9 @@ void mtk_dsi_set_mmclk_by_datarate(struct mtk_dsi *dsi,
 	vtotal = mtk_crtc->base.state->adjusted_mode.vtotal;
 	vact = mtk_crtc->base.state->adjusted_mode.vdisplay;
 	vrefresh = mtk_crtc->base.state->adjusted_mode.vrefresh;
+	/* VFP-only VDO panels still scan active lines at max_fps pixel clock; floor MMCLK */
+	if ((dsi->mode_flags & MIPI_DSI_MODE_VIDEO) && mtk_crtc->max_fps > vrefresh)
+		vrefresh = mtk_crtc->max_fps;
 	if (!en) {
 		mtk_drm_set_mmclk_by_pixclk(&mtk_crtc->base, pixclk,
 					__func__);
@@ -6502,7 +6505,8 @@ static void mtk_dsi_dy_fps_cmdq_cb(struct cmdq_cb_data data)
 	struct mtk_dsi *dsi;
 	int vrefresh = 0;
 
-	if (IS_ERR_OR_NULL(mtk_crtc) || IS_ERR_OR_NULL(&mtk_crtc->base)) {
+	if (IS_ERR_OR_NULL(mtk_crtc) || IS_ERR_OR_NULL(&mtk_crtc->base) ||
+	    !mtk_crtc->base.state) {
 		cmdq_pkt_destroy(cb_data->cmdq_handle);
 		kfree(cb_data);
 		return;
@@ -6880,7 +6884,8 @@ static void mtk_dsi_vdo_timing_change(struct mtk_dsi *dsi,
 	}
 	cb_data->cmdq_handle = handle;
 	cb_data->crtc = &mtk_crtc->base;
-	cb_data->misc = fps_dst > fps_src ? 0 : fps_dst; // only for lower fps
+	cb_data->misc = (fps_chg_index & DYNFPS_DSI_VFP) ? 0 :
+			 (fps_dst > fps_src ? 0 : fps_dst);
 	if (cmdq_pkt_flush_threaded(handle,
 		mtk_dsi_dy_fps_cmdq_cb, cb_data) < 0)
 		DDPPR_ERR("failed to flush dsi_dy_fps\n");

@@ -198,6 +198,14 @@ struct nvt_ts_data {
 #ifdef CONFIG_SPI_MT65XX
 	struct mtk_chip_config spi_ctrl;
 #endif
+	struct delayed_work fw_alive_work;
+	struct workqueue_struct *fw_alive_wq;
+	unsigned long last_irq_jiffies;
+	uint8_t fw_alive_fail_cnt;
+	uint8_t fw_alive_last_status;
+	bool has_active_touch;
+	atomic_t fw_rec_cnt;
+	struct proc_dir_entry *fw_watchdog_proc;
 };
 
 #if NVT_TOUCH_PROC
