@@ -24,6 +24,10 @@ struct mtk_extcon_info {
 	struct notifier_block tcpc_nb;
 #endif
 	bool bypss_typec_sink;
+	struct class *dr_class;
+	struct device *dr_dev;
+	struct class *tcpc_class;
+	struct device *tcpc_dev;
 };
 
 struct usb_role_info {

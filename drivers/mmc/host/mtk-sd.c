@@ -3350,12 +3350,13 @@ static ssize_t sd_reprobe_show(struct device *dev,
 	struct msdc_host *host = mmc_priv(mmc);
 
 	return scnprintf(buf, PAGE_SIZE,
-			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d hs=%d hs_phase=%u cap_hz=%u stepdowns=%u\n",
+			 "sclk=%u mclk=%u timing=%u f_max=%u sdr104=%d hs=%d hs_phase=%u cap_hz=%u stepdowns=%u cd=%d\n",
 			 mmc->actual_clock, host->mclk, mmc->ios.timing, mmc->f_max,
 			 !!(mmc->caps & MMC_CAP_UHS_SDR104),
 			 !!(mmc->caps & MMC_CAP_SD_HIGHSPEED),
 			 host->hs_phase, mmc->sd_stable_cap_hz,
-			 mmc->sd_stepdown_cnt);
+			 mmc->sd_stepdown_cnt,
+			 mmc_gpio_get_cd(mmc));
 }
 
 static ssize_t sd_reprobe_store(struct device *dev,
@@ -3373,6 +3374,10 @@ static ssize_t sd_reprobe_store(struct device *dev,
 	pm_runtime_get_sync(dev);
 	if (val == 1)
 		ret = mmc_sd_force_reprobe_max(mmc);
+	else if (val == 2) {
+		mmc_detect_change(mmc, 0);
+		ret = 0;
+	}
 	else if (val == 24 || val == 25) {
 		host->sd_hot_cnt = 0;
 		ret = mmc_sd_reprobe_at_hz(mmc, 25000000);

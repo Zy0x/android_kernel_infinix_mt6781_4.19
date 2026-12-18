@@ -168,9 +168,13 @@ static int pca_rfc_authenticate_ta(struct prop_chgalgo_device *pca,
 	u8 mfinfo[9] = { 0 };
 	int ret;
 
-	if (!dcp_get_ta_status() || info->hrst_cnt >= 5) {
-		pr_err("%s ta not ready or hardreset limit (%d)\n",
-		       __func__, info->hrst_cnt);
+	if (!dcp_get_ta_status()) {
+		pr_debug("%s ta not ready (%d)\n", __func__, info->hrst_cnt);
+		return -EINVAL;
+	}
+	if (info->hrst_cnt >= 5) {
+		pr_err_ratelimited("%s hardreset limit (%d)\n",
+				   __func__, info->hrst_cnt);
 		return -EINVAL;
 	}
 

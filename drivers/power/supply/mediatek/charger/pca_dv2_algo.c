@@ -3676,8 +3676,9 @@ static bool __dv2_is_ta_rdy(struct dv2_algo_info *info)
 		ret = prop_chgalgo_authenticate_ta(data->pca_ta_pool[i],
 						   auth_data);
 		if (ret < 0) {
-			PCA_DBG("%s authenticate fail(%d)\n",
-				desc->support_ta[i], ret);
+			if (ret != -EINVAL)
+				PCA_DBG("%s authenticate fail(%d)\n",
+					desc->support_ta[i], ret);
 			continue;
 		}
 

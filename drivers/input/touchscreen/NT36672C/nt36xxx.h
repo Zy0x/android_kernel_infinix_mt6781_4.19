@@ -98,6 +98,7 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define WAKEUP_GESTURE 1
 #if WAKEUP_GESTURE
 extern const uint16_t gesture_key_array[];
+extern atomic_t nvt_dt2w_enabled;
 #endif
 #define BOOT_UPDATE_FIRMWARE 1
 #define BOOT_UPDATE_FIRMWARE_NAME novatek_firmware

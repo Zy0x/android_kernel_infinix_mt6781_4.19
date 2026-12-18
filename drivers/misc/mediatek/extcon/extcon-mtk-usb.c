@@ -93,6 +93,8 @@ static void mtk_usb_extcon_update_role(struct work_struct *work)
 	}
 
 	extcon->c_role = new_dr;
+	if (extcon->dr_dev)
+		kobject_uevent(&extcon->dr_dev->kobj, KOBJ_CHANGE);
 	kfree(role);
 }
 
@@ -294,6 +296,8 @@ static int mtk_usb_extcon_set_vbus(struct mtk_extcon_info *extcon,
 	int ret;
 #if defined ADAPT_CHARGER_V1
 	ret = mtk_usb_extcon_set_vbus_v1(is_on);
+	if (!ret)
+		extcon->vbus_on = is_on;
 #else
 	struct regulator *vbus = extcon->vbus;
 	struct device *dev = extcon->dev;
@@ -556,6 +560,139 @@ void mt_usb_disconnect_v1(void)
 EXPORT_SYMBOL_GPL(mt_usb_disconnect_v1);
 #endif //ADAPT_PSY_V1
 
+
+static ssize_t supported_modes_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "ufp dfp\n");
+}
+static DEVICE_ATTR_RO(supported_modes);
+
+static ssize_t mode_show(struct device *dev,
+			 struct device_attribute *attr, char *buf)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+	const char *s = "none";
+
+	if (extcon->c_role == DUAL_PROP_DR_HOST)
+		s = "dfp";
+	else if (extcon->c_role == DUAL_PROP_DR_DEVICE)
+		s = "ufp";
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n", s);
+}
+
+static ssize_t mode_store(struct device *dev,
+			  struct device_attribute *attr,
+			  const char *buf, size_t count)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+
+	if (sysfs_streq(buf, "dfp")) {
+		mtk_usb_extcon_set_vbus(extcon, true);
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_HOST);
+	} else if (sysfs_streq(buf, "ufp")) {
+		mtk_usb_extcon_set_vbus(extcon, false);
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_DEVICE);
+	} else if (sysfs_streq(buf, "none")) {
+		mtk_usb_extcon_set_vbus(extcon, false);
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_NONE);
+	} else {
+		return -EINVAL;
+	}
+	return count;
+}
+static DEVICE_ATTR_RW(mode);
+
+static ssize_t power_role_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+	const char *s = "none";
+
+	if (extcon->vbus_on)
+		s = "source";
+	else if (extcon->c_role != DUAL_PROP_DR_NONE)
+		s = "sink";
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n", s);
+}
+
+static ssize_t power_role_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+
+	if (sysfs_streq(buf, "source")) {
+		mtk_usb_extcon_set_vbus(extcon, true);
+		kobject_uevent(&dev->kobj, KOBJ_CHANGE);
+	} else if (sysfs_streq(buf, "sink")) {
+		mtk_usb_extcon_set_vbus(extcon, false);
+		kobject_uevent(&dev->kobj, KOBJ_CHANGE);
+	} else {
+		return -EINVAL;
+	}
+	return count;
+}
+static DEVICE_ATTR_RW(power_role);
+
+static ssize_t data_role_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+	const char *s = "none";
+
+	if (extcon->c_role == DUAL_PROP_DR_HOST)
+		s = "host";
+	else if (extcon->c_role == DUAL_PROP_DR_DEVICE)
+		s = "device";
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n", s);
+}
+
+static ssize_t data_role_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct mtk_extcon_info *extcon = dev_get_drvdata(dev);
+
+	if (sysfs_streq(buf, "host"))
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_HOST);
+	else if (sysfs_streq(buf, "device"))
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_DEVICE);
+	else if (sysfs_streq(buf, "none"))
+		mtk_usb_extcon_set_role(extcon, DUAL_PROP_DR_NONE);
+	else
+		return -EINVAL;
+
+	kobject_uevent(&dev->kobj, KOBJ_CHANGE);
+	return count;
+}
+static DEVICE_ATTR_RW(data_role);
+
+static struct attribute *mt_dual_role_attrs[] = {
+	&dev_attr_supported_modes.attr,
+	&dev_attr_mode.attr,
+	&dev_attr_power_role.attr,
+	&dev_attr_data_role.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(mt_dual_role);
+
+static ssize_t pe_ready_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "yes\n");
+}
+static DEVICE_ATTR_RO(pe_ready);
+
+static struct attribute *mt_tcpc_attrs[] = {
+	&dev_attr_pe_ready.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(mt_tcpc);
+
 static int mtk_usb_extcon_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -658,6 +795,34 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 
 	g_extcon = extcon;
 
+	extcon->dr_class = class_create(THIS_MODULE, "dual_role_usb");
+	if (!IS_ERR(extcon->dr_class)) {
+		extcon->dr_dev = device_create_with_groups(extcon->dr_class, dev,
+				MKDEV(0, 0), extcon, mt_dual_role_groups,
+				"dual-role-usb20");
+		if (IS_ERR(extcon->dr_dev)) {
+			dev_warn(dev, "dual-role-usb20 create failed: %ld\n", PTR_ERR(extcon->dr_dev));
+			extcon->dr_dev = NULL;
+		}
+	} else {
+		dev_warn(dev, "dual_role_usb class_create failed: %ld\n", PTR_ERR(extcon->dr_class));
+		extcon->dr_class = NULL;
+	}
+
+	extcon->tcpc_class = class_create(THIS_MODULE, "tcpc");
+	if (!IS_ERR(extcon->tcpc_class)) {
+		extcon->tcpc_dev = device_create_with_groups(extcon->tcpc_class, dev,
+				MKDEV(0, 0), extcon, mt_tcpc_groups,
+				"type_c_port0");
+		if (IS_ERR(extcon->tcpc_dev)) {
+			dev_warn(dev, "type_c_port0 create failed: %ld\n", PTR_ERR(extcon->tcpc_dev));
+			extcon->tcpc_dev = NULL;
+		}
+	} else {
+		dev_warn(dev, "tcpc class_create failed: %ld\n", PTR_ERR(extcon->tcpc_class));
+		extcon->tcpc_class = NULL;
+	}
+
 	platform_set_drvdata(pdev, extcon);
 
 	if (g_pending_dr >= 0) {
@@ -694,6 +859,14 @@ static int mtk_usb_extcon_remove(struct platform_device *pdev)
 {
 	struct mtk_extcon_info *extcon = platform_get_drvdata(pdev);
 
+	if (extcon->dr_dev)
+		device_unregister(extcon->dr_dev);
+	if (extcon->dr_class)
+		class_destroy(extcon->dr_class);
+	if (extcon->tcpc_dev)
+		device_unregister(extcon->tcpc_dev);
+	if (extcon->tcpc_class)
+		class_destroy(extcon->tcpc_class);
 	if (extcon->dev_conn.id)
 		device_connection_remove(&extcon->dev_conn);
 
