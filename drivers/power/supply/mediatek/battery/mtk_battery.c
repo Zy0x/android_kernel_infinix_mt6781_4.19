@@ -1030,8 +1030,32 @@ void battery_update(struct battery_data *bat_data)
 	if (is_fg_disabled())
 		bat_data->BAT_CAPACITY = 50;
 #endif
-	if(bat_psy != NULL)
-		power_supply_changed(bat_psy);
+	if (bat_psy != NULL) {
+		static bool lynx_bat_init;
+		static int lynx_last_cap, lynx_last_status, lynx_last_health;
+		static int lynx_last_present, lynx_last_temp, lynx_last_vol;
+		static unsigned long lynx_last_jiffies;
+		bool changed = !lynx_bat_init ||
+			bat_data->BAT_CAPACITY != lynx_last_cap ||
+			bat_data->BAT_STATUS != lynx_last_status ||
+			bat_data->BAT_HEALTH != lynx_last_health ||
+			bat_data->BAT_PRESENT != lynx_last_present ||
+			bat_data->BAT_batt_temp != lynx_last_temp ||
+			abs(bat_data->BAT_batt_vol - lynx_last_vol) >= 25 ||
+			time_after(jiffies, lynx_last_jiffies + 30 * HZ);
+
+		if (changed) {
+			lynx_bat_init = true;
+			lynx_last_cap = bat_data->BAT_CAPACITY;
+			lynx_last_status = bat_data->BAT_STATUS;
+			lynx_last_health = bat_data->BAT_HEALTH;
+			lynx_last_present = bat_data->BAT_PRESENT;
+			lynx_last_temp = bat_data->BAT_batt_temp;
+			lynx_last_vol = bat_data->BAT_batt_vol;
+			lynx_last_jiffies = jiffies;
+			power_supply_changed(bat_psy);
+		}
+	}
 }
 
 bool is_kernel_power_off_charging(void)

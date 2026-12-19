@@ -549,8 +549,14 @@ static void swchg_select_cv(struct charger_manager *info)
 	if (info->enable_sw_jeita &&
 	    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 56))
 		if (info->sw_jeita.cv != 0) {
-			charger_dev_set_constant_voltage(info->chg1_dev,
-							info->sw_jeita.cv);
+			u32 cv = info->sw_jeita.cv;
+			/* R1.227: Avoid premature 4.24V JEITA CV cutoff (looks like bypass) while
+			 * user/game current-limit mode is active below 49C; hard 50C cutoff stays intact. */
+			if (lynx_get_charge_limit_ma() > 0 &&
+			    battery_get_bat_temperature() < 49 &&
+			    cv < 4400000U)
+				cv = min_t(u32, info->data.battery_cv, 4400000U);
+			charger_dev_set_constant_voltage(info->chg1_dev, cv);
 			return;
 		}
 
