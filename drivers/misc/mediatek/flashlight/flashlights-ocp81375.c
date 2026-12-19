@@ -619,7 +619,19 @@ static int ocp81375_i2c_probe(
 
 	ocp81375_pinctrl_set(OCP81375_PINCTRL_PIN_HWEN, OCP81375_PINCTRL_PINSTATE_HIGH);
 	mdelay(5);
-	dev_id = ocp81375_read_reg(ocp81375_i2c_client, OCP81375_DEVICE_ID);
+	{
+		int retry;
+
+		dev_id = -ENODEV;
+		for (retry = 0; retry < 3; retry++) {
+			dev_id = ocp81375_read_reg(ocp81375_i2c_client, OCP81375_DEVICE_ID);
+			if (dev_id >= 0)
+				break;
+			mdelay(5);
+		}
+	}
+	if (dev_id >= 0)
+		ocp81375_write_reg(ocp81375_i2c_client, OCP81375_REG_ENABLE, OCP81375_DISABLE);
 	ocp81375_pinctrl_set(OCP81375_PINCTRL_PIN_HWEN, OCP81375_PINCTRL_PINSTATE_LOW);
 
 	pr_info("ocp81375_flash_read reg:0x%x val:0x%x\n", OCP81375_DEVICE_ID, dev_id);

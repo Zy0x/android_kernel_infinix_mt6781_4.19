@@ -314,9 +314,7 @@ static int ext_ldo_regulator_enable(enum IMGSENSOR_HW_PIN pin, int voltage_uv)
 		reg_en = 0;
 	}
 
-	reg_cfg = ext_ldo_read_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_CONFIG);
-	if (reg_cfg < 0)
-		reg_cfg = 0;
+	(void)reg_cfg;
 
 	if (pin == IMGSENSOR_HW_PIN_AVDD) {
 		vset = (voltage_uv >= 1200000) ? ((voltage_uv - 1200000) / 12500) : 0;
@@ -324,7 +322,8 @@ static int ext_ldo_regulator_enable(enum IMGSENSOR_HW_PIN pin, int voltage_uv)
 			vset = 0xff;
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_AVDD1, (u8)vset);
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_AVDD2, (u8)vset);
-		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_CONFIG, (u8)(reg_cfg | 0x8C));
+		/* V1029 stock writes (reg_en | 0x8C) to EXT_LDO_REG_CONFIG (0x02) */
+		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_CONFIG, (u8)(reg_en | 0x8C));
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_ENABLE, (u8)(reg_en | 0x0C));
 	} else if (pin == IMGSENSOR_HW_PIN_DVDD) {
 		vset = (voltage_uv >= 600000) ? ((voltage_uv - 600000) / 6000) : 0;
@@ -332,7 +331,8 @@ static int ext_ldo_regulator_enable(enum IMGSENSOR_HW_PIN pin, int voltage_uv)
 			vset = 0xff;
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_DVDD1, (u8)vset);
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_DVDD2, (u8)vset);
-		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_CONFIG, (u8)(reg_cfg | 0x83));
+		/* V1029 stock writes (reg_en | 0x83) to EXT_LDO_REG_CONFIG (0x02) */
+		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_CONFIG, (u8)(reg_en | 0x83));
 		ret |= ext_ldo_write_reg(g_ext_ldo_i2c_client, EXT_LDO_REG_ENABLE, (u8)(reg_en | 0x03));
 	}
 

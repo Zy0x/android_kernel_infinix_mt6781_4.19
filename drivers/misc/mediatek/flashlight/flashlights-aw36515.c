@@ -624,7 +624,19 @@ static int aw36515_i2c_probe(
 
 	aw36515_pinctrl_set(AW36515_PINCTRL_PIN_HWEN, AW36515_PINCTRL_PINSTATE_HIGH);
 	mdelay(5);
-	dev_id = aw36515_read_reg(aw36515_i2c_client, AW36515_DEVICE_ID);
+	{
+		int retry;
+
+		dev_id = -ENODEV;
+		for (retry = 0; retry < 3; retry++) {
+			dev_id = aw36515_read_reg(aw36515_i2c_client, AW36515_DEVICE_ID);
+			if (dev_id >= 0)
+				break;
+			mdelay(5);
+		}
+	}
+	if (dev_id >= 0)
+		aw36515_write_reg(aw36515_i2c_client, AW36515_REG_ENABLE, AW36515_DISABLE);
 	aw36515_pinctrl_set(AW36515_PINCTRL_PIN_HWEN, AW36515_PINCTRL_PINSTATE_LOW);
 
 	pr_info("aw36515 read reg:0x%x val:0x%x\n", AW36515_DEVICE_ID, dev_id);

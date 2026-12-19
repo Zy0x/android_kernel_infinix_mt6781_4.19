@@ -171,10 +171,15 @@ static struct regulator *vcamaf_ldo;
 static struct pinctrl *vcamaf_pio;
 static struct pinctrl_state *vcamaf_pio_on;
 static struct pinctrl_state *vcamaf_pio_off;
+static struct pinctrl *af_hwen_pinctrl;
+static struct pinctrl_state *af_hwen_high;
+static struct pinctrl_state *af_hwen_low;
 
 #define CAMAF_PMIC     "vibr"
 #define CAMAF_GPIO_ON  "camaf_m1_gpio_on"
 #define CAMAF_GPIO_OFF "camaf_m1_gpio_off"
+#define AF_HWEN_HIGH   "cam0_ldo_vcamaf_1"
+#define AF_HWEN_LOW    "cam0_ldo_vcamaf_0"
 
 static void camaf_power_init(void)
 {
@@ -242,6 +247,11 @@ static void camaf_power_on(void)
 		ret = pinctrl_select_state(vcamaf_pio, vcamaf_pio_on);
 		LOG_INF("pinctrl enable (%d)\n", ret);
 	}
+
+	if (af_hwen_pinctrl && af_hwen_high) {
+		ret = pinctrl_select_state(af_hwen_pinctrl, af_hwen_high);
+		LOG_INF("af_hwen enable (%d)\n", ret);
+	}
 }
 
 static void camaf_power_off(void)
@@ -256,6 +266,11 @@ static void camaf_power_off(void)
 	if (vcamaf_pio && vcamaf_pio_off) {
 		ret = pinctrl_select_state(vcamaf_pio, vcamaf_pio_off);
 		LOG_INF("pinctrl disable (%d)\n", ret);
+	}
+
+	if (af_hwen_pinctrl && af_hwen_low) {
+		ret = pinctrl_select_state(af_hwen_pinctrl, af_hwen_low);
+		LOG_INF("af_hwen disable (%d)\n", ret);
 	}
 }
 
@@ -798,6 +813,30 @@ static int AF_i2c_probe(struct i2c_client *client,
 
 static int AF_probe(struct platform_device *pdev)
 {
+	if (!af_hwen_pinctrl && pdev && pdev->dev.of_node) {
+		struct pinctrl *p = devm_pinctrl_get(&pdev->dev);
+
+		if (IS_ERR(p)) {
+			LOG_INF("af_hwen pinctrl not available (%ld)\n", PTR_ERR(p));
+		} else {
+			struct pinctrl_state *hi = pinctrl_lookup_state(p, AF_HWEN_HIGH);
+			struct pinctrl_state *lo = pinctrl_lookup_state(p, AF_HWEN_LOW);
+
+			if (IS_ERR(hi)) {
+				LOG_INF("af_hwen_high is not available\n");
+				hi = NULL;
+			}
+			if (IS_ERR(lo)) {
+				LOG_INF("af_hwen_low is not available\n");
+				lo = NULL;
+			}
+			af_hwen_pinctrl = p;
+			af_hwen_high = hi;
+			af_hwen_low = lo;
+			LOG_INF("af_hwen pinctrl initialized (hi=%d lo=%d)\n",
+				!!af_hwen_high, !!af_hwen_low);
+		}
+	}
 	return i2c_add_driver(&AF_i2c_driver);
 }
 
@@ -820,6 +859,7 @@ static int AF_resume(struct platform_device *pdev)
 #ifdef CONFIG_OF
 static const struct of_device_id gaf_of_device_id[] = {
 	{.compatible = "mediatek,camera_af_lens",},
+	{.compatible = "lens_actuator_main_af",},
 	{}
 };
 #endif
