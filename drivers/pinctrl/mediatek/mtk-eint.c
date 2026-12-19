@@ -9,7 +9,9 @@
  *
  */
 
+#include <linux/cpumask.h>
 #include <linux/delay.h>
+#include <linux/interrupt.h>
 #include <linux/err.h>
 #include <linux/gpio/driver.h>
 #include <linux/io.h>
@@ -500,6 +502,16 @@ int mtk_eint_do_init(struct mtk_eint *eint)
 
 	irq_set_chained_handler_and_data(eint->irq, mtk_eint_irq_handler,
 					 eint);
+#ifdef CONFIG_SMP
+	{
+		static cpumask_t eint_mask;
+
+		cpumask_clear(&eint_mask);
+		cpumask_set_cpu(cpu_online(1) ? 1 : 0, &eint_mask);
+		irq_set_affinity_hint(eint->irq, &eint_mask);
+		irq_set_affinity(eint->irq, &eint_mask);
+	}
+#endif
 
 	return 0;
 }

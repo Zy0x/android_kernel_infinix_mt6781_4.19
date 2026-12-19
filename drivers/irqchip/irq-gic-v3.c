@@ -863,11 +863,31 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 
 	reg = gic_dist_base(d) + GICD_IROUTER + (gic_irq(d) * 8);
 
-	/* GICv3 supports target is 1 or all */
-	if (cpumask_weight(mask_val) > 1)
+	/*
+	 * GICv3 supports target 1 (IRM=0) or 1-of-N all CPUs (IRM=1).
+	 * Only use SPI_MODE_ANY when mask_val covers all online CPUs (e.g. 0xff).
+	 * For strict subsets (e.g. 0x3f excluding Big cores 6-7), pick a deterministic
+	 * online CPU strictly inside mask_val so GICv3 never leaks IRQs to excluded CPUs.
+	 */
+	if (cpumask_subset(cpu_online_mask, mask_val)) {
 		val = GICD_IROUTER_SPI_MODE_ANY;
-	else
+	} else {
+		cpumask_t allowed;
+		unsigned int cnt, idx, c;
+
+		cpumask_and(&allowed, mask_val, cpu_online_mask);
+		cnt = cpumask_weight(&allowed);
+		if (cnt > 1) {
+			idx = gic_irq(d) % cnt;
+			cpu = cpumask_first(&allowed);
+			for (c = 0; c < idx; c++)
+				cpu = cpumask_next(cpu, &allowed);
+		} else if (cnt == 1) {
+			cpu = cpumask_first(&allowed);
+		}
 		val = gic_mpidr_to_affinity(cpu_logical_map(cpu));
+		irq_data_update_effective_affinity(d, cpumask_of(cpu));
+	}
 
 	gic_write_irouter(val, reg);
 
