@@ -205,6 +205,9 @@ struct nvt_ts_data {
 	uint8_t fw_alive_last_status;
 	bool has_active_touch;
 	atomic_t fw_rec_cnt;
+	atomic_t fw_soft_rec_cnt;
+	atomic_t fw_hard_rec_cnt;
+	atomic_t fw_stuck_rel_cnt;
 	uint16_t expected_pid;
 	struct proc_dir_entry *fw_watchdog_proc;
 };

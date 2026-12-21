@@ -59,9 +59,9 @@ uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 #define NVT_FW_ALIVE_PERIOD_MS		5000
-#define NVT_FW_ALIVE_RETRY_MS		300
+#define NVT_FW_ALIVE_RETRY_MS		500
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
-#define NVT_FW_STUCK_FINGER_MS		4000
+#define NVT_FW_STUCK_FINGER_MS		6000
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -2038,100 +2038,132 @@ static void nvt_release_all_touches_locked(void)
 static void nvt_fw_alive_work_func(struct work_struct *work)
 {
 	uint8_t buf[12] = { 0 };
-	int32_t ret;
+	int32_t ret = -1;
+	int32_t attempt;
 	unsigned long last_irq;
 	bool fw_ok = false;
 	bool stuck_touch = false;
 	bool doze_alive = false;
 	uint16_t max_x = 0;
 	uint16_t max_y = 0;
+	uint16_t raw_id = 0;
 
 	if (!ts || !ts->client || !ts->mmap || !bTouchIsAwake ||
 	    READ_ONCE(nvt_display_suspended))
 		return;
 
 	last_irq = READ_ONCE(ts->last_irq_jiffies);
-	if (time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ALIVE_IDLE_GUARD_MS)))
+	if (!ts->has_active_touch &&
+	    time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ALIVE_IDLE_GUARD_MS)))
 		goto rearm;
 
-	if (!mutex_trylock(&ts->lock)) {
-		if (ts->fw_alive_wq)
-			queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
-					   msecs_to_jiffies(1000));
-		return;
-	}
+	if (!mutex_trylock(&ts->lock))
+		goto rearm;
 
 	if (!bTouchIsAwake || READ_ONCE(nvt_display_suspended)) {
 		mutex_unlock(&ts->lock);
 		return;
 	}
 
-	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-	if (ret >= 0) {
-		buf[0] = EVENT_MAP_FWINFO;
-		ret = CTP_SPI_READ(ts->client, buf, 10);
+	/*
+	 * R1.229: Internal 3-attempt wake read to prevent false-positive resets
+	 * when the NT36672C TDDI chip is waking from 20Hz doze mode (where the
+	 * first 1-2 SPI reads can legitimately return project ID 0x6243 / 0x6050
+	 * before returning normal EVENT_MAP_FWINFO checksum).
+	 */
+	for (attempt = 0; attempt < 3; attempt++) {
+		memset(buf, 0, sizeof(buf));
+		ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+		if (ret >= 0) {
+			buf[0] = EVENT_MAP_FWINFO;
+			ret = CTP_SPI_READ(ts->client, buf, 10);
+		}
+		raw_id = (uint16_t)((buf[2] << 8) | buf[1]);
+		max_x = (uint16_t)((buf[5] << 8) | buf[6]);
+		max_y = (uint16_t)((buf[7] << 8) | buf[8]);
+
+		doze_alive = (ret >= 0 &&
+			      ((ts->expected_pid != 0 && raw_id == ts->expected_pid) ||
+			       (ts->nvt_pid != 0 && raw_id == ts->nvt_pid) ||
+			       raw_id == 0x6243 || raw_id == 0x6050));
+
+		fw_ok = ((ret >= 0 && buf[1] != 0x00 && buf[1] != 0xFF &&
+			  (uint8_t)(buf[1] + buf[2]) == 0xFF &&
+			  buf[3] > 0 && buf[4] > 0 &&
+			  max_x == ts->abs_x_max &&
+			  max_y == ts->abs_y_max) || doze_alive);
+		if (fw_ok)
+			break;
+		msleep(6);
 	}
 	ts->fw_alive_last_status = buf[1];
-	max_x = (uint16_t)((buf[5] << 8) | buf[6]);
-	max_y = (uint16_t)((buf[7] << 8) | buf[8]);
-
-	doze_alive = (ret >= 0 && ts->expected_pid != 0 &&
-		      ((uint16_t)((buf[2] << 8) | buf[1]) == ts->expected_pid));
-
-	fw_ok = ((ret >= 0 && buf[1] != 0x00 && buf[1] != 0xFF &&
-		  (uint8_t)(buf[1] + buf[2]) == 0xFF &&
-		  buf[3] > 0 && buf[4] > 0 &&
-		  max_x == ts->abs_x_max &&
-		  max_y == ts->abs_y_max) || doze_alive);
 
 	stuck_touch = (ts->has_active_touch &&
 		       time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
 				  msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS)));
 
-	if (fw_ok && !stuck_touch) {
+	if (fw_ok) {
 		ts->fw_alive_fail_cnt = 0;
+		/*
+		 * R1.229: NEVER trigger a destructive bootloader/eng reset on a healthy
+		 * TDDI MCU just because a pointer sat idle >6s (e.g. holding a finger
+		 * steady or missed UP event). Only release stuck input slots cleanly
+		 * so shared LCD VCOM/gamma never glitches into a white haze.
+		 */
+		if (stuck_touch) {
+			NVT_LOG("Releasing stuck touch slots only (MCU alive, raw=0x%04X)\n", raw_id);
+			nvt_release_all_touches_locked();
+			atomic_inc(&ts->fw_stuck_rel_cnt);
+		}
 		mutex_unlock(&ts->lock);
 		goto rearm;
 	}
 
-	if (stuck_touch) {
-		NVT_ERR("Stuck touch pointer timeout (>%ums without IRQ), forcing full MCU recovery\n",
-			NVT_FW_STUCK_FINGER_MS);
-	} else {
-		ts->fw_alive_fail_cnt++;
-		if (ts->fw_alive_fail_cnt < 2) {
-			mutex_unlock(&ts->lock);
-			if (ts->fw_alive_wq && bTouchIsAwake &&
-			    !READ_ONCE(nvt_display_suspended))
-				queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
-						   msecs_to_jiffies(NVT_FW_ALIVE_RETRY_MS));
-			return;
-		}
-		NVT_ERR("FW alive watchdog triggered (ret=%d, fw=0x%02X, inv=0x%02X, xy=%ux%u, max=%ux%u), recovering MCU...\n",
-			ret, buf[1], buf[2], buf[3], buf[4], max_x, max_y);
+	ts->fw_alive_fail_cnt++;
+	if (ts->fw_alive_fail_cnt < 3) {
+		mutex_unlock(&ts->lock);
+		if (ts->fw_alive_wq && bTouchIsAwake &&
+		    !READ_ONCE(nvt_display_suspended))
+			queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+					   msecs_to_jiffies(NVT_FW_ALIVE_RETRY_MS));
+		return;
 	}
+
+	NVT_ERR("FW alive watchdog triggered after 3x3 failures (ret=%d, raw=0x%04X, xy=%ux%u, max=%ux%u)\n",
+		ret, raw_id, buf[3], buf[4], max_x, max_y);
 	nvt_irq_enable(false);
 	nvt_release_all_touches_locked();
 
-	nvt_bootloader_reset();
-	nvt_boot_ready();
-	ret = nvt_check_fw_reset_state(RESET_STATE_REK);
-	if (ret != 0) {
-		nvt_eng_reset();
-		mdelay(5);
+	/* Tier 1: Non-disruptive SW reset first (avoids TDDI LCD white-haze flash) */
+	nvt_sw_reset();
+	ret = nvt_check_fw_reset_state(RESET_STATE_INIT);
+	if (ret == 0) {
+		atomic_inc(&ts->fw_soft_rec_cnt);
+		NVT_LOG("FW alive soft recovery succeeded\n");
+	} else {
+		/* Tier 2: Hard fallback ONLY if soft reset failed */
+		NVT_ERR("FW alive soft reset failed (%d), escalating to bootloader reset\n", ret);
 		nvt_bootloader_reset();
 		nvt_boot_ready();
 		ret = nvt_check_fw_reset_state(RESET_STATE_REK);
-	}
-#if BOOT_UPDATE_FIRMWARE
-	if (ret != 0) {
-		NVT_ERR("FW alive recovery REK failed (%d), reloading firmware\n", ret);
-		if (nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME) == 0) {
+		if (ret != 0) {
+			nvt_eng_reset();
+			mdelay(5);
+			nvt_bootloader_reset();
 			nvt_boot_ready();
 			ret = nvt_check_fw_reset_state(RESET_STATE_REK);
 		}
-	}
+#if BOOT_UPDATE_FIRMWARE
+		if (ret != 0) {
+			NVT_ERR("FW alive recovery REK failed (%d), reloading firmware\n", ret);
+			if (nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME) == 0) {
+				nvt_boot_ready();
+				ret = nvt_check_fw_reset_state(RESET_STATE_REK);
+			}
+		}
 #endif
+		atomic_inc(&ts->fw_hard_rec_cnt);
+	}
 	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 	nvt_irq_enable(true);
 	atomic_inc(&ts->fw_rec_cnt);
@@ -2152,11 +2184,14 @@ static int nvt_fw_watchdog_proc_show(struct seq_file *m, void *v)
 	if (!ts)
 		return -ENODEV;
 	seq_printf(m,
-		   "enabled=1 period_ms=%u awake=%u suspended=%u recoveries=%d fail_cnt=%u last_status=0x%02x active_touch=%u spi_hz=%u pid=0x%04x exp_pid=0x%04x\n",
+		   "enabled=1 period_ms=%u awake=%u suspended=%u recoveries=%d soft_rec=%d hard_rec=%d stuck_rel=%d fail_cnt=%u last_status=0x%02x active_touch=%u spi_hz=%u pid=0x%04x exp_pid=0x%04x\n",
 		   NVT_FW_ALIVE_PERIOD_MS,
 		   bTouchIsAwake ? 1 : 0,
 		   READ_ONCE(nvt_display_suspended) ? 1 : 0,
 		   atomic_read(&ts->fw_rec_cnt),
+		   atomic_read(&ts->fw_soft_rec_cnt),
+		   atomic_read(&ts->fw_hard_rec_cnt),
+		   atomic_read(&ts->fw_stuck_rel_cnt),
 		   ts->fw_alive_fail_cnt,
 		   ts->fw_alive_last_status,
 		   ts->has_active_touch ? 1 : 0,
@@ -2552,6 +2587,9 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 	atomic_set(&ts->fw_rec_cnt, 0);
+	atomic_set(&ts->fw_soft_rec_cnt, 0);
+	atomic_set(&ts->fw_hard_rec_cnt, 0);
+	atomic_set(&ts->fw_stuck_rel_cnt, 0);
 	ts->fw_alive_fail_cnt = 0;
 	ts->fw_alive_last_status = 0;
 	ts->has_active_touch = false;
