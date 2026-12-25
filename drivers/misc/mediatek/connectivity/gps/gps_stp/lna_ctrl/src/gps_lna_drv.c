@@ -299,25 +299,35 @@ static ssize_t driver_flag_set(struct device_driver *drv,
 static DRIVER_ATTR(flag, 0644, driver_flag_read, driver_flag_set);
 
 
+static bool gps_lna_drv_registered;
+
 int gps_lna_linux_plat_drv_register(void)
 {
 	int result;
 
+	if (gps_lna_drv_registered)
+		return 0;
+
 	result = platform_driver_register(&gps_lna_dev_drv);
-	/* if (result) */
 	GPS_INFO_FUNC("platform_driver_register, ret(%d)\n", result);
+	if (result)
+		return result;
 
 	result = driver_create_file(&gps_lna_dev_drv.driver, &driver_attr_flag);
-	/* if (result) */
 	GPS_INFO_FUNC("driver_create_file, ret(%d)\n", result);
+	gps_lna_drv_registered = true;
 
 	return 0;
 }
 
 int gps_lna_linux_plat_drv_unregister(void)
 {
+	if (!gps_lna_drv_registered)
+		return 0;
+
 	driver_remove_file(&gps_lna_dev_drv.driver, &driver_attr_flag);
 	platform_driver_unregister(&gps_lna_dev_drv);
+	gps_lna_drv_registered = false;
 
 	return 0;
 }

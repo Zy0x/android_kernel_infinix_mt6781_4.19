@@ -939,7 +939,7 @@ static int __rt9471_set_cv(struct rt9471_chip *chip, u32 cv)
 	regval = rt9471_closest_reg(RT9471_CV_MIN, RT9471_CV_MAX,
 				    RT9471_CV_STEP, cv);
 
-	dev_info(chip->dev, "%s cv = %d(0x%02X)\n", __func__, cv, regval);
+	dev_dbg(chip->dev, "%s cv = %d(0x%02X)\n", __func__, cv, regval);
 
 	return rt9471_i2c_update_bits(chip, RT9471_REG_VCHG,
 				      regval << RT9471_CV_SHIFT,
@@ -1026,7 +1026,7 @@ static int __rt9471_set_mivrtrack(struct rt9471_chip *chip, u32 mivr_track)
 
 static int __rt9471_kick_wdt(struct rt9471_chip *chip)
 {
-	dev_info(chip->dev, "%s\n", __func__);
+	dev_dbg(chip->dev, "%s\n", __func__);
 	return rt9471_set_bit(chip, RT9471_REG_TOP, RT9471_WDTCNTRST_MASK);
 }
 
@@ -1126,22 +1126,22 @@ static int __rt9471_dump_registers(struct rt9471_chip *chip)
 		}
 	}
 
-	dev_info(chip->dev, "%s MIVR = %dmV, AICR = %dmA\n",
+	dev_dbg(chip->dev, "%s MIVR = %dmV, AICR = %dmA\n",
 		 __func__, mivr / 1000, aicr / 1000);
 
-	dev_info(chip->dev, "%s CV = %dmV, ICHG = %dmA, IEOC = %dmA\n",
+	dev_dbg(chip->dev, "%s CV = %dmV, ICHG = %dmA, IEOC = %dmA\n",
 		 __func__, cv / 1000, ichg / 1000, ieoc / 1000);
 
-	dev_info(chip->dev, "%s CHG_EN = %d, IC_STAT = %s\n",
+	dev_dbg(chip->dev, "%s CHG_EN = %d, IC_STAT = %s\n",
 		 __func__, chg_en, rt9471_ic_stat_names[ic_stat]);
 
-	dev_info(chip->dev, "%s STAT0 = 0x%02X, STAT1 = 0x%02X\n", __func__,
+	dev_dbg(chip->dev, "%s STAT0 = 0x%02X, STAT1 = 0x%02X\n", __func__,
 		 stats[RT9471_STATIDX_STAT0], stats[RT9471_STATIDX_STAT1]);
 
-	dev_info(chip->dev, "%s STAT2 = 0x%02X, STAT3 = 0x%02X\n", __func__,
+	dev_dbg(chip->dev, "%s STAT2 = 0x%02X, STAT3 = 0x%02X\n", __func__,
 		 stats[RT9471_STATIDX_STAT2], stats[RT9471_STATIDX_STAT3]);
 
-	dev_info(chip->dev, "%s HIDDEN_2 = 0x%02X\n", __func__, hidden_2);
+	dev_dbg(chip->dev, "%s HIDDEN_2 = 0x%02X\n", __func__, hidden_2);
 
 	return 0;
 }
@@ -2730,7 +2730,7 @@ static int rt9471_run_aicc(struct charger_device *chg_dev, u32 *uA)
 
 	if (atomic_read(&chip->pe_active))
 		return 0;
-	dev_info(chip->dev, "%s chip_rev = %d\n", __func__, chip->chip_rev);
+	dev_dbg(chip->dev, "%s chip_rev = %d\n", __func__, chip->chip_rev);
 	if (chip->chip_rev < 4)
 		return -ENOTSUPP;
 
@@ -2739,7 +2739,7 @@ static int rt9471_run_aicc(struct charger_device *chg_dev, u32 *uA)
 	if (ret < 0)
 		return ret;
 	if (!chg_mivr) {
-		dev_info(chip->dev, "%s mivr stat not act\n", __func__);
+		dev_dbg(chip->dev, "%s mivr stat not act\n", __func__);
 		return ret;
 	}
 

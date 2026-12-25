@@ -1259,11 +1259,15 @@ static void smi_subsys_before_off(enum subsys_id sys)
 	s32 i;
 #if IS_ENABLED(CONFIG_MACH_MT6781)
 	s32 j;
+	bool skip_first_dis;
 #endif
 
 	if (!subsys)
 		return;
 
+#if IS_ENABLED(CONFIG_MACH_MT6781)
+	skip_first_dis = (smi_mm_first & subsys) && sys == SYS_DIS;
+#endif
 	smi_subsys_sspm_ipi(false, subsys);
 	for (i = 0; i < SMI_DEV_NUM; i++)
 		if (subsys & (1 << i)) {
@@ -1294,7 +1298,8 @@ static void smi_subsys_before_off(enum subsys_id sys)
 						SMI_COMMON_CLAMP_EN_SET);
 				}
 			}
-			mtk_smi_clk_disable(smi_dev[i]);
+			if (!skip_first_dis)
+				mtk_smi_clk_disable(smi_dev[i]);
 		}
 	}
 #endif
