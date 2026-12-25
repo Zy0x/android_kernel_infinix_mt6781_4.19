@@ -17,6 +17,9 @@
 #include <mt-plat/v1/mtk_battery.h>
 #include "lynx_power.h"
 static bool g_dv2_cv_finished;
+static u8 g_dv2_rearm_cnt;
+static unsigned long g_dv2_run_start_jiffies;
+static unsigned long g_dv2_last_rearm_jiffies;
 
 #define PCA_DV2_ALGO_VERSION	"2.0.2_G"
 #define MS_TO_NS(msec)		((msec) * 1000 * 1000)
@@ -1036,7 +1039,11 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				 */
 				static int hyper_therm_tier;
 				static unsigned long tier_last_chg_jiffies;
-				static const u32 tier_up_cool[5] = { 0, 51, 52, 53, 54 };
+				bool scr_on = READ_ONCE(g_lynx_screen_on);
+				static const u32 tier_up_cool_off[5] = { 0, 51, 52, 53, 54 };
+				static const u32 tier_up_cool_on[5]  = { 0, 49, 50, 51, 52 };
+				const u32 *tier_up_cool = scr_on ? tier_up_cool_on : tier_up_cool_off;
+				unsigned long dwell_hz = scr_on ? (15 * HZ) : (10 * HZ);
 				int vbat_adc_lmt = vbat_true;
 				int vbus_adc_lmt = 0;
 				int ibat_adc_lmt = ibat_ma;
@@ -1046,19 +1053,42 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				u32 safe_ita;
 				u32 therm_ita;
 
-				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= 51) {
+				/* Reset anti-reset rearm counter after 20s of clean continuous DV2 charging */
+				if (data->is_dvchg_en[DV2_DVCHG_MASTER]) {
+					if (!g_dv2_run_start_jiffies)
+						g_dv2_run_start_jiffies = jiffies;
+					else if (time_after(jiffies, g_dv2_run_start_jiffies + 20 * HZ))
+						g_dv2_rearm_cnt = 0;
+				} else {
+					g_dv2_run_start_jiffies = 0;
+				}
+
+				if (!data->is_dvchg_en[DV2_DVCHG_MASTER] || bat_t <= (scr_on ? 49 : 51)) {
 					hyper_therm_tier = 0;
 					tier_last_chg_jiffies = 0;
 				}
 
-				if (bat_t >= 55)
-					req_tier = 4;
-				else if (bat_t >= 54)
-					req_tier = 3;
-				else if (bat_t >= 53)
-					req_tier = 2;
-				else if (bat_t >= 52)
-					req_tier = 1;
+				if (scr_on) {
+					/* Screen ON: keep fast 33W DV2 alive continuously with zero 5V reset */
+					if (bat_t >= 53)
+						req_tier = 4;
+					else if (bat_t >= 52)
+						req_tier = 3;
+					else if (bat_t >= 51)
+						req_tier = 2;
+					else if (bat_t >= 50)
+						req_tier = 1;
+				} else {
+					/* Screen OFF: instant 61-min turbo curve up to 51C peak */
+					if (bat_t >= 55)
+						req_tier = 4;
+					else if (bat_t >= 54)
+						req_tier = 3;
+					else if (bat_t >= 53)
+						req_tier = 2;
+					else if (bat_t >= 52)
+						req_tier = 1;
+				}
 
 				if (req_tier > hyper_therm_tier) {
 					hyper_therm_tier = req_tier;
@@ -1066,17 +1096,27 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				} else if (hyper_therm_tier > 0 &&
 					   bat_t <= (int)tier_up_cool[hyper_therm_tier] &&
 					   (!tier_last_chg_jiffies ||
-					    time_after(jiffies, tier_last_chg_jiffies + 15 * HZ))) {
+					    time_after(jiffies, tier_last_chg_jiffies + dwell_hz))) {
 					hyper_therm_tier--;
 					tier_last_chg_jiffies = jiffies;
 				}
 
-				switch (hyper_therm_tier) {
-				case 4:  therm_ita = 2250U; break;
-				case 3:  therm_ita = 2500U; break;
-				case 2:  therm_ita = 2750U; break;
-				case 1:  therm_ita = 2900U; break;
-				default: therm_ita = ta_peak_ita; break;
+				if (scr_on) {
+					switch (hyper_therm_tier) {
+					case 4:  therm_ita = 2250U; break;
+					case 3:  therm_ita = 2450U; break;
+					case 2:  therm_ita = 2650U; break;
+					case 1:  therm_ita = 2850U; break;
+					default: therm_ita = ta_peak_ita; break;
+					}
+				} else {
+					switch (hyper_therm_tier) {
+					case 4:  therm_ita = 2250U; break;
+					case 3:  therm_ita = 2500U; break;
+					case 2:  therm_ita = 2750U; break;
+					case 1:  therm_ita = 2900U; break;
+					default: therm_ita = ta_peak_ita; break;
+					}
 				}
 
 				__dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_adc_lmt);
@@ -1096,10 +1136,17 @@ static inline int __dv2_get_ita_lmt(struct dv2_algo_info *info)
 				else if (vbus_adc_lmt >= 9920)
 					safe_ita = min_t(u32, safe_ita, 2850U);
 
-				if (tdie >= 78)
-					therm_ita = min_t(u32, therm_ita, 2300U);
-				else if (tdie >= 72)
-					therm_ita = min_t(u32, therm_ita, 2650U);
+				if (scr_on) {
+					if (tdie >= 80)
+						therm_ita = min_t(u32, therm_ita, 2400U);
+					else if (tdie >= 74)
+						therm_ita = min_t(u32, therm_ita, 2700U);
+				} else {
+					if (tdie >= 78)
+						therm_ita = min_t(u32, therm_ita, 2300U);
+					else if (tdie >= 72)
+						therm_ita = min_t(u32, therm_ita, 2650U);
+				}
 
 				safe_ita = min_t(u32, safe_ita, therm_ita);
 
@@ -2944,8 +2991,14 @@ static int __dv2_algo_cc_cv_with_ta_cc(struct dv2_algo_info *info)
 				}
 				goto cc_cv_cc;
 			}
-			g_dv2_cv_finished = true;
-			PCA_INFO("finish dv2 charging\n");
+			/* Anti-false-CV-termination during Screen-ON load spikes */
+			if (battery_get_uisoc() >= 92 || vbat >= 4420) {
+				g_dv2_cv_finished = true;
+				PCA_INFO("finish dv2 charging (soc=%d vbat=%d)\n", battery_get_uisoc(), vbat);
+			} else {
+				PCA_INFO("dv2 transient low ita_meas=%d (soc=%d vbat=%d), allow re-arm\n",
+					 data->ita_measure, battery_get_uisoc(), vbat);
+			}
 			goto err;
 		}
 cc_cv_cc:
@@ -4144,36 +4197,35 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 
 	PCA_DBG("run once(%d)\n", data->run_once);
 	{
-		static u8 dv2_rearm_cnt;
-		static unsigned long dv2_last_rearm_jiffies;
-
 		if (data->run_once) {
 			int vbat_mv = 0;
 			int vbat_ret = __dv2_get_adc(info, PCA_ADCCHAN_VBAT, &vbat_mv);
 			int bat_t = battery_get_bat_temperature();
+			bool scr_on = READ_ONCE(g_lynx_screen_on);
+			unsigned long rearm_cd = scr_on ? (12 * HZ) : (5 * HZ);
 			u32 cur_soc = 0;
 			int soc_ret = prop_chgalgo_get_soc(data->pca_swchg, &cur_soc);
 
 			if (g_dv2_cv_finished && vbat_ret == 0 && vbat_mv < 4300 &&
 			    soc_ret == 0 && cur_soc < 85) {
 				g_dv2_cv_finished = false;
-				dv2_rearm_cnt = 0;
+				g_dv2_rearm_cnt = 0;
 			}
 			if (soc_ret == 0 && cur_soc < 80)
-				dv2_rearm_cnt = 0;
+				g_dv2_rearm_cnt = 0;
 
 			if (g_lynx_hyper_charge && !lynx_is_bypass_effective() &&
 			    !g_dv2_cv_finished &&
-			    bat_t < 52 &&
+			    bat_t < 54 &&
 			    vbat_ret == 0 && vbat_mv < 4505 &&
 			    soc_ret == 0 && cur_soc <= 96 &&
-			    dv2_rearm_cnt < 3 &&
-			    (!dv2_last_rearm_jiffies ||
-			     time_after(jiffies, dv2_last_rearm_jiffies + 30 * HZ))) {
-				dv2_rearm_cnt++;
-				dv2_last_rearm_jiffies = jiffies;
-				PCA_INFO("hyper charge: safe re-arm #%u DV2 (soc=%u vbat=%dmV tbat=%dC)\n",
-					 dv2_rearm_cnt, cur_soc, vbat_mv, bat_t);
+			    g_dv2_rearm_cnt < 15 &&
+			    (!g_dv2_last_rearm_jiffies ||
+			     time_after(jiffies, g_dv2_last_rearm_jiffies + rearm_cd))) {
+				g_dv2_rearm_cnt++;
+				g_dv2_last_rearm_jiffies = jiffies;
+				PCA_INFO("hyper charge: anti-reset re-arm #%u DV2 (scr=%d soc=%u vbat=%dmV tbat=%dC)\n",
+					 g_dv2_rearm_cnt, scr_on ? 1 : 0, cur_soc, vbat_mv, bat_t);
 				data->run_once = false;
 				data->ta_ready = false;
 			} else if (!(data->notify & DV2_RESET_NOTIFY)) {
@@ -4186,8 +4238,8 @@ static bool dv2_is_algo_ready(struct prop_chgalgo_device *pca)
 				data->run_once = false;
 				data->ta_ready = false;
 				g_dv2_cv_finished = false;
-				dv2_rearm_cnt = 0;
-				dv2_last_rearm_jiffies = 0;
+				g_dv2_rearm_cnt = 0;
+				g_dv2_last_rearm_jiffies = 0;
 				mutex_unlock(&data->notify_lock);
 			}
 		}
@@ -4575,14 +4627,17 @@ void lynx_dv2_rearm(void)
 	g_dv2_cv_finished = false;
 
 	bat_t = battery_get_bat_temperature();
-	if (bat_t >= 48)
+	if (bat_t >= 53)
 		return;
 
 	data = info->data;
 	if (!mutex_trylock(&data->lock))
 		return;
+	g_dv2_rearm_cnt = 0;
+	g_dv2_last_rearm_jiffies = 0;
 	if (data->inited && data->state == DV2_ALGO_STOP && data->run_once) {
-		PCA_INFO("LYNX_POWER: explicit Hyper DV2 re-arm (tbat=%dC)\n", bat_t);
+		PCA_INFO("LYNX_POWER: explicit Hyper DV2 re-arm (scr=%d tbat=%dC)\n",
+			 READ_ONCE(g_lynx_screen_on) ? 1 : 0, bat_t);
 		data->run_once = false;
 		data->ta_ready = false;
 	}

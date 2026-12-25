@@ -1517,14 +1517,20 @@ static void GPS_exit(void)
 #endif
 }
 
+static atomic_t g_gps_drv_inited = ATOMIC_INIT(0);
+
 int mtk_wcn_stpgps_drv_init(void)
 {
+	if (atomic_cmpxchg(&g_gps_drv_inited, 0, 1) != 0)
+		return 0;
 	return GPS_init();
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_init);
 
 void mtk_wcn_stpgps_drv_exit(void)
 {
+	if (atomic_cmpxchg(&g_gps_drv_inited, 1, 0) == 0)
+		return;
 	return GPS_exit();
 }
 EXPORT_SYMBOL(mtk_wcn_stpgps_drv_exit);

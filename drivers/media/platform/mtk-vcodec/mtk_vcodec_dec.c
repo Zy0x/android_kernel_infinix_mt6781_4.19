@@ -1709,6 +1709,16 @@ static int vidioc_enum_framesizes(struct file *file, void *priv,
 
 		fsize->type = V4L2_FRMSIZE_TYPE_STEPWISE;
 		fsize->reserved[0] = mtk_vdec_framesizes[i].profile;
+		if (fsize->pixel_format == V4L2_PIX_FMT_H264) {
+			/*
+			 * MT6781 HW VDEC supports H.264 High profile
+			 * (VDEC_DRV_H264_VIDEO_PROFILE_HIGH = 0x10), which
+			 * libMtkOmxVdecEx.so AvcProfileMapTable maps to
+			 * OMX_VIDEO_AVCProfileHigh (0x08). vpud omits bit 0x10
+			 * from GET_PARAM_CAPABILITY_FRAME_SIZES on this blob.
+			 */
+			fsize->reserved[0] |= 0x10;
+		}
 		fsize->reserved[1] = mtk_vdec_framesizes[i].level;
 		fsize->stepwise = mtk_vdec_framesizes[i].stepwise;
 		if (!(ctx->dev->dec_capability &

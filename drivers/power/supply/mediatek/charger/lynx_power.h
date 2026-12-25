@@ -8,6 +8,7 @@ extern bool g_lynx_bypass_active;
 extern bool g_lynx_full_bypass_enabled;
 extern bool g_lynx_full_bypass_latched;
 extern bool g_lynx_hyper_charge;
+extern bool g_lynx_screen_on;
 extern bool g_lynx_thermal_silencer;
 extern u32 g_lynx_charge_limit_ma;
 

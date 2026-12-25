@@ -1281,6 +1281,62 @@
 			wdata_edge = [00];
 			phandle = <0x64>;
 		};
+
+		gps_default {
+			phandle = <0x21a>;
+		};
+
+		gps_l1_lna@0 {
+			phandle = <0x21b>;
+
+			pins_cmd_dat {
+				output-low;
+				pinmux = <0xac00>;
+			};
+		};
+
+		gps_l1_lna@1 {
+			phandle = <0x21c>;
+
+			pins_cmd_dat {
+				pinmux = <0xac02>;
+			};
+		};
+
+		gps_l1_lna@2 {
+			phandle = <0x21d>;
+
+			pins_cmd_dat {
+				output-high;
+				pinmux = <0xac00>;
+			};
+		};
+
+		gps_l5_lna@0 {
+			phandle = <0x21e>;
+
+			pins_cmd_dat {
+				output-low;
+				pinmux = <0xad00>;
+			};
+		};
+
+		gps_l5_lna@1 {
+			phandle = <0x21f>;
+
+			pins_cmd_dat {
+				pinmux = <0xad02>;
+			};
+		};
+
+		gps_l5_lna@2 {
+			phandle = <0x220>;
+
+			pins_cmd_dat {
+				output-high;
+				pinmux = <0xad00>;
+			};
+		};
 	};
 
 	seninf1@1a004000 {
@@ -4775,6 +4831,15 @@
 	gps@18c00000 {
 		compatible = "mediatek,gps";
 		phandle = <0x11d>;
+		pinctrl-0 = <0x21a>;
+		pinctrl-1 = <0x21b>;
+		pinctrl-2 = <0x21c>;
+		pinctrl-3 = <0x21d>;
+		pinctrl-4 = <0x21e>;
+		pinctrl-5 = <0x21f>;
+		pinctrl-6 = <0x220>;
+		pinctrl-names = "default", "gps_l1_lna_disable", "gps_l1_lna_dsp_ctrl", "gps_l1_lna_enable", "gps_l5_lna_disable", "gps_l5_lna_dsp_ctrl", "gps_l5_lna_enable";
+		status = "okay";
 	};
 
 	odm {

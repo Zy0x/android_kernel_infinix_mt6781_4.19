@@ -314,6 +314,16 @@ int charger_manager_enable_high_voltage_charging(
 
 	pr_debug("[%s] %s, %d\n", __func__, dev_name(consumer->dev), en);
 
+	/* Anti-reset guard: block thermal/bcct from dropping 33W HV to 5V under active Hyper Charge (<54C) */
+	if (!en && READ_ONCE(g_lynx_hyper_charge) && !lynx_is_bypass_effective() &&
+	    battery_get_bat_temperature() < 54) {
+		const char *cname = dev_name(consumer->dev);
+		if (cname && (strstr(cname, "thermal") || strstr(cname, "bcct") || strstr(cname, "charger"))) {
+			chr_info("[%s] LYNX anti-reset: blocking HV disable from %s (tbat=%dC)\n",
+				 __func__, cname, battery_get_bat_temperature());
+			return 0;
+		}
+	}
 	if (!en && consumer->hv_charging_disabled == false)
 		consumer->hv_charging_disabled = true;
 	else if (en && consumer->hv_charging_disabled == true)
@@ -523,6 +533,12 @@ int charger_manager_set_input_current_limit(struct charger_consumer *consumer,
 	if (info != NULL) {
 		struct charger_data *pdata;
 
+		/* Anti-reset guard: ignore low thermal input clamps (<3000mA) during active Hyper Charge (<54C) */
+		if (READ_ONCE(g_lynx_hyper_charge) && !lynx_is_bypass_effective() &&
+		    battery_get_bat_temperature() < 54 &&
+		    input_current >= 0 && input_current < 3000000) {
+			return 0;
+		}
 		if (info->data.parallel_vbus) {
 			if (idx == TOTAL_CHARGER) {
 				info->chg1_data.thermal_input_current_limit =
@@ -569,6 +585,12 @@ int charger_manager_set_charging_current_limit(
 		else
 			return -ENOTSUPP;
 
+		/* Anti-reset guard: ignore low thermal charging clamps (<3000mA) during active Hyper Charge (<54C) */
+		if (READ_ONCE(g_lynx_hyper_charge) && !lynx_is_bypass_effective() &&
+		    battery_get_bat_temperature() < 54 &&
+		    charging_current >= 0 && charging_current < 3000000) {
+			return 0;
+		}
 		pdata->thermal_charging_current_limit = charging_current;
 		chr_err("%s: dev:%s idx:%d mi_thermal_charging_current:%d\n", __func__,
 			dev_name(consumer->dev), idx, charging_current);

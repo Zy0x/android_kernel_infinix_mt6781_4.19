@@ -19,6 +19,8 @@
 #include <linux/uaccess.h>
 #include <linux/string.h>
 #include <linux/power_supply.h>
+#include <linux/fb.h>
+#include <linux/workqueue.h>
 #include <mt-plat/v1/charger_type.h>
 #include <mt-plat/v1/mtk_battery.h>
 
@@ -35,6 +37,49 @@ EXPORT_SYMBOL(g_lynx_full_bypass_latched);
 
 bool g_lynx_hyper_charge = true;
 EXPORT_SYMBOL(g_lynx_hyper_charge);
+
+bool g_lynx_screen_on = true;
+EXPORT_SYMBOL(g_lynx_screen_on);
+
+static void lynx_screen_off_turbo_fn(struct work_struct *work)
+{
+	if (READ_ONCE(g_lynx_hyper_charge) && !lynx_is_bypass_effective()) {
+		pr_info("LYNX_POWER: Screen OFF turbo boost -> syncing Hyper HV & DV2 re-arm\n");
+		lynx_sync_hyper_hv(true);
+	}
+}
+static DECLARE_DELAYED_WORK(lynx_screen_off_turbo_work, lynx_screen_off_turbo_fn);
+
+static int lynx_fb_notifier_cb(struct notifier_block *self, unsigned long event, void *data)
+{
+	struct fb_event *evdata = data;
+	int *blank;
+	bool prev;
+
+	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
+		return 0;
+
+	blank = evdata->data;
+	prev = READ_ONCE(g_lynx_screen_on);
+
+	if (*blank == FB_BLANK_UNBLANK) {
+		WRITE_ONCE(g_lynx_screen_on, true);
+		cancel_delayed_work(&lynx_screen_off_turbo_work);
+		if (!prev)
+			pr_info("LYNX_POWER: Screen ON (anti-reset active Hyper curve)\n");
+	} else if (*blank == FB_BLANK_POWERDOWN) {
+		WRITE_ONCE(g_lynx_screen_on, false);
+		if (prev && READ_ONCE(g_lynx_hyper_charge) && !lynx_is_bypass_effective()) {
+			pr_info("LYNX_POWER: Screen OFF -> scheduling instant 61-min turbo\n");
+			schedule_delayed_work(&lynx_screen_off_turbo_work, msecs_to_jiffies(400));
+		}
+	}
+	return 0;
+}
+
+static struct notifier_block lynx_fb_nb = {
+	.notifier_call = lynx_fb_notifier_cb,
+};
 
 bool g_lynx_thermal_silencer = false;
 
@@ -549,6 +594,7 @@ static int lynx_status_show(struct seq_file *m, void *v)
 		seq_printf(m, "Charge Current Cap (mA)  : %u%s\n", cap_lim, cap_lim ? " (ACTIVE)" : " (OFF)");
 	}
 	seq_printf(m, "Hyper Charge (Unthrottle): %s\n", g_lynx_hyper_charge ? "ENABLED" : "DISABLED");
+	seq_printf(m, "Screen State             : %s\n", READ_ONCE(g_lynx_screen_on) ? "ON" : "OFF");
 	seq_printf(m, "Thermal Silencer (CPU/GPU): %s\n", g_lynx_thermal_silencer ? "ENABLED" : "DISABLED");
 	seq_printf(m, "GPU Max Cap (kHz): %u\n", mt_gpufreq_lynx_get_oc_khz());
 	seq_printf(m, "Charger Type Detected    : %d [%s]\n", type, lynx_chr_type_str(type));
@@ -646,6 +692,7 @@ static int __init lynx_power_init(void)
 	proc_create("status", 0444, lynx_proc_dir, &lynx_status_fops);
 	proc_create("pll_probe", 0664, lynx_proc_dir, &lynx_pll_probe_fops);
 
+	fb_register_client(&lynx_fb_nb);
 	pr_info("LYNX_POWER: Native kernel power management initialized successfully (/proc/lynx/*)\n");
 	return 0;
 }

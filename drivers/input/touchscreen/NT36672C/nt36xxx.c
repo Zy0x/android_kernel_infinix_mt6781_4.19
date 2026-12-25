@@ -59,9 +59,11 @@ uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 #define NVT_FW_ALIVE_PERIOD_MS		5000
+#define NVT_FW_STUCK_CHECK_MS		800
 #define NVT_FW_ALIVE_RETRY_MS		500
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
-#define NVT_FW_STUCK_FINGER_MS		6000
+#define NVT_FW_ACTIVE_IRQ_GUARD_MS	600
+#define NVT_FW_STUCK_FINGER_MS		1200
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -496,12 +498,19 @@ int32_t nvt_set_spi_speed(uint32_t hz)
 		return -ENODEV;
 	if (hz < NVT_SPI_SPEED_MIN)
 		return -EINVAL;
-	if (hz > NVT_SPI_SPEED_MAX) {
-		NVT_LOG("spi max_speed_hz clamped from %u to %u\n", hz, NVT_SPI_SPEED_MAX);
+	if (hz > NVT_SPI_SPEED_MAX)
 		hz = NVT_SPI_SPEED_MAX;
-	}
+
+	/* Fast no-op before taking ts->lock to avoid SPI churn & log spam */
+	if (READ_ONCE(ts->client->max_speed_hz) == hz &&
+	    READ_ONCE(ts->spi_max_hz_req) == hz)
+		return 0;
 
 	mutex_lock(&ts->lock);
+	if (ts->client->max_speed_hz == hz && ts->spi_max_hz_req == hz) {
+		mutex_unlock(&ts->lock);
+		return 0;
+	}
 	ts->client->max_speed_hz = hz;
 	ts->spi_max_hz_req = hz;
 	ret = spi_setup(ts->client);
@@ -1926,9 +1935,25 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	nvt_update_touch_qos(finger_cnt > 0);
 	input_sync(ts->input_dev);
 	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
-	ts->has_active_touch = (finger_cnt > 0);
+	{
+		bool had_active = ts->has_active_touch;
+		bool now_active = (finger_cnt > 0);
+
+		ts->has_active_touch = now_active;
+		if (!had_active && now_active && ts->fw_alive_wq &&
+		    bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
+			mod_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+					 msecs_to_jiffies(NVT_FW_STUCK_CHECK_MS));
+	}
+
+	mutex_unlock(&ts->lock);
+	return IRQ_HANDLED;
 
 XFER_ERROR:
+	if (ts->has_active_touch && ts->fw_alive_wq &&
+	    bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
+		mod_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
+				 msecs_to_jiffies(NVT_FW_STUCK_CHECK_MS));
 
 	mutex_unlock(&ts->lock);
 
@@ -2056,6 +2081,10 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 	if (!ts->has_active_touch &&
 	    time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ALIVE_IDLE_GUARD_MS)))
 		goto rearm;
+	/* Never steal ts->lock or call nvt_set_page() while finger IRQs are streaming */
+	if (ts->has_active_touch &&
+	    time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ACTIVE_IRQ_GUARD_MS)))
+		goto rearm;
 
 	if (!mutex_trylock(&ts->lock))
 		goto rearm;
@@ -2098,23 +2127,54 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 	}
 	ts->fw_alive_last_status = buf[1];
 
-	stuck_touch = (ts->has_active_touch &&
-		       time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
-				  msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS)));
+	if (ts->has_active_touch && fw_ok) {
+		if (doze_alive ||
+		    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
+			       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS))) {
+			stuck_touch = true;
+		} else {
+			/* Check live EVENT_BUF_ADDR directly to catch missed rising-edge UP IRQ */
+			uint8_t ev[POINT_DATA_LEN + 1 + DUMMY_BYTES] = { 0 };
+			int32_t ev_ret;
+			uint8_t k;
+			bool any_down = false;
+
+			if (nvt_set_page(ts->mmap->EVENT_BUF_ADDR) >= 0) {
+				ev_ret = CTP_SPI_READ(ts->client, ev, POINT_DATA_LEN + 1);
+				if (ev_ret >= 0 &&
+				    (POINT_DATA_LEN < POINT_DATA_CHECKSUM_LEN ||
+				     nvt_ts_point_data_checksum(ev, POINT_DATA_CHECKSUM_LEN) == 0)) {
+					for (k = 0; k < ts->max_touch_num; k++) {
+						uint8_t st = ev[k * 6 + 1] & 0x07;
+						uint8_t id = ev[k * 6 + 1] >> 3;
+						if ((st == 0x01 || st == 0x02) &&
+						    id >= 1 && id <= ts->max_touch_num) {
+							any_down = true;
+							break;
+						}
+					}
+					if (!any_down)
+						stuck_touch = true;
+				}
+			}
+		}
+	}
 
 	if (fw_ok) {
 		ts->fw_alive_fail_cnt = 0;
 		/*
-		 * R1.229: NEVER trigger a destructive bootloader/eng reset on a healthy
-		 * TDDI MCU just because a pointer sat idle >6s (e.g. holding a finger
-		 * steady or missed UP event). Only release stuck input slots cleanly
-		 * so shared LCD VCOM/gamma never glitches into a white haze.
+		 * R1.229/R1.230: NEVER trigger a destructive bootloader/eng reset on a healthy
+		 * TDDI MCU. Only release stuck input slots cleanly (immediately on doze_alive
+		 * or empty EVENT_BUF_ADDR) so shared LCD VCOM/gamma never glitches into white haze.
 		 */
 		if (stuck_touch) {
-			NVT_LOG("Releasing stuck touch slots only (MCU alive, raw=0x%04X)\n", raw_id);
+			NVT_LOG("Releasing stuck touch slots only (MCU alive, raw=0x%04X, doze=%d)\n",
+				raw_id, doze_alive ? 1 : 0);
 			nvt_release_all_touches_locked();
 			atomic_inc(&ts->fw_stuck_rel_cnt);
 		}
+		/* Always restore EVENT_BUF_ADDR page so next IRQ reads valid touch data */
+		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 		mutex_unlock(&ts->lock);
 		goto rearm;
 	}
@@ -2176,7 +2236,9 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 rearm:
 	if (ts->fw_alive_wq && bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
 		queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
-				   msecs_to_jiffies(NVT_FW_ALIVE_PERIOD_MS));
+				   msecs_to_jiffies(ts->has_active_touch ?
+						    NVT_FW_STUCK_CHECK_MS :
+						    NVT_FW_ALIVE_PERIOD_MS));
 }
 
 static int nvt_fw_watchdog_proc_show(struct seq_file *m, void *v)

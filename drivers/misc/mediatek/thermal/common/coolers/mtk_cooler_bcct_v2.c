@@ -363,20 +363,26 @@ static void chrlmt_set_limit_handler(struct work_struct *work)
 
 #if (CONFIG_MTK_GAUGE_VERSION == 30)
 		/* idx: 0 for main charger*/
-		charger_manager_set_input_current_limit(pthermal_consumer, 0,
-				((chrlmt_chr_input_curr_limit != -1) ?
-				chrlmt_chr_input_curr_limit * 1000 : -1));
+		if (!(READ_ONCE(g_lynx_hyper_charge) && battery_get_bat_temperature() < 54 &&
+		      chrlmt_chr_input_curr_limit != -1 && chrlmt_chr_input_curr_limit < 3000)) {
+			charger_manager_set_input_current_limit(pthermal_consumer, 0,
+					((chrlmt_chr_input_curr_limit != -1) ?
+					chrlmt_chr_input_curr_limit * 1000 : -1));
+		}
 
-		charger_manager_set_charging_current_limit(pthermal_consumer, 0,
-				((chrlmt_bat_chr_curr_limit != -1) ?
-				chrlmt_bat_chr_curr_limit * 1000 : -1));
+		if (!(READ_ONCE(g_lynx_hyper_charge) && battery_get_bat_temperature() < 54 &&
+		      chrlmt_bat_chr_curr_limit != -1 && chrlmt_bat_chr_curr_limit < 3000)) {
+			charger_manager_set_charging_current_limit(pthermal_consumer, 0,
+					((chrlmt_bat_chr_curr_limit != -1) ?
+					chrlmt_bat_chr_curr_limit * 1000 : -1));
+		}
 
 		/* High Voltage (Vbus) control: avoid permanent hv:0 deadlock when abcct
 		 * recovers from 0 to a positive limit (e.g. 7000 mA) instead of -1, and
 		 * keep HV enabled under Lynx Hyper Charge below the 49C safety ceiling.
 		 */
 		if (chrlmt_bat_chr_curr_limit == 0 &&
-		    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 51))
+		    !(g_lynx_hyper_charge && battery_get_bat_temperature() < 54))
 			charger_manager_enable_high_voltage_charging(
 						pthermal_consumer, false);
 
