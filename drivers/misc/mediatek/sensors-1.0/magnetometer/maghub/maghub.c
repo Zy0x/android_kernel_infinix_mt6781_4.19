@@ -5,6 +5,8 @@
 
 #define pr_fmt(fmt) "[Msensor] " fmt
 
+#include <linux/jiffies.h>
+#include <linux/workqueue.h>
 #include <hwmsensor.h>
 #include "maghub.h"
 #include "mag.h"
@@ -13,6 +15,8 @@
 
 #define MAGHUB_DEV_NAME         "mag_hub"
 #define DRIVER_VERSION          "1.0.1"
+#define MAGHUB_INFO_RETRY_MAX   5
+#define MAGHUB_INFO_RETRY_MS    200
 
 struct maghub_ipi_data *mag_ipi_data;
 static struct mag_init_info maghub_init_info;
@@ -35,8 +39,9 @@ struct maghub_ipi_data {
 	atomic_t	suspend;
 	atomic_t	scp_init_done;
 	atomic_t first_ready_after_boot;
+	atomic_t init_info_retries;
 	atomic_t selftest_status;
-	struct work_struct init_done_work;
+	struct delayed_work init_done_work;
 	struct data_unit_t m_data_t;
 	bool factory_enable;
 	bool android_enable;
@@ -258,18 +263,26 @@ static void scp_init_work_done(struct work_struct *work)
 	int err = 0;
 	struct mag_libinfo_t mag_libinfo;
 
-	if (atomic_read(&obj->scp_init_done) == 0) {
+	if (!obj || atomic_read(&obj->scp_init_done) == 0) {
 		pr_err("scp is not ready to send cmd\n");
 		return;
 	}
-	if (atomic_xchg(&obj->first_ready_after_boot, 1) == 0) {
+	if (atomic_read(&obj->first_ready_after_boot) == 0) {
 		err = sensor_set_cmd_to_hub(ID_MAGNETIC,
 			CUST_ACTION_GET_SENSOR_INFO, &obj->mag_info);
 		if (err < 0) {
-			pr_err("set_cmd_to_hub fail, (ID: %d),(action: %d)\n",
-				ID_MAGNETIC, CUST_ACTION_GET_SENSOR_INFO);
+			int retry = atomic_inc_return(&obj->init_info_retries);
+
+			pr_err("set_cmd_to_hub fail, (ID: %d),(action: %d), retry: %d/%d\n",
+				ID_MAGNETIC, CUST_ACTION_GET_SENSOR_INFO,
+				retry, MAGHUB_INFO_RETRY_MAX);
+			if (retry < MAGHUB_INFO_RETRY_MAX &&
+				atomic_read(&obj->scp_init_done))
+				schedule_delayed_work(&obj->init_done_work,
+					msecs_to_jiffies(MAGHUB_INFO_RETRY_MS));
 			return;
 		}
+		memset(&mag_libinfo, 0, sizeof(mag_libinfo));
 		strlcpy(mag_libinfo.libname,
 			obj->mag_info.mag_dev_info.libname,
 			sizeof(mag_libinfo.libname));
@@ -277,6 +290,11 @@ static void scp_init_work_done(struct work_struct *work)
 		mag_libinfo.deviceid = obj->mag_info.mag_dev_info.deviceid;
 
 		err = mag_info_record(&mag_libinfo);
+		if (err < 0) {
+			pr_err("mag_info_record fail: %d\n", err);
+			return;
+		}
+		atomic_set(&obj->first_ready_after_boot, 1);
 		return;
 	}
 
@@ -439,11 +457,13 @@ static int scp_ready_event(uint8_t event, void *ptr)
 
 	switch (event) {
 	case SENSOR_POWER_UP:
-	    atomic_set(&obj->scp_init_done, 1);
-		schedule_work(&obj->init_done_work);
+		atomic_set(&obj->scp_init_done, 1);
+		atomic_set(&obj->init_info_retries, 0);
+		schedule_delayed_work(&obj->init_done_work, 0);
 		break;
 	case SENSOR_POWER_DOWN:
-	    atomic_set(&obj->scp_init_done, 0);
+		atomic_set(&obj->scp_init_done, 0);
+		cancel_delayed_work(&obj->init_done_work);
 		break;
 	}
 	return 0;
@@ -654,7 +674,9 @@ static int maghub_probe(struct platform_device *pdev)
 	 * write to mag context
 	 * 2.set cali to sensorhub
 	 */
-	INIT_WORK(&data->init_done_work, scp_init_work_done);
+	atomic_set(&data->first_ready_after_boot, 0);
+	atomic_set(&data->init_info_retries, 0);
+	INIT_DELAYED_WORK(&data->init_done_work, scp_init_work_done);
 	scp_power_monitor_register(&scp_ready_notifier);
 
 	return 0;
@@ -675,14 +697,19 @@ exit:
 static int maghub_remove(struct platform_device *pdev)
 {
 	int err = 0;
+	struct maghub_ipi_data *obj = platform_get_drvdata(pdev);
 	struct platform_driver *paddr =
 					maghub_init_info.platform_diver_addr;
 
+	scp_power_monitor_deregister(&scp_ready_notifier);
+	if (obj)
+		cancel_delayed_work_sync(&obj->init_done_work);
 	err = maghub_delete_attr(&paddr->driver);
 	if (err)
 		pr_err("maghub_delete_attr fail: %d\n", err);
 
-	kfree(platform_get_drvdata(pdev));
+	mag_ipi_data = NULL;
+	kfree(obj);
 	mag_factory_device_deregister(&maghub_factory_device);
 	return 0;
 }
