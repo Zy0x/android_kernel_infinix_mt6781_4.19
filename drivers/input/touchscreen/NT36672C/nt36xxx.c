@@ -59,11 +59,11 @@ uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 #define NVT_FW_ALIVE_PERIOD_MS		5000
-#define NVT_FW_STUCK_CHECK_MS		800
+#define NVT_FW_STUCK_CHECK_MS		5000
 #define NVT_FW_ALIVE_RETRY_MS		500
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
-#define NVT_FW_ACTIVE_IRQ_GUARD_MS	600
-#define NVT_FW_STUCK_FINGER_MS		1200
+#define NVT_FW_ACTIVE_IRQ_GUARD_MS	2000
+#define NVT_FW_STUCK_FINGER_MS		6000
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -2128,9 +2128,7 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 	ts->fw_alive_last_status = buf[1];
 
 	if (ts->has_active_touch && fw_ok) {
-		if (doze_alive ||
-		    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
-			       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS))) {
+		if (doze_alive) {
 			stuck_touch = true;
 		} else {
 			/* Check live EVENT_BUF_ADDR directly to catch missed rising-edge UP IRQ */
@@ -2138,12 +2136,17 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 			int32_t ev_ret;
 			uint8_t k;
 			bool any_down = false;
+			bool ev_valid = false;
 
 			if (nvt_set_page(ts->mmap->EVENT_BUF_ADDR) >= 0) {
+				udelay(200);
 				ev_ret = CTP_SPI_READ(ts->client, ev, POINT_DATA_LEN + 1);
 				if (ev_ret >= 0 &&
+				    !((ev[1] == 0x43 && ev[2] == 0x62 && ev[3] == 0xFF && ev[4] == 0xFF) ||
+				      (ev[1] == 0x50 && ev[2] == 0x60 && ev[3] == 0xFF && ev[4] == 0xFF)) &&
 				    (POINT_DATA_LEN < POINT_DATA_CHECKSUM_LEN ||
 				     nvt_ts_point_data_checksum(ev, POINT_DATA_CHECKSUM_LEN) == 0)) {
+					ev_valid = true;
 					for (k = 0; k < ts->max_touch_num; k++) {
 						uint8_t st = ev[k * 6 + 1] & 0x07;
 						uint8_t id = ev[k * 6 + 1] >> 3;
@@ -2157,6 +2160,10 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 						stuck_touch = true;
 				}
 			}
+			if (!ev_valid &&
+			    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
+				       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS * 2)))
+				stuck_touch = true;
 		}
 	}
 
