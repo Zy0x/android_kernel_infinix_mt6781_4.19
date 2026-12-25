@@ -227,7 +227,7 @@ int dcp_get_ta_status(void)
 
 	if (!data)
 		return 0;
-	pr_info("DV2_SWITCH:%s:rfc_dcp_ta=%d\n", __func__, data->rfc_dcp_ta);
+	pr_debug("DV2_SWITCH:%s:rfc_dcp_ta=%d\n", __func__, data->rfc_dcp_ta);
 	return data->rfc_dcp_ta ? 1 : 0;
 }
 EXPORT_SYMBOL(dcp_get_ta_status);
@@ -238,7 +238,7 @@ void dcp_reset_rfc(void)
 
 	if (!data)
 		return;
-	pr_info("DV2_SWITCH:%s:rfc_dcp_ta=%d\n", __func__, data->rfc_dcp_ta);
+	pr_debug("DV2_SWITCH:%s:rfc_dcp_ta=%d\n", __func__, data->rfc_dcp_ta);
 	dv2_select_usb_path(data);
 }
 EXPORT_SYMBOL(dcp_reset_rfc);

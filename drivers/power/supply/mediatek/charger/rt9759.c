@@ -893,7 +893,7 @@ static int rt9759_is_chg_enabled(struct charger_device *chg_dev, bool *en)
 				   en);
 	if (ret < 0)
 		return ret;
-	dev_info(chip->dev, "%s %d\n", __func__, *en);
+	dev_dbg(chip->dev, "%s %d\n", __func__, *en);
 	return 0;
 }
 

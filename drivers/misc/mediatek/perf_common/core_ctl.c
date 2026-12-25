@@ -1533,7 +1533,7 @@ static int cluster_init(const struct cpumask *mask)
 	cluster->min_cpus = 1;
 	cluster->max_cpus = cluster->num_cpus;
 	cluster->need_cpus = cluster->num_cpus;
-	cluster->offline_throttle_ms = 100;
+	cluster->offline_throttle_ms = 2000;
 	cluster->enable = true;
 	cluster->nr_down = 0;
 	cluster->nr_up = 0;

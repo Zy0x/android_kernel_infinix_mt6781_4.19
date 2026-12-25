@@ -4301,7 +4301,7 @@ static bool dv2_is_algo_running(struct prop_chgalgo_device *pca)
 	}
 
 	running = !(data->state == DV2_ALGO_STOP);
-	PCA_DBG("running = %d\n", running);
+	pr_debug("[PCA]dv2_is_algo_running running = %d\n", running);
 out_unlock:
 	mutex_unlock(&data->lock);
 out:

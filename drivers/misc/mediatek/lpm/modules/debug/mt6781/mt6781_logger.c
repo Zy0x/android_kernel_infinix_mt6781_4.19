@@ -680,7 +680,7 @@ static int mt6781_show_message(struct mt6781_spm_wake_status *wakesrc, int type,
 		/* Eable rcu lock checking */
 		rcu_irq_exit_irqson();
 	} else
-		pr_info("[name:spm&][SPM] %s", log_buf);
+		pr_debug("[name:spm&][SPM] %s", log_buf);
 
 	return wr;
 }

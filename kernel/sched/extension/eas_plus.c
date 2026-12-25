@@ -1169,8 +1169,8 @@ out:
 	cpu_maps_update_done();
 	trace_sched_isolate(cpu, cpumask_bits(cpu_isolated_mask)[0],
 			    start_time, 1);
-	printk_deferred("%s:cpu=%d, isolation_cpus=0x%lx\n",
-			__func__, cpu, cpu_isolated_mask->bits[0]);
+	pr_debug("%s:cpu=%d, isolation_cpus=0x%lx\n",
+		 __func__, cpu, cpu_isolated_mask->bits[0]);
 	return ret_code;
 }
 
@@ -1215,8 +1215,8 @@ out:
 	trace_sched_isolate(cpu, cpumask_bits(cpu_isolated_mask)[0],
 			    start_time, 0);
 
-	printk_deferred("%s:cpu=%d, isolation_cpus=0x%lx\n",
-			__func__, cpu, cpu_isolated_mask->bits[0]);
+	pr_debug("%s:cpu=%d, isolation_cpus=0x%lx\n",
+		 __func__, cpu, cpu_isolated_mask->bits[0]);
 	return ret_code;
 }
 
