@@ -59,7 +59,9 @@ uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 #define NVT_FW_ALIVE_PERIOD_MS		5000
-#define NVT_FW_STUCK_CHECK_MS		5000
+#define NVT_FW_STUCK_CHECK_MS		2500
+#define NVT_FW_STUCK_POLL_MS		1000
+#define NVT_FW_STUCK_SENTINEL_MS	3000
 #define NVT_FW_ALIVE_RETRY_MS		500
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
 #define NVT_FW_ACTIVE_IRQ_GUARD_MS	2000
@@ -1661,6 +1663,17 @@ static uint8_t nvt_wdt_fw_recovery(uint8_t *point_data)
 #endif				/* #if NVT_TOUCH_WDT_RECOVERY */
 
 #if POINT_DATA_CHECKSUM
+static bool nvt_point_checksum_ok(const uint8_t *buf, uint8_t length)
+{
+	uint8_t checksum = 0;
+	int32_t i;
+
+	for (i = 0; i < length - 1; i++)
+		checksum += buf[i + 1];
+	checksum = (~checksum + 1);
+	return checksum == buf[length];
+}
+
 static int32_t nvt_ts_point_data_checksum(uint8_t *buf, uint8_t length)
 {
 	uint8_t checksum = 0;
@@ -2127,26 +2140,63 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 	}
 	ts->fw_alive_last_status = buf[1];
 
-	if (ts->has_active_touch && fw_ok) {
-		if (doze_alive) {
-			stuck_touch = true;
-		} else {
-			/* Check live EVENT_BUF_ADDR directly to catch missed rising-edge UP IRQ */
-			uint8_t ev[POINT_DATA_LEN + 1 + DUMMY_BYTES] = { 0 };
-			int32_t ev_ret;
-			uint8_t k;
-			bool any_down = false;
-			bool ev_valid = false;
+	{
+		unsigned int idle_ms = jiffies_to_msecs(jiffies - READ_ONCE(ts->last_irq_jiffies));
+		uint8_t ev[POINT_DATA_LEN + 1 + DUMMY_BYTES] = { 0 };
+		int32_t ev_ret = -1;
+		int ev_try;
+		int sentinel_hits = 0;
+		int irq_val = -1;
+		bool ev_csum_ok = false;
+		const char *stuck_reason = "none";
 
-			if (nvt_set_page(ts->mmap->EVENT_BUF_ADDR) >= 0) {
-				udelay(200);
-				ev_ret = CTP_SPI_READ(ts->client, ev, POINT_DATA_LEN + 1);
-				if (ev_ret >= 0 &&
-				    !((ev[1] == 0x43 && ev[2] == 0x62 && ev[3] == 0xFF && ev[4] == 0xFF) ||
-				      (ev[1] == 0x50 && ev[2] == 0x60 && ev[3] == 0xFF && ev[4] == 0xFF)) &&
-				    (POINT_DATA_LEN < POINT_DATA_CHECKSUM_LEN ||
-				     nvt_ts_point_data_checksum(ev, POINT_DATA_CHECKSUM_LEN) == 0)) {
-					ev_valid = true;
+		if (ts->has_active_touch && fw_ok) {
+			irq_val = gpio_is_valid(ts->irq_gpio) ? gpio_get_value(ts->irq_gpio) : -1;
+			if (doze_alive) {
+				stuck_touch = true;
+				stuck_reason = "doze";
+			} else {
+				/*
+				 * R1.239: Read EVENT_BUF_ADDR up to 3x to catch missed rising-edge UP IRQ
+				 * or TDDI 0x6243/0x6050 sentinel left behind after internal reset/glitch.
+				 */
+				bool ev_valid = false;
+				bool any_down = false;
+				uint8_t k;
+
+				for (ev_try = 0; ev_try < 3; ev_try++) {
+					bool is_sentinel;
+
+					memset(ev, 0, sizeof(ev));
+					ev_csum_ok = false;
+					if (nvt_set_page(ts->mmap->EVENT_BUF_ADDR) >= 0) {
+						udelay(200);
+						ev_ret = CTP_SPI_READ(ts->client, ev, POINT_DATA_LEN + 1);
+					} else {
+						ev_ret = -EIO;
+					}
+					is_sentinel = (ev_ret >= 0 &&
+						       ((ev[1] == 0x43 && ev[2] == 0x62 && ev[3] == 0xFF && ev[4] == 0xFF) ||
+							(ev[1] == 0x50 && ev[2] == 0x60 && ev[3] == 0xFF && ev[4] == 0xFF)));
+					if (ev_ret >= 0 && !is_sentinel) {
+#if POINT_DATA_CHECKSUM
+						ev_csum_ok = (POINT_DATA_LEN < POINT_DATA_CHECKSUM_LEN) ||
+							     nvt_point_checksum_ok(ev, POINT_DATA_CHECKSUM_LEN);
+#else
+						ev_csum_ok = true;
+#endif
+						if (ev_csum_ok) {
+							ev_valid = true;
+							break;
+						}
+					} else if (is_sentinel) {
+						sentinel_hits++;
+					}
+					if (ev_try < 2)
+						msleep(5);
+				}
+
+				if (ev_valid) {
 					for (k = 0; k < ts->max_touch_num; k++) {
 						uint8_t st = ev[k * 6 + 1] & 0x07;
 						uint8_t id = ev[k * 6 + 1] >> 3;
@@ -2156,35 +2206,42 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 							break;
 						}
 					}
-					if (!any_down)
+					if (!any_down) {
 						stuck_touch = true;
+						stuck_reason = "empty";
+					}
+				} else if (sentinel_hits == 3 && idle_ms >= NVT_FW_STUCK_SENTINEL_MS) {
+					stuck_touch = true;
+					stuck_reason = "sentinel3x";
+				} else if (idle_ms >= NVT_FW_STUCK_FINGER_MS * 2) {
+					stuck_touch = true;
+					stuck_reason = "fallback12s";
 				}
 			}
-			if (!ev_valid &&
-			    time_after(jiffies, READ_ONCE(ts->last_irq_jiffies) +
-				       msecs_to_jiffies(NVT_FW_STUCK_FINGER_MS * 2)))
-				stuck_touch = true;
+		}
+
+		if (fw_ok) {
+			ts->fw_alive_fail_cnt = 0;
+			/*
+			 * R1.229/R1.230/R1.239: NEVER trigger a destructive bootloader/eng reset
+			 * on a healthy TDDI MCU. Only release stuck input slots cleanly so shared
+			 * LCD VCOM/gamma never glitches into white haze.
+			 */
+			if (stuck_touch) {
+				NVT_LOG("Releasing stuck touch slots (%s, raw=0x%04X, doze=%d, idle=%ums, irq_gpio=%d, ev_ret=%d, ev=%02X%02X%02X%02X%02X%02X, sent=%d, csum=%d)\n",
+					stuck_reason, raw_id, doze_alive ? 1 : 0, idle_ms, irq_val,
+					ev_ret, ev[1], ev[2], ev[3], ev[4], ev[5], ev[6],
+					sentinel_hits, ev_csum_ok ? 1 : 0);
+				nvt_release_all_touches_locked();
+				atomic_inc(&ts->fw_stuck_rel_cnt);
+			}
+			/* Always restore EVENT_BUF_ADDR page so next IRQ reads valid touch data */
+			nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+			mutex_unlock(&ts->lock);
+			goto rearm;
 		}
 	}
 
-	if (fw_ok) {
-		ts->fw_alive_fail_cnt = 0;
-		/*
-		 * R1.229/R1.230: NEVER trigger a destructive bootloader/eng reset on a healthy
-		 * TDDI MCU. Only release stuck input slots cleanly (immediately on doze_alive
-		 * or empty EVENT_BUF_ADDR) so shared LCD VCOM/gamma never glitches into white haze.
-		 */
-		if (stuck_touch) {
-			NVT_LOG("Releasing stuck touch slots only (MCU alive, raw=0x%04X, doze=%d)\n",
-				raw_id, doze_alive ? 1 : 0);
-			nvt_release_all_touches_locked();
-			atomic_inc(&ts->fw_stuck_rel_cnt);
-		}
-		/* Always restore EVENT_BUF_ADDR page so next IRQ reads valid touch data */
-		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-		mutex_unlock(&ts->lock);
-		goto rearm;
-	}
 
 	ts->fw_alive_fail_cnt++;
 	if (ts->fw_alive_fail_cnt < 3) {
@@ -2244,7 +2301,7 @@ rearm:
 	if (ts->fw_alive_wq && bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
 		queue_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
 				   msecs_to_jiffies(ts->has_active_touch ?
-						    NVT_FW_STUCK_CHECK_MS :
+						    NVT_FW_STUCK_POLL_MS :
 						    NVT_FW_ALIVE_PERIOD_MS));
 }
 
