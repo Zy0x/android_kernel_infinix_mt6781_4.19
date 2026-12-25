@@ -19,6 +19,7 @@ ifneq ($(CONFIG_SCHED_OMIT_FRAME_POINTER),y)
 CFLAGS_core.o := $(PROFILING) -fno-omit-frame-pointer
 endif
 
+CFLAGS_core.o += -O3
 obj-y += core.o loadavg.o clock.o cputime.o
 CFLAGS_fair.o += -O3
 obj-y += idle.o fair.o rt.o deadline.o
