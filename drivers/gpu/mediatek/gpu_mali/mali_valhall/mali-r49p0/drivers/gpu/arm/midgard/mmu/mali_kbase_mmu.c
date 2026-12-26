@@ -814,7 +814,7 @@ static bool page_fault_try_alloc(struct kbase_context *kctx, struct kbase_va_reg
 		return false;
 	}
 
-	if (kbase_is_large_pages_enabled() && new_pages >= NUM_PAGES_IN_2MB_LARGE_PAGE) {
+	if (*grow_2mb_pool && kbase_is_large_pages_enabled() && new_pages >= NUM_PAGES_IN_2MB_LARGE_PAGE) {
 		root_pool = &kctx->mem_pools.large[region->gpu_alloc->group_id];
 		*grow_2mb_pool = true;
 	} else {
@@ -962,6 +962,7 @@ void kbase_mmu_page_fault_worker(struct work_struct *data)
 	bool grown = false;
 	size_t pages_to_grow;
 	bool grow_2mb_pool = false;
+	bool try_2mb = kbase_is_large_pages_enabled();
 	struct kbase_sub_alloc *prealloc_sas[2] = { NULL, NULL };
 	int i;
 	size_t current_backed_size;
@@ -1293,6 +1294,7 @@ page_fault_retry:
 	}
 #endif
 
+	grow_2mb_pool = try_2mb;
 	spin_lock(&kctx->mem_partials_lock);
 	grown = page_fault_try_alloc(kctx, region, new_pages, &pages_to_grow, &grow_2mb_pool,
 				     prealloc_sas);
@@ -1432,12 +1434,18 @@ page_fault_retry:
 				/* Round page requirement up to nearest 2 MB */
 				struct kbase_mem_pool *const lp_mem_pool =
 					&kctx->mem_pools.large[group_id];
-
-				pages_to_grow =
+				size_t pages_2m =
 					(pages_to_grow + ((1u << lp_mem_pool->order) - 1u)) >>
 					lp_mem_pool->order;
 
-				ret = kbase_mem_pool_grow(lp_mem_pool, pages_to_grow, kctx->task);
+				ret = kbase_mem_pool_grow(lp_mem_pool, pages_2m, kctx->task);
+				if (ret < 0) {
+					struct kbase_mem_pool *const mem_pool =
+						&kctx->mem_pools.small[group_id];
+
+					try_2mb = false;
+					ret = kbase_mem_pool_grow(mem_pool, pages_to_grow, kctx->task);
+				}
 			} else {
 				struct kbase_mem_pool *const mem_pool =
 					&kctx->mem_pools.small[group_id];
@@ -1446,6 +1454,10 @@ page_fault_retry:
 			}
 		}
 		if (ret < 0) {
+			if (try_2mb && grow_2mb_pool) {
+				try_2mb = false;
+				goto page_fault_retry;
+			}
 			/* failed to extend, handle as a normal PF */
 			if (unlikely(ret == -EPERM))
 				kbase_ctx_flag_set(kctx, KCTX_PAGE_FAULT_REPORT_SKIP);
