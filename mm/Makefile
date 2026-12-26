@@ -124,4 +124,3 @@ obj-$(CONFIG_MEMFD_CREATE) += memfd.o
 
 # Virtues R1.249: selective -O3 hotpaths
 CFLAGS_memory.o += -O3
-CFLAGS_huge_memory.o += -O3

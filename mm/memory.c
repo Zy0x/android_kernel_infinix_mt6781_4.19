@@ -4945,13 +4945,6 @@ vm_fault_t handle_speculative_fault(struct mm_struct *mm,
 		goto out_fallback;
 	}
 
-#ifdef CONFIG_TRANSPARENT_HUGEPAGE
-	if (unlikely(vma_flags & VM_HUGEPAGE)) {
-		rcu_read_unlock();
-		goto out_fallback;
-	}
-#endif
-
 	/* Check existing PMD & PTE under rcu_read_lock_sched (HAVE_RCU_TABLE_FREE) */
 	rcu_read_lock_sched();
 	pmd = spf_walk_pmd(mm, addr, &pmdval);

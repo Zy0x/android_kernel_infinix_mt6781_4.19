@@ -345,7 +345,7 @@ enum {
  * that can be used up before the driver switches to incremental rendering,
  * in 256ths. 0 means disable incremental rendering.
  */
-#define DEFAULT_IR_THRESHOLD (224) /* Virtues R1.249: 87.5% tiler heap before IR flush */
+#define DEFAULT_IR_THRESHOLD (192)
 
 /* Waiting time in clock cycles for the completion of a MMU operation.
  *

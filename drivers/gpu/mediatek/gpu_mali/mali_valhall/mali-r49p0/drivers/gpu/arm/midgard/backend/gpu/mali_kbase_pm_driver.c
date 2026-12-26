@@ -3239,7 +3239,7 @@ static int kbase_set_gpu_quirks(struct kbase_device *kbdev)
 
 #endif /* !MALI_USE_CSF */
 	if (kbase_hw_has_feature(kbdev, BASE_HW_FEATURE_IDVS_GROUP_SIZE)) {
-		u32 default_idvs_group_size = 0x1F; /* Virtues R1.249: 2x denser Valhall IDVS batching */
+		u32 default_idvs_group_size = 0xF;
 		u32 group_size = 0;
 
 		if (of_property_read_u32(kbdev->dev->of_node, "idvs-group-size", &group_size))
@@ -3312,7 +3312,7 @@ static int kbase_pm_hw_issues_detect(struct kbase_device *kbdev)
 	kbdev->hw_quirks_sc = 0;
 	kbdev->hw_quirks_tiler = 0;
 	kbdev->hw_quirks_mmu = 0;
-	kbdev->job_irq_throttle_cycles = 20000; /* ~20us @ 1GHz (Virtues R1.249) */
+	kbdev->job_irq_throttle_cycles = 0; /* Virtues R1.250: zero IRQ delay bubble (sysfs RW retained) */
 
 	/* Read the "-" versions of the properties and fall back to
 	 * the "_" versions if these are not found
