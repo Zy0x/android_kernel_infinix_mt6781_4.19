@@ -490,7 +490,8 @@ static unsigned long kbase_mem_pool_reclaim_count_objects(struct shrinker *s,
 	pool_size = kbase_mem_pool_size(pool);
 	kbase_mem_pool_unlock(pool);
 
-	return pool_size;
+	/* Report 4KB-equivalent page count so mm shrinker scales 2MB pools accurately. */
+	return pool_size << pool->order;
 }
 
 static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
@@ -509,10 +510,29 @@ static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 
 	pool_dbg(pool, "reclaim scan %ld:\n", sc->nr_to_scan);
 
-	freed = kbase_mem_pool_shrink_locked(pool, sc->nr_to_scan);
+	{
+		size_t nr_to_shrink;
+
+		if (pool->order) {
+			nr_to_shrink = sc->nr_to_scan >> pool->order;
+			if (!nr_to_shrink) {
+				if (pool->dying && sc->nr_to_scan)
+					nr_to_shrink = 1;
+				else {
+					kbase_mem_pool_unlock(pool);
+					return 0;
+				}
+			}
+		} else {
+			nr_to_shrink = sc->nr_to_scan;
+		}
+
+		freed = kbase_mem_pool_shrink_locked(pool, nr_to_shrink);
+	}
 
 	kbase_mem_pool_unlock(pool);
 
+	freed <<= pool->order;
 	pool_dbg(pool, "reclaim freed %ld pages\n", freed);
 
 	return freed;

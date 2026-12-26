@@ -712,7 +712,8 @@ unsigned long kbase_mem_evictable_reclaim_scan_objects(struct shrinker *s,
 
 	kctx = container_of(s, struct kbase_context, reclaim);
 
-	mutex_lock(&kctx->jit_evict_lock);
+	if (!mutex_trylock(&kctx->jit_evict_lock))
+		return SHRINK_STOP;
 
 	list_for_each_entry_safe(alloc, tmp, &kctx->evict_list, evict_node) {
 		int err;
@@ -769,7 +770,7 @@ int kbase_mem_evictable_init(struct kbase_context *kctx)
 
 	kctx->reclaim.count_objects = kbase_mem_evictable_reclaim_count_objects;
 	kctx->reclaim.scan_objects = kbase_mem_evictable_reclaim_scan_objects;
-	kctx->reclaim.seeks = DEFAULT_SEEKS;
+	kctx->reclaim.seeks = DEFAULT_SEEKS * 2;
 	/* Kernel versions prior to 3.1 :
 	 * struct shrinker does not define batch
 	 */

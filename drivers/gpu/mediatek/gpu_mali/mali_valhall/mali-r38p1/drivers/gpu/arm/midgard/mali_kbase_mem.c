@@ -1494,7 +1494,7 @@ int kbase_mem_init(struct kbase_device *kbdev)
 			&mem_pool_defaults, NULL);
 #ifdef CONFIG_MALI_2MB_ALLOC
 		if (!err && kbase_large_page_alloc_enabled()) {
-			size_t prewarm = min_t(size_t, 16,
+			size_t prewarm = min_t(size_t, 24,
 				kbase_mem_pool_max_size(&kbdev->mem_pools.large[0]));
 			if (prewarm)
 				(void)kbase_mem_pool_grow(&kbdev->mem_pools.large[0],
