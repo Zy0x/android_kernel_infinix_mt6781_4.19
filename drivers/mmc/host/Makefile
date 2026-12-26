@@ -113,3 +113,6 @@ ccflags-y += -I$(srctree)/drivers/char/rpmb/
 
 obj-$(CONFIG_MMC_SDHCI_XENON)	+= sdhci-xenon-driver.o
 sdhci-xenon-driver-y		+= sdhci-xenon.o sdhci-xenon-phy.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_mtk-sd.o += -O3

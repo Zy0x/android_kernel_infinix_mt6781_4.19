@@ -3478,6 +3478,50 @@ static ssize_t dvfs_period_show(struct device *dev, struct device_attribute *att
 
 static DEVICE_ATTR_RW(dvfs_period);
 
+#if !MALI_USE_CSF
+static ssize_t job_irq_throttle_show(struct device *dev, struct device_attribute *attr,
+				     char *const buf)
+{
+	struct kbase_device *kbdev = to_kbase_device(dev);
+
+	CSTD_UNUSED(attr);
+	if (!kbdev)
+		return -ENODEV;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n", kbdev->job_irq_throttle_cycles);
+}
+
+static ssize_t job_irq_throttle_store(struct device *dev, struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct kbase_device *kbdev = to_kbase_device(dev);
+	unsigned long flags;
+	u32 val;
+
+	CSTD_UNUSED(attr);
+	if (!kbdev)
+		return -ENODEV;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	if (val > 100000U)
+		val = 100000U;
+
+	kbdev->job_irq_throttle_cycles = val;
+	kbase_pm_context_active(kbdev);
+	spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
+	if (kbase_reg_is_valid(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_THROTTLE)))
+		kbase_reg_write32(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_THROTTLE), val);
+	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
+	kbase_pm_context_idle(kbdev);
+
+	return (ssize_t)count;
+}
+
+static DEVICE_ATTR_RW(job_irq_throttle);
+#endif /* !MALI_USE_CSF */
+
 int kbase_pm_gpu_freq_init(struct kbase_device *kbdev)
 {
 	int err;
@@ -5887,6 +5931,7 @@ static struct attribute *kbase_attrs[] = {
 	&dev_attr_reset_timeout.attr,
 #if !MALI_USE_CSF
 	&dev_attr_js_scheduling_period.attr,
+	&dev_attr_job_irq_throttle.attr,
 #else
 	&dev_attr_csg_scheduling_period.attr,
 	&dev_attr_add_prioritized_process.attr,

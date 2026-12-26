@@ -121,3 +121,7 @@ obj-$(CONFIG_HARDENED_USERCOPY) += usercopy.o
 obj-$(CONFIG_PERCPU_STATS) += percpu-stats.o
 obj-$(CONFIG_HMM) += hmm.o
 obj-$(CONFIG_MEMFD_CREATE) += memfd.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_memory.o += -O3
+CFLAGS_huge_memory.o += -O3

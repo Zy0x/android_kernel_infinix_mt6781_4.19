@@ -611,3 +611,7 @@ ged-y += \
     src/ged_dvfs.o \
     src/ged_gpu_tuner.o \
     src/ged_kpi.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_src/ged_dvfs.o += -O3
+CFLAGS_src/ged_kpi.o += -O3

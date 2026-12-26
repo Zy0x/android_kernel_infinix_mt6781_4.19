@@ -1135,6 +1135,7 @@ struct kbase_device {
 	u32 hw_quirks_tiler;
 	u32 hw_quirks_mmu;
 	u32 hw_quirks_gpu;
+	u32 job_irq_throttle_cycles;
 
 	struct list_head entry;
 	struct device *dev;

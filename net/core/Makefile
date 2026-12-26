@@ -35,3 +35,7 @@ obj-$(CONFIG_NET_DEVLINK) += devlink.o
 obj-$(CONFIG_GRO_CELLS) += gro_cells.o
 obj-$(CONFIG_FAILOVER) += failover.o
 obj-$(CONFIG_BPF_SYSCALL) += bpf_sk_storage.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_dev.o += -O3
+CFLAGS_skbuff.o += -O3

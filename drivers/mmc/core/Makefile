@@ -20,3 +20,7 @@ obj-$(CONFIG_MMC_TEST)		+= mmc_test.o
 obj-$(CONFIG_SDIO_UART)		+= sdio_uart.o
 obj-$(CONFIG_MMC_CRYPTO)	+= mmc_crypto.o crypto.o
 obj-$(CONFIG_MMC_BLOCK_IO_LOG)	+= mtk_mmc_block.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_core.o += -O3
+CFLAGS_block.o += -O3

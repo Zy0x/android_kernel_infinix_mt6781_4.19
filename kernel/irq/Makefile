@@ -16,3 +16,7 @@ obj-$(CONFIG_SMP) += affinity.o
 obj-$(CONFIG_GENERIC_IRQ_DEBUGFS) += debugfs.o
 obj-$(CONFIG_GENERIC_IRQ_MATRIX_ALLOCATOR) += matrix.o
 obj-$(CONFIG_IRQ_SBALANCE) += sbalance.o
+
+# Virtues R1.249: selective -O3 hotpaths
+CFLAGS_handle.o += -O3
+CFLAGS_chip.o += -O3

@@ -2866,6 +2866,11 @@ void kbase_pm_enable_interrupts(struct kbase_device *kbdev)
 
 	kbase_reg_write32(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_CLEAR), 0xFFFFFFFF);
 	kbase_reg_write32(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_MASK), 0xFFFFFFFF);
+#if !MALI_USE_CSF
+	if (kbase_reg_is_valid(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_THROTTLE)))
+		kbase_reg_write32(kbdev, JOB_CONTROL_ENUM(JOB_IRQ_THROTTLE),
+				  kbdev->job_irq_throttle_cycles);
+#endif
 
 	kbase_reg_write32(kbdev, MMU_CONTROL_ENUM(IRQ_CLEAR), 0xFFFFFFFF);
 #if MALI_USE_CSF
@@ -3234,7 +3239,7 @@ static int kbase_set_gpu_quirks(struct kbase_device *kbdev)
 
 #endif /* !MALI_USE_CSF */
 	if (kbase_hw_has_feature(kbdev, BASE_HW_FEATURE_IDVS_GROUP_SIZE)) {
-		u32 default_idvs_group_size = 0xF;
+		u32 default_idvs_group_size = 0x1F; /* Virtues R1.249: 2x denser Valhall IDVS batching */
 		u32 group_size = 0;
 
 		if (of_property_read_u32(kbdev->dev->of_node, "idvs-group-size", &group_size))
@@ -3307,6 +3312,7 @@ static int kbase_pm_hw_issues_detect(struct kbase_device *kbdev)
 	kbdev->hw_quirks_sc = 0;
 	kbdev->hw_quirks_tiler = 0;
 	kbdev->hw_quirks_mmu = 0;
+	kbdev->job_irq_throttle_cycles = 20000; /* ~20us @ 1GHz (Virtues R1.249) */
 
 	/* Read the "-" versions of the properties and fall back to
 	 * the "_" versions if these are not found
