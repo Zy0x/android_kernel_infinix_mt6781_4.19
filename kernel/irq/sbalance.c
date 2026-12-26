@@ -100,6 +100,8 @@ static const char * const protected_irq_names[] = {
 	"btcvsd",
 	"conn_log",
 	"wlan0",
+	".mali",
+	"mali",
 	NULL,
 };
 
@@ -308,8 +310,9 @@ static void sbal_worker_fn(struct work_struct *work)
 			if (c->cur_single_cpu < 0 ||
 			    (unsigned int)c->cur_single_cpu >= tracked_cpus)
 				continue;
+			/* Virtues R1.246: prevent single-IRQ ping-pong when moving total_delta */
 			if (cpu_load[c->cur_single_cpu] <=
-			    cpu_load[best_cpu] + rdiff)
+			    cpu_load[best_cpu] + c->total_delta + rdiff)
 				continue;
 		}
 

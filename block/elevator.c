@@ -983,7 +983,11 @@ int elevator_init_mq(struct request_queue *q)
 	if (unlikely(q->elevator))
 		goto out;
 
-	e = elevator_get(q, "mq-deadline", false);
+#ifdef CONFIG_MQ_IOSCHED_SSG
+	e = elevator_get(q, "ssg", false);
+	if (!e)
+#endif
+		e = elevator_get(q, "mq-deadline", false);
 	if (!e)
 		goto out;
 
