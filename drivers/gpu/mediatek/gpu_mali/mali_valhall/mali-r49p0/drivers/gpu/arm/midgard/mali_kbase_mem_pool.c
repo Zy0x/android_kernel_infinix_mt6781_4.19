@@ -35,6 +35,7 @@
 #include <linux/version.h>
 #if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
 #include <linux/sched/signal.h>
+#include <linux/sched/sysctl.h>
 #else
 #include <linux/signal.h>
 #endif
@@ -47,7 +48,9 @@
 #define NOT_DIRTY false
 #define NOT_RECLAIMED false
 
-#define KBASE_LP_ALLOC_COOLDOWN_JIFFIES (HZ / 2)
+#define KBASE_LP_ALLOC_COOLDOWN_JIFFIES (2 * HZ)
+#define KBASE_LP_GAME_COOLDOWN_JIFFIES (10 * HZ)
+#define KBASE_LP_GAME_RESERVE_PAGES (24UL) /* 48 MB warm 2MB pool reserve in game */
 static unsigned long kbase_lp_fail_jiffies;
 bool kbase_large_page_alloc_enabled(void)
 {
@@ -330,10 +333,13 @@ struct page *kbase_mem_alloc_page(struct kbase_mem_pool *pool, const bool alloc_
 
 	if (pool->order) {
 		unsigned long fail_ts = READ_ONCE(kbase_lp_fail_jiffies);
-		if (fail_ts && time_before(jiffies, fail_ts + KBASE_LP_ALLOC_COOLDOWN_JIFFIES))
+		unsigned long cd = (READ_ONCE(sysctl_sol_game_pid) > 0) ?
+			KBASE_LP_GAME_COOLDOWN_JIFFIES : KBASE_LP_ALLOC_COOLDOWN_JIFFIES;
+		if (fail_ts && time_before(jiffies, fail_ts + cd))
 			return NULL;
-		gfp |= (GFP_HIGHUSER | __GFP_NOWARN | __GFP_NORETRY | __GFP_KSWAPD_RECLAIM);
-		gfp &= ~__GFP_DIRECT_RECLAIM;
+		/* Virtues R1.251: pure opportunistic order-9 alloc; do not wake kswapd */
+		gfp |= (GFP_HIGHUSER | __GFP_NOWARN | __GFP_NORETRY);
+		gfp &= ~(__GFP_DIRECT_RECLAIM | __GFP_KSWAPD_RECLAIM);
 	} else {
 		gfp |= kbase_is_page_migration_enabled() ? GFP_HIGHUSER_MOVABLE : GFP_HIGHUSER;
 	}
@@ -350,7 +356,8 @@ struct page *kbase_mem_alloc_page(struct kbase_mem_pool *pool, const bool alloc_
 	if (!p) {
 		if (pool->order) {
 			WRITE_ONCE(kbase_lp_fail_jiffies, jiffies ? jiffies : 1);
-			if (kbase_mem_pool_size(pool) < 8)
+			/* Virtues R1.251: suppress order-9 kcompactd storms during active game */
+			if (READ_ONCE(sysctl_sol_game_pid) <= 0 && kbase_mem_pool_size(pool) < 8)
 				wakeup_kcompactd(NODE_DATA(0), pool->order, ZONE_NORMAL);
 		}
 		return NULL;
@@ -557,6 +564,14 @@ static unsigned long kbase_mem_pool_reclaim_count_objects(struct shrinker *s,
 		return 0;
 	}
 	pool_size = kbase_mem_pool_size(pool);
+	if (pool->order && !pool->next_pool && !pool->dying &&
+	    READ_ONCE(sysctl_sol_game_pid) > 0) {
+		if (pool_size <= KBASE_LP_GAME_RESERVE_PAGES) {
+			kbase_mem_pool_unlock(pool);
+			return 0;
+		}
+		pool_size -= KBASE_LP_GAME_RESERVE_PAGES;
+	}
 	kbase_mem_pool_unlock(pool);
 
 	return pool_size << pool->order;
@@ -584,6 +599,16 @@ static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 	{
 		size_t nr_to_shrink;
 		if (pool->order) {
+			size_t cur_size = kbase_mem_pool_size(pool);
+			size_t max_shrink = cur_size;
+			if (!pool->next_pool && !pool->dying &&
+			    READ_ONCE(sysctl_sol_game_pid) > 0) {
+				if (cur_size <= KBASE_LP_GAME_RESERVE_PAGES) {
+					kbase_mem_pool_unlock(pool);
+					return 0;
+				}
+				max_shrink = cur_size - KBASE_LP_GAME_RESERVE_PAGES;
+			}
 			nr_to_shrink = sc->nr_to_scan >> pool->order;
 			if (!nr_to_shrink) {
 				if (pool->dying && sc->nr_to_scan)
@@ -593,6 +618,8 @@ static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 					return 0;
 				}
 			}
+			if (nr_to_shrink > max_shrink)
+				nr_to_shrink = max_shrink;
 		} else {
 			nr_to_shrink = sc->nr_to_scan;
 		}

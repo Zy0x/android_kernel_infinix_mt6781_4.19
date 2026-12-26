@@ -34,6 +34,7 @@
 #include <linux/oom.h>
 #include <linux/topology.h>
 #include <linux/sysctl.h>
+#include <linux/sched/sysctl.h>
 #include <linux/cpu.h>
 #include <linux/cpuset.h>
 #include <linux/memory_hotplug.h>
@@ -3741,7 +3742,9 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 	/* Wake background kcompactd and keep high-priority render/game tasks
 	 * (nice <= -10) off blocking sync compaction to prevent 500-1100ms hitches.
 	 */
-	if (ac->preferred_zoneref && ac->preferred_zoneref->zone)
+	/* Virtues R1.251: avoid waking kcompactd for costly high-order allocs mid-game */
+	if (ac->preferred_zoneref && ac->preferred_zoneref->zone &&
+	    !(READ_ONCE(sysctl_sol_game_pid) > 0 && order > PAGE_ALLOC_COSTLY_ORDER))
 		wakeup_kcompactd(ac->preferred_zoneref->zone->zone_pgdat,
 				 order, ac->high_zoneidx);
 	if (prio < COMPACT_PRIO_ASYNC &&
