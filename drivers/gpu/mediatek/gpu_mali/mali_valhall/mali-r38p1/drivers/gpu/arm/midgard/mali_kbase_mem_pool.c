@@ -26,6 +26,9 @@
 #include <linux/spinlock.h>
 #include <linux/shrinker.h>
 #include <linux/atomic.h>
+#include <linux/jiffies.h>
+#include <linux/moduleparam.h>
+#include <linux/string.h>
 #include <linux/version.h>
 #if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
 #include <linux/sched/signal.h>
@@ -42,6 +45,58 @@
 
 #define NOT_DIRTY false
 #define NOT_RECLAIMED false
+
+#define KBASE_LP_ALLOC_COOLDOWN_JIFFIES (HZ / 2)
+
+#ifdef CONFIG_MALI_2MB_ALLOC
+static bool kbase_large_page_enabled = true;
+#else
+static bool kbase_large_page_enabled = false;
+#endif
+static unsigned long kbase_lp_fail_jiffies;
+
+bool kbase_large_page_alloc_enabled(void)
+{
+	return READ_ONCE(kbase_large_page_enabled);
+}
+
+static int kbase_large_page_conf_set(const char *val,
+				     const struct kernel_param *kp)
+{
+	CSTD_UNUSED(kp);
+#ifdef CONFIG_MALI_2MB_ALLOC
+	if (sysfs_streq(val, "on") || sysfs_streq(val, "1")) {
+		WRITE_ONCE(kbase_large_page_enabled, true);
+		WRITE_ONCE(kbase_lp_fail_jiffies, 0);
+		return 0;
+	}
+	if (sysfs_streq(val, "off") || sysfs_streq(val, "0")) {
+		WRITE_ONCE(kbase_large_page_enabled, false);
+		return 0;
+	}
+	return -EINVAL;
+#else
+	CSTD_UNUSED(val);
+	return -EOPNOTSUPP;
+#endif
+}
+
+static int kbase_large_page_conf_get(char *buffer,
+				     const struct kernel_param *kp)
+{
+	CSTD_UNUSED(kp);
+	return scnprintf(buffer, PAGE_SIZE, "%s\n",
+			 READ_ONCE(kbase_large_page_enabled) ? "on" : "off");
+}
+
+static const struct kernel_param_ops kbase_large_page_conf_ops = {
+	.set = kbase_large_page_conf_set,
+	.get = kbase_large_page_conf_get,
+};
+
+module_param_cb(large_page_conf, &kbase_large_page_conf_ops, NULL, 0644);
+MODULE_PARM_DESC(large_page_conf,
+		 "Enable/disable 2MB large page GPU allocations (on/off)");
 
 static bool mali_kbase_mem_pool_order_pages_enabled = false;
 static void kbase_mem_pool_ordered_add_locked(struct kbase_mem_pool *pool,
@@ -248,16 +303,29 @@ struct page *kbase_mem_alloc_page(struct kbase_mem_pool *pool)
 	dma_addr_t dma_addr;
 	int i;
 
-	/* Avoid compaction/direct-reclaim stalls on 2MB huge-page attempts;
-	 * callers fall back immediately to 4KB pools when fragmented.
-	 */
-	if (pool->order)
-		gfp = (gfp | __GFP_NOWARN | __GFP_NORETRY) & ~__GFP_RECLAIM;
+	if (pool->order) {
+		unsigned long fail_ts = READ_ONCE(kbase_lp_fail_jiffies);
+
+		if (fail_ts &&
+		    time_before(jiffies, fail_ts + KBASE_LP_ALLOC_COOLDOWN_JIFFIES))
+			return NULL;
+
+		/* Wake kswapd/kcompactd asynchronously without ever stalling the GPU
+		 * render thread on direct reclaim or direct compaction.
+		 */
+		gfp = (gfp | __GFP_NOWARN | __GFP_NORETRY | __GFP_KSWAPD_RECLAIM) &
+		      ~__GFP_DIRECT_RECLAIM;
+	}
 
 	p = kbdev->mgm_dev->ops.mgm_alloc_page(kbdev->mgm_dev,
 		pool->group_id, gfp, pool->order);
-	if (!p)
+	if (!p) {
+		if (pool->order)
+			WRITE_ONCE(kbase_lp_fail_jiffies, jiffies ? jiffies : 1);
 		return NULL;
+	}
+	if (pool->order && READ_ONCE(kbase_lp_fail_jiffies))
+		WRITE_ONCE(kbase_lp_fail_jiffies, 0);
 
 	dma_addr = dma_map_page(dev, p, 0, (PAGE_SIZE << pool->order),
 				DMA_BIDIRECTIONAL);
@@ -475,7 +543,12 @@ int kbase_mem_pool_init(struct kbase_mem_pool *pool,
 
 	pool->reclaim.count_objects = kbase_mem_pool_reclaim_count_objects;
 	pool->reclaim.scan_objects = kbase_mem_pool_reclaim_scan_objects;
-	pool->reclaim.seeks = DEFAULT_SEEKS * 4;
+	/* Preserve contiguous 2MB huge-page pools (harder to re-allocate),
+	 * while allowing idle 4KB per-context pools to yield gracefully under
+	 * memory pressure before Linux evicts active game page cache.
+	 */
+	pool->reclaim.seeks = order ? (DEFAULT_SEEKS * 4) :
+			      (next_pool ? DEFAULT_SEEKS : (DEFAULT_SEEKS * 2));
 	/* Kernel versions prior to 3.1 :
 	 * struct shrinker does not define batch
 	 */

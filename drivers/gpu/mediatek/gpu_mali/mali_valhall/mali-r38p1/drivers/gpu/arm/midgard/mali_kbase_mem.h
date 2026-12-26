@@ -1220,6 +1220,7 @@ void kbase_mem_pool_mark_dying(struct kbase_mem_pool *pool);
  * Return: A new page or NULL if no memory
  */
 struct page *kbase_mem_alloc_page(struct kbase_mem_pool *pool);
+bool kbase_large_page_alloc_enabled(void);
 
 /**
  * kbase_region_tracker_init - Initialize the region tracker data structure

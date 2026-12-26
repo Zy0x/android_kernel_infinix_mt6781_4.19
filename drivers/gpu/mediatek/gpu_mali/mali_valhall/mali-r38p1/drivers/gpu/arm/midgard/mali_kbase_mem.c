@@ -1492,6 +1492,15 @@ int kbase_mem_init(struct kbase_device *kbdev)
 
 		err = kbase_mem_pool_group_init(&kbdev->mem_pools, kbdev,
 			&mem_pool_defaults, NULL);
+#ifdef CONFIG_MALI_2MB_ALLOC
+		if (!err && kbase_large_page_alloc_enabled()) {
+			size_t prewarm = min_t(size_t, 16,
+				kbase_mem_pool_max_size(&kbdev->mem_pools.large[0]));
+			if (prewarm)
+				(void)kbase_mem_pool_grow(&kbdev->mem_pools.large[0],
+							  prewarm, NULL);
+		}
+#endif
 	}
 
 	return err;
@@ -2490,7 +2499,7 @@ int kbase_alloc_phy_pages_helper(struct kbase_mem_phy_alloc *alloc,
 	/* Check if we have enough pages requested so we can allocate a large
 	 * page (512 * 4KB = 2MB )
 	 */
-	if (nr_left >= (SZ_2M / SZ_4K)) {
+	if (kbase_large_page_alloc_enabled() && nr_left >= (SZ_2M / SZ_4K)) {
 		int nr_lp = nr_left / (SZ_2M / SZ_4K);
 
 		res = kbase_mem_pool_alloc_pages(&kctx->mem_pools.large[alloc->group_id],
@@ -4066,7 +4075,7 @@ static int kbase_jit_grow(struct kbase_context *kctx,
 	delta = info->commit_pages - reg->gpu_alloc->nents;
 #ifdef CONFIG_MALI_2MB_ALLOC
 	{
-	bool try_2mb = true;
+	bool try_2mb = kbase_large_page_alloc_enabled();
 jit_retry:
 #endif
 	pages_required = delta;
