@@ -34,6 +34,7 @@
 #include <linux/interrupt.h>
 #include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/core.h>
@@ -86,6 +87,7 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define SDC_RESP2        0x48
 #define SDC_RESP3        0x4c
 #define SDC_BLK_NUM      0x50
+#define SDC_DCRC_STS     0x60
 #define SDC_ADV_CFG0     0x64
 #define EMMC_IOCON       0x7c
 #define SDC_ACMD_RESP    0x80
@@ -109,7 +111,17 @@ void msdc_dump_info(struct mmc_host *mmc);
 /*--------------------------------------------------------------------------*/
 #define EMMC_TOP_CONTROL	0x00
 #define EMMC_TOP_CMD		0x04
+#define TOP_EMMC50_PAD_CTL0	0x08
 #define EMMC50_PAD_DS_TUNE	0x0c
+#define TOP_TEST_LOOP		0x30
+
+/* IOCFG_LB (0x10002400) MSDC1 TDSEL/RDSEL register offsets & masks (True Stock 4.14) */
+#define MSDC1_IOCFG_RDSEL_CFG0      0x0060
+#define MSDC1_IOCFG_RDSEL_CFG1      0x0070
+#define MSDC1_IOCFG_TDSEL_CFG0      0x00a0
+#define MSDC1_IOCFG_RDSEL_ALL_MASK0 0x3fffffffU
+#define MSDC1_IOCFG_RDSEL_ALL_MASK1 0x0000003fU
+#define MSDC1_IOCFG_TDSEL_ALL_MASK  0x00ffffffU
 
 /*--------------------------------------------------------------------------*/
 /* Register Mask                                                            */
@@ -221,7 +233,10 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define SDC_STS_SWR_COMPL       (0x1 << 31)	/* RW */
 
 /* SDC_ADV_CFG0 mask */
+#define SDC_ADV_CFG0_ENDBIT_CHECK (0x1 << 14)	/* RW */
+#define SDC_ADV_CFG0_INDEX_CHECK  (0x1 << 15)	/* RW */
 #define SDC_RX_ENHANCE_EN	(0x1 << 20)	/* RW */
+#define SDC_ADV_CFG0_TX_PIPE_EN   (0x1U << 31)	/* RW */
 
 /* DMA_SA_H4BIT mask */
 #define DMA_ADDR_HIGH_4BIT      (0xf << 0)      /* RW */
@@ -243,6 +258,7 @@ void msdc_dump_info(struct mmc_host *mmc);
 
 /* MSDC_PATCH_BIT mask */
 #define MSDC_PATCH_BIT_ODDSUPP    (0x1 <<  1)	/* RW */
+#define MSDC_PB0_RD_DAT_SEL       (0x1 <<  3)	/* RW */
 #define MSDC_INT_DAT_LATCH_CK_SEL (0x7 <<  7)
 #define MSDC_CKGEN_MSDC_DLY_SEL   (0x1f << 10)
 #define MSDC_PATCH_BIT_IODSSEL    (0x1 << 16)	/* RW */
@@ -256,15 +272,20 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define MSDC_PATCH_BIT_DECRCTMO   (0x1 << 30)	/* RW */
 #define MSDC_PATCH_BIT1_WRTA      (0x7 << 0)    /* RW */
 
+#define MSDC_PB1_GET_BUSY_MA      (0x1 << 6)    /* RW */
 #define MSDC_PB1_BUSY_CHECK_SEL   (0x1 << 7)    /* RW */
 #define MSDC_PATCH_BIT1_CMDTA     (0x7 << 3)    /* RW */
 #define MSDC_PATCH_BIT1_STOP_DLY  (0xf << 8)    /* RW */
+#define MSDC_PB1_DDR_CMD_FIX_SEL  (0x1 << 14)   /* RW */
+#define MSDC_PB1_MULTI_SYNC_SEL   (0x3 << 19)   /* RW */
 
 #define MSDC_PATCH_BIT2_CFGRESP   (0x1 << 15)   /* RW */
 #define MSDC_PATCH_BIT2_CFGCRCSTS (0x1 << 28)   /* RW */
 #define MSDC_PB2_SUPPORT_64G      (0x1 << 1)    /* RW */
 #define MSDC_PB2_RESPWAIT         (0x3 << 2)    /* RW */
 #define MSDC_PB2_RESPSTSENSEL     (0x7 << 16)   /* RW */
+#define MSDC_PB2_DDR50SEL         (0x1 << 19)   /* RW */
+#define MSDC_PB2_POPENCNT         (0xf << 20)   /* RW */
 #define MSDC_PB2_CRCSTSENSEL      (0x7 << 29)   /* RW */
 
 #define MSDC_PAD_TUNE_DATWRDLY	  (0x1f <<  0)	/* RW */
@@ -316,6 +337,16 @@ void msdc_dump_info(struct mmc_host *mmc);
 #define PAD_CMD_RD_RXDLY2_SEL   (0x1 << 10)     /* RW */
 #define PAD_CMD_RD_RXDLY_SEL    (0x1 << 11)     /* RW */
 #define PAD_CMD_TX_DLY          (0x1f << 12)    /* RW */
+
+/* TOP_EMMC50_PAD_CTL0 mask */
+#define TOP_PAD_HL_SEL          (0x1 << 0)      /* RW */
+#define TOP_PAD_DCC_SEL         (0x1 << 1)      /* RW */
+#define TOP_PAD_CLK_TXDLY       (0x1f << 10)    /* RW */
+
+/* TOP_TEST_LOOP mask */
+#define TEST_LOOP_LATCH_MUX0    (0x1 << 0)      /* RW */
+#define TEST_LOOP_LATCH_MUX1    (0x1 << 1)      /* RW */
+#define TEST_LOOP_EN_SEL_CLK    (0x1 << 20)     /* RW */
 
 /* EMMC50_PAD_DS_TUNE mask */
 #define PAD_DS_DLY_SEL		(0x1 << 16)	/* RW */
@@ -395,9 +426,12 @@ struct msdc_save_para {
 	u32 emmc50_cfg0;
 	u32 emmc50_cfg3;
 	u32 sdc_fifo_cfg;
+	u32 sdc_adv_cfg0;
 	u32 emmc_top_control;
 	u32 emmc_top_cmd;
+	u32 top_emmc50_pad_ctl0;
 	u32 emmc50_pad_ds_tune;
+	u32 top_test_loop;
 };
 
 struct mtk_mmc_compatible {
@@ -501,9 +535,11 @@ struct msdc_host {
 	u32 hs_phase_fmax; /* f_max when hs_phase was last tuned; reset hs_phase on tier step-down */
 	u16 retune_burst_cnt;
 	unsigned long retune_window_jiffies;
-	struct delayed_work sd_therm_work;
-	u8 sd_hot_cnt;
 	bool is_ext_sd;
+	void __iomem *iocfg_base;
+	struct mtk_pm_qos_request vcore_qos;
+	bool vcore_qos_inited;
+	int vcore_opp_active;
 };
 
 struct tag_bootmode {
@@ -866,6 +902,7 @@ static inline void msdc_dma_setup(struct msdc_host *host, struct msdc_dma *dma,
 		bd[j].bd_info |= msdc_dma_calcs((u8 *)(&bd[j]), 16) << 8;
 	}
 
+	dma_wmb();
 	sdr_set_field(host->base + MSDC_DMA_CFG, MSDC_DMA_CFG_DECSEN, 1);
 	dma_ctrl = readl_relaxed(host->base + MSDC_DMA_CTRL);
 	dma_ctrl &= ~(MSDC_DMA_CTRL_BRUSTSZ | MSDC_DMA_CTRL_MODE);
@@ -1000,49 +1037,34 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 {
 	struct clk *mux;
 	struct clk *target;
-	struct clk *msdcpll;
-	struct clk *safe_parent;
-	unsigned long want_pll = 384000000UL;
-	unsigned long cur_pll;
+	const char *parent_name;
+	unsigned long rate;
 
 	if (!host->mmc || host->mmc->host_function != MSDC_SD || !host->src_clk)
 		return;
 
 	/*
-	 * R1.109 Dedicated Integer-N MSDCPLL Selector (UFS-only X698 MT6781):
-	 * APMIXED_MSDCPLL is exclusive to external MicroSD on UFS boards.
-	 * Using 4x Integer-N multiples of 26MHz + MSDC div/2 yields zero
-	 * fractional-N jitter AND exact 50.0% clock duty-cycle:
-	 *   156 MHz -> MSDCPLL 624M (msdcpll_d2=312M /2=156M, ~70 MB/s)
-	 *   143 MHz -> MSDCPLL 572M (msdcpll_d2=286M /2=143M, ~65 MB/s)
-	 *   130 MHz -> MSDCPLL 520M (msdcpll_d2=260M /2=130M, ~60 MB/s)
-	 *   117 MHz -> MSDCPLL 468M (msdcpll_d2=234M /2=117M, ~54 MB/s)
-	 *   91 MHz        -> MSDCPLL 364M (msdcpll_d2=182M /2=91M, ~42 MB/s)
-	 *   84.5 MHz      -> MSDCPLL 338M (msdcpll_d2=169M /2=84.5M, ~40 MB/s)
-	 *   78 MHz        -> MSDCPLL 312M (msdcpll_d2=156M /2=78M, ~36 MB/s)
-	 *   39 MHz HS     -> MSDCPLL 312M (msdcpll_d2=156M /4=39M, ~18 MB/s)
-	 *   192/96/48 MHz -> MSDCPLL 384M (msdcpll_d2=192M /1,/2,/4)
+	 * Stock 4.14 Always-On (PLL_AO) MAINPLL parent selection for MSDC30_1:
+	 * Avoid non-PLL_AO APMIXED_MSDCPLL and runtime PLL relocking completely.
+	 *   - mainpll_d7    (156 MHz) -> /2 = 78.0 MHz SDR104, /4 = 39.0 MHz HS
+	 *   - mainpll_d3_d2 (182 MHz) -> Stock 4.14 clk_src=[02]
+	 *                                /2 = 91.0 MHz SDR104, /4 = 45.5 MHz HS,
+	 *                                /8 = 22.75 MHz DS, /456 = 399 kHz init
 	 */
-	if (timing == MMC_TIMING_UHS_SDR104 && hz > 105000000 && hz < 185000000) {
-		if (hz >= 150000000)
-			want_pll = 624000000UL;      /* -> 156 MHz (/2) */
-		else if (hz >= 138000000)
-			want_pll = 572000000UL;      /* -> 143 MHz (/2) */
-		else if (hz >= 124000000)
-			want_pll = 520000000UL;      /* -> 130 MHz (/2) */
-		else
-			want_pll = 468000000UL;      /* -> 117 MHz (/2) */
-	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 89000000 && hz <= 93000000) {
-		want_pll = 364000000UL;              /* -> 91 MHz (/2) */
-	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 82000000 && hz < 89000000) {
-		want_pll = 338000000UL;              /* -> 84.5 MHz (/2) */
-	} else if (timing == MMC_TIMING_UHS_SDR104 && hz >= 70000000 && hz < 82000000) {
-		want_pll = 312000000UL;              /* -> 78 MHz (/2) */
-	} else if (timing == MMC_TIMING_SD_HS && hz >= 35000000 && hz <= 42000000) {
-		want_pll = 312000000UL;              /* -> 39 MHz (/4, ~18 MB/s) */
-	}
+	/*
+	 * Full universal PLL_AO ladder:
+	 *   - mainpll_d3_d2 (182 MHz) -> /1 = 182 MHz, /2 = 91 MHz, /4 = 45.5 MHz, /8 = 22.75 MHz
+	 *   - mainpll_d7    (156 MHz) -> /1 = 156 MHz, /2 = 78 MHz, /4 = 39 MHz
+	 */
+	if ((timing == MMC_TIMING_UHS_SDR104 &&
+	     ((hz >= 145000000 && hz <= 165000000) ||
+	      (hz >= 70000000 && hz < 85000000))) ||
+	    (timing == MMC_TIMING_SD_HS && hz >= 35000000 && hz <= 42000000))
+		parent_name = "mainpll_d7";
+	else
+		parent_name = "mainpll_d3_d2";
 
-	target = __clk_lookup("msdcpll_d2");
+	target = __clk_lookup(parent_name);
 	if (!target)
 		return;
 
@@ -1050,35 +1072,15 @@ static void msdc_sd_select_src_parent(struct msdc_host *host,
 	if (!mux)
 		mux = host->src_clk;
 
-	msdcpll = __clk_lookup("msdcpll");
-	if (!IS_ERR_OR_NULL(msdcpll)) {
-		cur_pll = clk_get_rate(msdcpll);
-		if (cur_pll != want_pll) {
-			/* Park mux on glitch-free parent while relocking MSDCPLL */
-			if (clk_get_parent(mux) == target) {
-				safe_parent = __clk_lookup("univpll_d3_d2");
-				if (IS_ERR_OR_NULL(safe_parent))
-					safe_parent = __clk_lookup("clk26m");
-				if (!IS_ERR_OR_NULL(safe_parent))
-					(void)clk_set_parent(mux, safe_parent);
-			}
-			if (clk_set_rate(msdcpll, want_pll) == 0) {
-				dev_info(host->dev,
-					 "msdc_sd: MSDCPLL %lu -> %lu Hz (req=%u Hz)\n",
-					 cur_pll, clk_get_rate(msdcpll), hz);
-			}
-		}
-	}
-
 	if (clk_get_parent(mux) != target) {
 		if (clk_set_parent(mux, target) == 0) {
 			host->src_clk_freq = clk_get_rate(host->src_clk);
 			dev_info(host->dev,
-				 "msdc_sd: mux msdc30_1_sel -> msdcpll_d2 (%u Hz) timing=%u req=%u\n",
-				 host->src_clk_freq, timing, hz);
+				 "msdc_sd: mux msdc30_1_sel -> %s (%u Hz) timing=%u req=%u\n",
+				 parent_name, host->src_clk_freq, timing, hz);
 		}
 	} else {
-		unsigned long rate = clk_get_rate(host->src_clk);
+		rate = clk_get_rate(host->src_clk);
 		if (rate > 0)
 			host->src_clk_freq = rate;
 	}
@@ -1130,6 +1132,50 @@ static void msdc_set_ckgen_dly(struct msdc_host *host, u8 ckgen_dly, bool force)
 }
 
 static inline void msdc_set_data_delay(struct msdc_host *host, u32 value);
+
+/*
+ * Stock 4.14 ComboA/mt6781 parity for external SD (MSDC1):
+ * - TOP_TEST_LOOP routes RX delay-line feedback clock on msdc1_top (0x11c90000)
+ * - STOP_DLY_SEL = 3 for all timings when multi_sync = 1 (ComboA/autok.c:3225,3389)
+ */
+static void msdc_apply_ext_sd_tdrdsel(struct msdc_host *host)
+{
+	if (!host->iocfg_base || !host->mmc ||
+	    (host->mmc->caps & MMC_CAP_NONREMOVABLE))
+		return;
+	sdr_clr_bits(host->iocfg_base + MSDC1_IOCFG_TDSEL_CFG0,
+		     MSDC1_IOCFG_TDSEL_ALL_MASK);
+	sdr_clr_bits(host->iocfg_base + MSDC1_IOCFG_RDSEL_CFG0,
+		     MSDC1_IOCFG_RDSEL_ALL_MASK0);
+	sdr_clr_bits(host->iocfg_base + MSDC1_IOCFG_RDSEL_CFG1,
+		     MSDC1_IOCFG_RDSEL_ALL_MASK1);
+}
+
+static void msdc_apply_ext_sd_top_loop(struct msdc_host *host,
+				       unsigned char timing)
+{
+	u32 stop_dly = 3;
+
+	if (!host->mmc || (host->mmc->caps & MMC_CAP_NONREMOVABLE))
+		return;
+
+	if (host->top_base) {
+		sdr_set_bits(host->top_base + TOP_TEST_LOOP,
+			     TEST_LOOP_LATCH_MUX0 | TEST_LOOP_LATCH_MUX1);
+		if (timing == MMC_TIMING_UHS_SDR104 ||
+		    timing == MMC_TIMING_UHS_SDR50 ||
+		    timing == MMC_TIMING_MMC_HS200)
+			sdr_set_bits(host->top_base + TOP_TEST_LOOP,
+				     TEST_LOOP_EN_SEL_CLK);
+		else
+			sdr_clr_bits(host->top_base + TOP_TEST_LOOP,
+				     TEST_LOOP_EN_SEL_CLK);
+	}
+
+	if (host->dev_comp->stop_clk_fix)
+		sdr_set_field(host->base + MSDC_PATCH_BIT1,
+			      MSDC_PATCH_BIT1_STOP_DLY, stop_dly);
+}
 
 static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 {
@@ -1241,6 +1287,10 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 	msdc_set_timeout(host, host->timeout_ns, host->timeout_clks);
 	sdr_set_bits(host->base + MSDC_INTEN, flags);
 
+	/* Stock 4.14 ComboA/mt6781 TOP_TEST_LOOP & STOP_DLY parity for external SD */
+	if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
+		msdc_apply_ext_sd_top_loop(host, timing);
+
 	/*
 	 * mmc_select_hs400() will drop to 50Mhz and High speed mode,
 	 * tune result of hs200/200Mhz is not suitable for 50Mhz
@@ -1257,7 +1307,12 @@ static void msdc_set_mclk(struct msdc_host *host, unsigned char timing, u32 hz)
 				host->hs_phase = 0;
 				host->hs_phase_fmax = mmc->f_max;
 			}
-			msdc_set_ckgen_dly(host, 1, false);
+			msdc_set_ckgen_dly(host, 0, false);
+			sdr_set_field(host->base + MSDC_PATCH_BIT,
+				      MSDC_INT_DAT_LATCH_CK_SEL,
+				      host->latch_ck);
+			sdr_clr_bits(host->base + MSDC_PATCH_BIT,
+				     MSDC_PB0_RD_DAT_SEL);
 			if (host->mmc->actual_clock >= 20000000 &&
 			    (host->hs_phase & 1))
 				hs_iocon |= MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL;
@@ -1711,6 +1766,8 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 		if ((events & MSDC_INT_XFER_COMPL) && (!stop || !stop->error)) {
 			data->bytes_xfered = data->blocks * data->blksz;
 		} else {
+			u32 dcrc = readl(host->base + SDC_DCRC_STS);
+
 			dev_dbg(host->dev, "interrupt events: %x\n", events);
 			msdc_reset_hw(host);
 			host->error |= REQ_DAT_ERR;
@@ -1733,8 +1790,10 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 					} else if (!(host->mmc->caps & MMC_CAP_NONREMOVABLE) &&
 						   host->mmc->actual_clock >= 20000000 &&
 						   host->mmc->actual_clock <= 52000000) {
-						/* 24-48MHz 3.3V SD_HS/DS: sweep 8-phase (edge x 0/8/16/24 DATRRDLY) on CRC err */
+						/* 24-48MHz 3.0V SD_HS/DS: sweep 8-phase (edge x 0/8/16/24 DATRRDLY) on CRC err */
 						host->hs_phase = (host->hs_phase + 1) & 7;
+						sdr_clr_bits(host->base + MSDC_PATCH_BIT,
+							     MSDC_PB0_RD_DAT_SEL);
 						if (host->hs_phase & 1)
 							sdr_set_bits(host->base + MSDC_IOCON,
 								     MSDC_IOCON_DSPL | MSDC_IOCON_W_DSPL);
@@ -1745,10 +1804,10 @@ static bool msdc_data_xfer_done(struct msdc_host *host, u32 events,
 					}
 				}
 				dev_warn_ratelimited(host->dev,
-					"data_err: cmd=%d blocks=%d rw=%s events=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u hs_phase=%u\n",
+					"data_err: cmd=%d blocks=%d rw=%s events=0x%x dcrc=0x%x err=%d sclk=%u iocon=0x%x next_edge=%u hs_phase=%u\n",
 					mrq->cmd->opcode, data->blocks,
 					(data->flags & MMC_DATA_WRITE) ? "W" : "R",
-					events, (int)data->error,
+					events, dcrc, (int)data->error,
 					host->mmc->actual_clock,
 					readl(host->base + MSDC_IOCON),
 					host->edge_force_mode,
@@ -1816,6 +1875,7 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 			} else {
 				pinctrl_select_state(host->pinctrl, host->pins_default);
 			}
+			msdc_apply_ext_sd_tdrdsel(host);
 		}
 	}
 	return ret;
@@ -2019,9 +2079,20 @@ static void msdc_init_hw(struct msdc_host *host)
 		clk_disable_unprepare(host->src_clk_cg);
 	else
 		clk_disable_unprepare(clk_get_parent(host->src_clk));
-	writel(0x403c0046, host->base + MSDC_PATCH_BIT);
-	sdr_set_field(host->base + MSDC_PATCH_BIT, MSDC_CKGEN_MSDC_DLY_SEL, 1);
-	host->active_ckgen_dly = 1;
+	if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		/* Stock 4.14 ComboA/mt6781 MSDC_PB0_DEFAULT_VAL = 0x403C0007 (ckgen_val = 0) */
+		writel(0x403c0007, host->base + MSDC_PATCH_BIT);
+		sdr_set_field(host->base + MSDC_PATCH_BIT,
+			      MSDC_CKGEN_MSDC_DLY_SEL, 0);
+		host->active_ckgen_dly = 0;
+		sdr_set_field(host->base + MSDC_PATCH_BIT,
+			      MSDC_INT_DAT_LATCH_CK_SEL, host->latch_ck);
+	} else {
+		writel(0x403c0046, host->base + MSDC_PATCH_BIT);
+		sdr_set_field(host->base + MSDC_PATCH_BIT,
+			      MSDC_CKGEN_MSDC_DLY_SEL, 1);
+		host->active_ckgen_dly = 1;
+	}
 
 	if (host->src_clk_cg)
 		clk_prepare_enable(host->src_clk_cg);
@@ -2031,7 +2102,20 @@ static void msdc_init_hw(struct msdc_host *host)
 	while (!(readl(host->base + MSDC_CFG) & MSDC_CFG_CKSTB))
 		cpu_relax();
 	sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
-	writel(0xffff4089, host->base + MSDC_PATCH_BIT1);
+	if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		/* Stock 4.14 ComboA/mt6781 MSDC_PB1_DEFAULT_VAL = 0xFFE64309 + multi_sync */
+		writel(0xffe64309, host->base + MSDC_PATCH_BIT1);
+		sdr_set_bits(host->base + MSDC_PATCH_BIT1,
+			     MSDC_PB1_DDR_CMD_FIX_SEL |
+			     MSDC_PB1_GET_BUSY_MA |
+			     MSDC_PB1_MULTI_SYNC_SEL);
+		sdr_clr_bits(host->base + MSDC_PATCH_BIT1,
+			     MSDC_PB1_BUSY_CHECK_SEL |
+			     MSDC_PATCH_BIT1_WRTA |
+			     MSDC_PATCH_BIT1_CMDTA);
+	} else {
+		writel(0xffff4089, host->base + MSDC_PATCH_BIT1);
+	}
 	sdr_set_bits(host->base + EMMC50_CFG0, EMMC50_CFG_CFCSTS_SEL);
 
 	if (host->dev_comp->stop_clk_fix) {
@@ -2049,6 +2133,13 @@ static void msdc_init_hw(struct msdc_host *host)
 	if (host->dev_comp->async_fifo) {
 		sdr_set_field(host->base + MSDC_PATCH_BIT2,
 			      MSDC_PB2_RESPWAIT, 3);
+		if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+			/* Stock 4.14 ComboA/mt6781 PB2 defaults + multi_sync + ddr50_fix */
+			sdr_set_bits(host->base + MSDC_PATCH_BIT2,
+				     MSDC_PB2_DDR50SEL);
+			sdr_set_field(host->base + MSDC_PATCH_BIT2,
+				      MSDC_PB2_POPENCNT, 8);
+		}
 		if (host->dev_comp->enhance_rx) {
 			if (host->top_base)
 				sdr_set_bits(host->top_base + EMMC_TOP_CONTROL,
@@ -2056,6 +2147,13 @@ static void msdc_init_hw(struct msdc_host *host)
 			else
 				sdr_set_bits(host->base + SDC_ADV_CFG0,
 					     SDC_RX_ENHANCE_EN);
+			if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+				/* Stock 4.14 ComboA/autok.c:3358-3361 */
+				sdr_set_field(host->base + MSDC_PATCH_BIT2,
+					      MSDC_PB2_RESPSTSENSEL, 0);
+				sdr_set_field(host->base + MSDC_PATCH_BIT2,
+					      MSDC_PB2_CRCSTSENSEL, 0);
+			}
 		} else {
 			sdr_set_field(host->base + MSDC_PATCH_BIT2,
 				      MSDC_PB2_RESPSTSENSEL, 2);
@@ -2067,6 +2165,20 @@ static void msdc_init_hw(struct msdc_host *host)
 			     MSDC_PATCH_BIT2_CFGRESP);
 		sdr_set_bits(host->base + MSDC_PATCH_BIT2,
 			     MSDC_PATCH_BIT2_CFGCRCSTS);
+	}
+
+	if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		/* Stock 4.14 ComboA/sd.c:979,1003-1004: enable TX pipe, disable index/endbit check on MSDC1 */
+		sdr_set_bits(host->base + SDC_ADV_CFG0,
+			     SDC_ADV_CFG0_TX_PIPE_EN);
+		sdr_clr_bits(host->base + SDC_ADV_CFG0,
+			     SDC_ADV_CFG0_ENDBIT_CHECK |
+			     SDC_ADV_CFG0_INDEX_CHECK);
+		if (host->top_base)
+			sdr_clr_bits(host->top_base + TOP_EMMC50_PAD_CTL0,
+				     TOP_PAD_HL_SEL | TOP_PAD_DCC_SEL |
+				     TOP_PAD_CLK_TXDLY);
+		msdc_apply_ext_sd_top_loop(host, host->timing);
 	}
 
 	if (host->dev_comp->support_64g)
@@ -2193,6 +2305,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	case MMC_POWER_UP:
 		if (!IS_ERR(mmc->supply.vmmc)) {
 			msdc_init_hw(host);
+			msdc_apply_ext_sd_tdrdsel(host);
 			ret = mmc_regulator_set_ocr(mmc, mmc->supply.vmmc,
 					ios->vdd);
 			if (ret) {
@@ -2206,7 +2319,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 			if (!(mmc->caps & MMC_CAP_NONREMOVABLE) &&
 			    ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330)
 				(void)regulator_set_voltage(mmc->supply.vqmmc,
-							    3300000, 3300000);
+							    3000000, 3000000);
 			ret = regulator_enable(mmc->supply.vqmmc);
 			if (ret)
 				dev_err(host->dev, "Failed to set vqmmc power!\n");
@@ -2237,7 +2350,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		}
 		host->last_tune_sclk = 0;
 		if (!(mmc->caps & MMC_CAP_NONREMOVABLE))
-			msdc_set_ckgen_dly(host, 1, true);
+			msdc_set_ckgen_dly(host, 0, true);
 		break;
 	default:
 		break;
@@ -2825,10 +2938,18 @@ static int msdc_tune_together(struct mmc_host *mmc, u32 opcode)
 		}
 	}
 
-	/* Pass 1: start from last good ckgen_dly (default 1) to avoid needless clock-gate toggles */
-	base_ckgen = (is_ext_sd && host->active_ckgen_dly <= 15) ? host->active_ckgen_dly : 1;
-	if (!is_ext_sd)
+	if (is_ext_sd)
+		msdc_apply_ext_sd_top_loop(host, mmc->ios.timing);
+
+	/* Pass 1: start from stock ckgen_val=0 on fresh ext_sd tune, else keep last good ckgen_dly */
+	if (is_ext_sd) {
+		if (prev_sclk == 0 || cur_sclk != prev_sclk)
+			base_ckgen = 0;
+		else
+			base_ckgen = (host->active_ckgen_dly <= 15) ? host->active_ckgen_dly : 0;
+	} else {
 		base_ckgen = 1;
+	}
 	chosen_ckgen = base_ckgen;
 	scan_aborted = msdc_scan_64tap_ckgen(host, mmc, opcode, base_ckgen,
 					     tune_deadline, &r1, &f1);
@@ -3300,49 +3421,6 @@ static int check_boot_type(struct platform_device *pdev)
 	return ret;
 }
 
-static void msdc_sd_therm_work_fn(struct work_struct *work)
-{
-	struct msdc_host *host = container_of(work, struct msdc_host,
-					      sd_therm_work.work);
-	struct mmc_host *mmc = host->mmc;
-	struct power_supply *psy;
-	union power_supply_propval val;
-	int temp = 0;
-	int ret;
-
-	if (!host->is_ext_sd || !mmc || !mmc->card ||
-	    !(mmc->caps & MMC_CAP_UHS_SDR104) ||
-	    pm_runtime_suspended(host->dev))
-		return;
-
-	psy = power_supply_get_by_name("battery");
-	if (psy) {
-		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
-		power_supply_put(psy);
-		if (!ret) {
-			temp = val.intval;
-			if (temp >= 395) {
-				host->sd_hot_cnt++;
-				if (host->sd_hot_cnt >= 2) {
-					host->sd_hot_cnt = 0;
-					dev_info(host->dev,
-						 "proactive SD thermal guard: tbat=%d.%dC >= 39.5C -> 48MHz HS\n",
-						 temp / 10, abs(temp % 10));
-					pm_runtime_get_sync(host->dev);
-					mmc_sd_force_hs_48mhz(mmc);
-					pm_runtime_mark_last_busy(host->dev);
-					pm_runtime_put_autosuspend(host->dev);
-					return;
-				}
-			} else if (temp < 385) {
-				host->sd_hot_cnt = 0;
-			}
-		}
-	}
-
-	schedule_delayed_work(&host->sd_therm_work, (temp >= 380) ? (5 * HZ) : (10 * HZ));
-}
-
 static ssize_t sd_reprobe_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
@@ -3378,23 +3456,16 @@ static ssize_t sd_reprobe_store(struct device *dev,
 		mmc_detect_change(mmc, 0);
 		ret = 0;
 	}
-	else if (val == 24 || val == 25) {
-		host->sd_hot_cnt = 0;
+	else if (val == 24 || val == 25)
 		ret = mmc_sd_reprobe_at_hz(mmc, 25000000);
-	} else if (val == 39 || val == 40) {
-		host->sd_hot_cnt = 0;
+	else if (val == 39 || val == 40)
 		ret = mmc_sd_reprobe_at_hz(mmc, 40000000);
-	} else if (val == 48 || val == 50) {
-		host->sd_hot_cnt = 0;
+	else if (val == 48 || val == 50)
 		ret = mmc_sd_force_hs_48mhz(mmc);
-	} else if (val >= 78 && val <= 200)
+	else if (val >= 78 && val <= 200)
 		ret = mmc_sd_reprobe_at_hz(mmc, (u32)(val * 1000000UL + (val <= 180 ? 1000000UL : 0UL)));
 	else
 		ret = -EINVAL;
-	if (!ret && host->is_ext_sd && (val == 1 || (val >= 78 && val <= 200))) {
-		host->sd_hot_cnt = 0;
-		schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
-	}
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
 	if (ret)
@@ -3662,17 +3733,31 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	pm_runtime_set_active(host->dev);
 	pm_runtime_set_autosuspend_delay(host->dev, MTK_MMC_AUTOSUSPEND_DELAY);
 	host->is_ext_sd = !(mmc->caps & MMC_CAP_NONREMOVABLE);
-	if (host->is_ext_sd)
-		INIT_DELAYED_WORK(&host->sd_therm_work, msdc_sd_therm_work_fn);
+	if (host->is_ext_sd) {
+		struct device_node *iocfg_np;
+
+		iocfg_np = of_find_compatible_node(NULL, NULL,
+						   "mediatek,iocfg_lb");
+		if (iocfg_np) {
+			host->iocfg_base = of_iomap(iocfg_np, 0);
+			of_node_put(iocfg_np);
+			if (host->iocfg_base) {
+				msdc_apply_ext_sd_tdrdsel(host);
+				dev_info(host->dev,
+					 "msdc1: mapped iocfg_lb for TDSEL/RDSEL=0 parity\n");
+			}
+		}
+		host->vcore_opp_active = 0; /* VCORE_OPP_0 (800mV) */
+		mtk_pm_qos_add_request(&host->vcore_qos, MTK_PM_QOS_VCORE_OPP,
+				       host->vcore_opp_active);
+		host->vcore_qos_inited = true;
+	}
 	pm_runtime_use_autosuspend(host->dev);
 	pm_runtime_enable(host->dev);
-	/* R1.110: Lock external MicroSD directly to empirically proven thermal-proof
-	 * 96 MHz SDR104 (32/32 taps, 44 MB/s, 8GB 0-drop) on boot without burning 3x
-	 * failed 192MHz PORs during boot storm (manual echo 156/192 > sd_reprobe still works).
+	/* R1.243: Unlock universal full-speed 182 MHz SDR104 (mainpll_d3_d2 /1)
+	 * with 7-tier zero-EIO auto-ladder; keep 128KB ext-SD burst cap for rail margin.
 	 */
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
-		if (mmc->f_max > 100000000)
-			mmc->f_max = 100000000;
 		/* R1.209: 128KB ext-SD boot burst cap eliminates blocks=512 rail droop */
 		mmc->max_req_size = 128 * 1024;
 		mmc->max_blk_count = mmc->max_req_size / 512;
@@ -3685,8 +3770,6 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (!(mmc->caps & MMC_CAP_NONREMOVABLE)) {
 		if (device_create_file(&pdev->dev, &dev_attr_sd_reprobe))
 			dev_warn(&pdev->dev, "failed to create sd_reprobe sysfs\n");
-		if (host->is_ext_sd && (mmc->caps & MMC_CAP_UHS_SDR104))
-			schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
 	}
 
 #if IS_ENABLED(CONFIG_RPMB)
@@ -3696,6 +3779,14 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	return 0;
 end:
 	pm_runtime_disable(host->dev);
+	if (host->is_ext_sd && host->vcore_qos_inited) {
+		mtk_pm_qos_remove_request(&host->vcore_qos);
+		host->vcore_qos_inited = false;
+	}
+	if (host->iocfg_base) {
+		iounmap(host->iocfg_base);
+		host->iocfg_base = NULL;
+	}
 release:
 	platform_set_drvdata(pdev, NULL);
 	msdc_deinit_hw(host);
@@ -3726,8 +3817,15 @@ static int msdc_drv_remove(struct platform_device *pdev)
 	pm_runtime_get_sync(host->dev);
 
 	if (host->is_ext_sd) {
-		cancel_delayed_work_sync(&host->sd_therm_work);
 		device_remove_file(&pdev->dev, &dev_attr_sd_reprobe);
+		if (host->vcore_qos_inited) {
+			mtk_pm_qos_remove_request(&host->vcore_qos);
+			host->vcore_qos_inited = false;
+		}
+		if (host->iocfg_base) {
+			iounmap(host->iocfg_base);
+			host->iocfg_base = NULL;
+		}
 	}
 
 	platform_set_drvdata(pdev, NULL);
@@ -3764,13 +3862,18 @@ static void msdc_save_reg(struct msdc_host *host)
 	host->save_para.emmc50_cfg0 = readl(host->base + EMMC50_CFG0);
 	host->save_para.emmc50_cfg3 = readl(host->base + EMMC50_CFG3);
 	host->save_para.sdc_fifo_cfg = readl(host->base + SDC_FIFO_CFG);
+	host->save_para.sdc_adv_cfg0 = readl(host->base + SDC_ADV_CFG0);
 	if (host->top_base) {
 		host->save_para.emmc_top_control =
 			readl(host->top_base + EMMC_TOP_CONTROL);
 		host->save_para.emmc_top_cmd =
 			readl(host->top_base + EMMC_TOP_CMD);
+		host->save_para.top_emmc50_pad_ctl0 =
+			readl(host->top_base + TOP_EMMC50_PAD_CTL0);
 		host->save_para.emmc50_pad_ds_tune =
 			readl(host->top_base + EMMC50_PAD_DS_TUNE);
+		host->save_para.top_test_loop =
+			readl(host->top_base + TOP_TEST_LOOP);
 	} else {
 		host->save_para.pad_tune = readl(host->base + tune_reg);
 	}
@@ -3791,11 +3894,11 @@ static void msdc_restore_reg(struct msdc_host *host)
 	else
 		clk_disable_unprepare(clk_get_parent(host->src_clk));
 	/*
-	 * As modify MSDC_CFG may change the clk mode, so MUST do it
-	 * like msdc_set_mclk().
+	 * Keep MSDC_CFG_CKPDN=0 while src_clk_cg is gated and MSDC_PATCH_BIT0
+	 * is restored, then re-enable CKPDN only after CKSTB settles.
 	 */
-	writel(host->save_para.msdc_cfg, host->base + MSDC_CFG);
-	/* Restore MSDC_PATCH_BIT (CKGEN delay) while src_clk_cg is gated to prevent divider glitch */
+	writel(host->save_para.msdc_cfg & ~MSDC_CFG_CKPDN,
+	       host->base + MSDC_CFG);
 	writel(host->save_para.patch_bit0, host->base + MSDC_PATCH_BIT);
 	if (host->src_clk_cg)
 		clk_prepare_enable(host->src_clk_cg);
@@ -3808,6 +3911,9 @@ static void msdc_restore_reg(struct msdc_host *host)
 		time_before(jiffies, tmo))
 		cpu_relax();
 
+	if (host->save_para.msdc_cfg & MSDC_CFG_CKPDN)
+		sdr_set_bits(host->base + MSDC_CFG, MSDC_CFG_CKPDN);
+
 	writel(host->save_para.iocon, host->base + MSDC_IOCON);
 	writel(host->save_para.sdc_cfg, host->base + SDC_CFG);
 	writel(host->save_para.patch_bit1, host->base + MSDC_PATCH_BIT1);
@@ -3817,6 +3923,8 @@ static void msdc_restore_reg(struct msdc_host *host)
 	writel(host->save_para.emmc50_cfg0, host->base + EMMC50_CFG0);
 	writel(host->save_para.emmc50_cfg3, host->base + EMMC50_CFG3);
 	writel(host->save_para.sdc_fifo_cfg, host->base + SDC_FIFO_CFG);
+	if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE))
+		writel(host->save_para.sdc_adv_cfg0, host->base + SDC_ADV_CFG0);
 	if (host->top_base) {
 		writel(host->save_para.emmc_top_control,
 		       host->top_base + EMMC_TOP_CONTROL);
@@ -3824,11 +3932,22 @@ static void msdc_restore_reg(struct msdc_host *host)
 		       host->top_base + EMMC_TOP_CMD);
 		writel(host->save_para.emmc50_pad_ds_tune,
 		       host->top_base + EMMC50_PAD_DS_TUNE);
+		if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+			writel(host->save_para.top_emmc50_pad_ctl0,
+			       host->top_base + TOP_EMMC50_PAD_CTL0);
+			writel(host->save_para.top_test_loop,
+			       host->top_base + TOP_TEST_LOOP);
+		}
 	} else {
 		writel(host->save_para.pad_tune, host->base + tune_reg);
 	}
-	/* Allow delay-line & pad_tune registers to settle after runtime_resume */
-	udelay(10);
+	/* Reset FIFO & phase divider cleanly after runtime_resume on external SD */
+	if (host->mmc && !(host->mmc->caps & MMC_CAP_NONREMOVABLE)) {
+		msdc_reset_hw(host);
+		udelay(20);
+	} else {
+		udelay(10);
+	}
 }
 
 static int msdc_runtime_suspend(struct device *dev)
@@ -3841,10 +3960,11 @@ static int msdc_runtime_suspend(struct device *dev)
 		cqhci_suspend(mmc);
 #endif
 
-	if (host->is_ext_sd)
-		cancel_delayed_work(&host->sd_therm_work);
 	msdc_save_reg(host);
 	msdc_gate_clock(mmc);
+	if (host->vcore_qos_inited)
+		mtk_pm_qos_update_request(&host->vcore_qos,
+					  MTK_PM_QOS_VCORE_OPP_DEFAULT_VALUE);
 	return 0;
 }
 
@@ -3853,6 +3973,10 @@ static int msdc_runtime_resume(struct device *dev)
 	struct mmc_host *mmc = dev_get_drvdata(dev);
 	struct msdc_host *host = mmc_priv(mmc);
 	struct arm_smccc_res smccc_res;
+
+	if (host->vcore_qos_inited)
+		mtk_pm_qos_update_request(&host->vcore_qos,
+					  host->vcore_opp_active);
 
 	msdc_ungate_clock(mmc);
 	msdc_restore_reg(host);
@@ -3869,8 +3993,6 @@ static int msdc_runtime_resume(struct device *dev)
 	if (host->mmc->caps2 & MMC_CAP2_CRYPTO)
 		arm_smccc_smc(MTK_SIP_KERNEL_HW_FDE_MSDC_CTL,
 			1, 4, 1, 0, 0, 0, 0, &smccc_res);
-	if (host->is_ext_sd && (mmc->caps & MMC_CAP_UHS_SDR104))
-		schedule_delayed_work(&host->sd_therm_work, 10 * HZ);
 	return 0;
 }
 #endif

@@ -1180,6 +1180,7 @@
 			pins_cmd {
 				pinmux = <0x5601>;
 				input-enable;
+				input-schmitt-enable;
 				bias-pull-up = <0x66>;
 				drive-strength = <0x03>;
 			};
@@ -1187,13 +1188,15 @@
 			pins_dat {
 				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
 				input-enable;
+				input-schmitt-enable;
 				bias-pull-up = <0x66>;
 				drive-strength = <0x03>;
 			};
 
 			pins_clk {
 				pinmux = <0x5501>;
-				bias-pull-up = <0x66>;
+				input-schmitt-enable;
+				bias-pull-down = <0x66>;
 				drive-strength = <0x03>;
 			};
 
@@ -1209,6 +1212,7 @@
 			pins_cmd {
 				pinmux = <0x5601>;
 				input-enable;
+				input-schmitt-enable;
 				bias-pull-up = <0x66>;
 				drive-strength = <0x03>;
 			};
@@ -1216,13 +1220,15 @@
 			pins_dat {
 				pinmux = <0x5701 0x5801 0x5901 0x5a01>;
 				input-enable;
+				input-schmitt-enable;
 				bias-pull-up = <0x66>;
 				drive-strength = <0x03>;
 			};
 
 			pins_clk {
 				pinmux = <0x5501>;
-				bias-pull-up = <0x66>;
+				input-schmitt-enable;
+				bias-pull-down = <0x66>;
 				drive-strength = <0x03>;
 			};
 		};
@@ -3218,8 +3224,8 @@
 		status = "okay";
 		vmmc-supply = <0x65>;
 		vqmmc-supply = <0x66>;
-		clocks = <0x21 0x0f 0x30 0x1e 0x30 0x29>;
-		clock-names = "source\0hclk\0source_cg";
+		clocks = <0x21 0x0f 0x30 0x1e 0x30 0x77 0x30 0x29>;
+		clock-names = "source\0hclk\0source_cg\0bus_clk";
 		phandle = <0xf5>;
 	};
 

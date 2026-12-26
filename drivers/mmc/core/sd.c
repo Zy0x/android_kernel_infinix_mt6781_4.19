@@ -1240,9 +1240,11 @@ static int _mmc_sd_resume(struct mmc_host *host)
 			power_supply_put(bat_psy);
 		}
 		if (temp_ok) {
-		u32 ceiling = sd_96m_demoted ? 79000000 : 97000000;
-		u32 target = (sd_saved_f_max > 0 && sd_saved_f_max <= 105000000)
-			     ? sd_saved_f_max : ceiling;
+		u32 ceiling = sd_96m_demoted ? 79000000
+					     : (sd_saved_f_max ? sd_saved_f_max : 200000000);
+		u32 target = sd_saved_f_max > 0 ? sd_saved_f_max : ceiling;
+		if (host->sd_stable_cap_hz && target > host->sd_stable_cap_hz)
+			target = host->sd_stable_cap_hz;
 		if (target > ceiling)
 			target = ceiling;
 		host->caps |= sd_saved_uhs_caps;
@@ -1325,22 +1327,29 @@ static bool mmc_sd_step_down_tier(struct mmc_host *host)
 	}
 	sd_tier_retries = 0;
 	if (host->caps & MMC_CAP_UHS_SDR104) {
+		if (host->f_max > 165000000) {
+			pr_warn("%s: SDR104 %uMHz unstable -> stepping cleanly to SDR104 156MHz (mainpll_d7 /1)\n",
+				mmc_hostname(host), host->f_max / 1000000);
+			sd_stepdown_jiffies = jiffies;
+			host->f_max = 160000000;
+			return mmc_sd_record_stepdown(host);
+		}
 		if (host->f_max > 105000000) {
-			pr_warn("%s: SDR104 %uMHz unstable -> stepping cleanly to SDR104 96MHz (32/32 taps, ~44 MB/s)\n",
+			pr_warn("%s: SDR104 %uMHz unstable -> stepping cleanly to SDR104 91MHz (mainpll_d3_d2 /2)\n",
 				mmc_hostname(host), host->f_max / 1000000);
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 97000000;
 			return mmc_sd_record_stepdown(host);
 		}
 		if (host->f_max > 85000000) {
-			pr_warn("%s: SDR104 96MHz unstable -> stepping cleanly to SDR104 78MHz (~36 MB/s)\n",
+			pr_warn("%s: SDR104 91MHz unstable -> stepping cleanly to SDR104 78MHz (mainpll_d7 /2)\n",
 				mmc_hostname(host));
 			sd_96m_demoted = true;
 			sd_stepdown_jiffies = jiffies;
 			host->f_max = 79000000;
 			return mmc_sd_record_stepdown(host);
 		}
-		pr_warn("%s: SDR104 78MHz unstable -> stepping to 3.3V High-Speed (48 MHz, ~22 MB/s)\n",
+		pr_warn("%s: SDR104 78MHz unstable -> stepping to 3.3V High-Speed (45.5 MHz)\n",
 			mmc_hostname(host));
 		sd_stepdown_jiffies = jiffies;
 		host->f_max = 50000000;
@@ -1417,7 +1426,8 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	 * 96M->78M (1 POR) -> 48M HS (2 PORs) -> 39M HS (1 POR) -> 24M DS.
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		max_retries = 1;
+		/* Immediate 1-strike step-down from 182->156->91 MHz without stalling */
+		max_retries = (host->f_max > 105000000) ? 0 : 1;
 		decay_window = 15 * HZ;
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
 		max_retries = 2;
@@ -1502,25 +1512,6 @@ int mmc_sd_reprobe_at_hz(struct mmc_host *host, u32 target_hz)
 
 	if (!host || target_hz < 24000000 || target_hz > 208000000)
 		return -EINVAL;
-
-	if (target_hz >= 78000000) {
-		struct power_supply *bat_psy = power_supply_get_by_name("battery");
-		union power_supply_propval bat_t = { .intval = 0 };
-		bool too_hot = false;
-
-		if (bat_psy) {
-			if (!power_supply_get_property(bat_psy, POWER_SUPPLY_PROP_TEMP, &bat_t) &&
-			    bat_t.intval >= 405)
-				too_hot = true;
-			power_supply_put(bat_psy);
-		}
-		if (too_hot) {
-			pr_info("%s: refusing hot UHS reprobe (%u MHz) at tbat=%d.%dC >= 40.5C\n",
-				mmc_hostname(host), target_hz / 1000000,
-				bat_t.intval / 10, abs(bat_t.intval % 10));
-			return -EBUSY;
-		}
-	}
 
 	mmc_claim_host(host);
 	if (!host->card || !mmc_card_sd(host->card) ||
