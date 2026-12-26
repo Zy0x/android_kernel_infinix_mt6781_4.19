@@ -100,8 +100,8 @@ static const char * const protected_irq_names[] = {
 	"btcvsd",
 	"conn_log",
 	"wlan0",
-	".mali",
-	"mali",
+	"afe_isr",
+	"audio",
 	NULL,
 };
 
