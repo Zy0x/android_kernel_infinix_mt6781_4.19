@@ -30,7 +30,7 @@
 typedef int vm_fault_t;
 #endif
 
-#define MEMORY_GROUP_MANAGER_NR_GROUPS (4)
+#define MEMORY_GROUP_MANAGER_NR_GROUPS (16)
 
 #define PTE_PBHA_SHIFT (59)
 #define PTE_PBHA_MASK ((uint64_t)0xf << PTE_PBHA_SHIFT)

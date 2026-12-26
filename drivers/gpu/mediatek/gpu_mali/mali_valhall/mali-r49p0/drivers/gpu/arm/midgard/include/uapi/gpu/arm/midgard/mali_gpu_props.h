@@ -66,7 +66,11 @@ struct gpu_props_user_data {
 		__u32 max_threads;
 		__u32 max_workgroup_size;
 		__u32 max_barrier_size;
+#if MALI_USE_CSF
 		__u32 max_registers;
+#else
+		__u16 max_registers;
+#endif
 		__u8 max_task_queue;
 		__u8 max_thread_group_split;
 		__u8 impl_tech;
@@ -79,16 +83,31 @@ struct gpu_props_user_data {
 		__u64 tiler_present;
 		__u64 l2_present;
 		__u64 stack_present;
+#if MALI_USE_CSF
 		__u64 l2_features;
 		__u64 core_features;
 		__u64 mem_features;
 		__u64 mmu_features;
+#else
+		__u32 l2_features;
+		__u32 core_features;
+		__u32 mem_features;
+		__u32 mmu_features;
+#endif
 		__u32 as_present;
 		__u32 js_present;
 		__u32 js_features[GPU_MAX_JOB_SLOTS];
+#if MALI_USE_CSF
 		__u64 tiler_features;
+#else
+		__u32 tiler_features;
+#endif
 		__u32 texture_features[BASE_GPU_NUM_TEXTURE_FEATURES_REGISTERS];
+#if MALI_USE_CSF
 		__u64 gpu_id;
+#else
+		__u32 gpu_id;
+#endif
 		__u32 thread_max_threads;
 		__u32 thread_max_workgroup_size;
 		__u32 thread_max_barrier_size;
