@@ -158,6 +158,16 @@ ccflags-y += -I$(src)/include
 
 subdir-ccflags-y += $(ccflags-y)
 
+# Virtues R1.242: selective -O3 on Mali hot paths
+CFLAGS_mali_kbase_jd.o += -O3
+CFLAGS_mali_kbase_jm.o += -O3
+CFLAGS_mali_kbase_mem.o += -O3
+CFLAGS_mali_kbase_mem_pool.o += -O3
+CFLAGS_mmu/mali_kbase_mmu.o += -O3
+CFLAGS_backend/gpu/mali_kbase_jm_as.o += -O3
+CFLAGS_backend/gpu/mali_kbase_jm_hw.o += -O3
+CFLAGS_backend/gpu/mali_kbase_jm_rb.o += -O3
+
 #
 # Kernel Modules
 #

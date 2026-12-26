@@ -21,6 +21,7 @@
 
 #include <mali_kbase.h>
 #include <linux/mm.h>
+#include <linux/compaction.h>
 #include <linux/dma-mapping.h>
 #include <linux/highmem.h>
 #include <linux/spinlock.h>
@@ -320,8 +321,12 @@ struct page *kbase_mem_alloc_page(struct kbase_mem_pool *pool)
 	p = kbdev->mgm_dev->ops.mgm_alloc_page(kbdev->mgm_dev,
 		pool->group_id, gfp, pool->order);
 	if (!p) {
-		if (pool->order)
+		if (pool->order) {
 			WRITE_ONCE(kbase_lp_fail_jiffies, jiffies ? jiffies : 1);
+			/* Trigger async background compaction for 2MB order-9 pages */
+			if (kbase_mem_pool_size(pool) < 8)
+				wakeup_kcompactd(NODE_DATA(0), pool->order, ZONE_NORMAL);
+		}
 		return NULL;
 	}
 	if (pool->order && READ_ONCE(kbase_lp_fail_jiffies))

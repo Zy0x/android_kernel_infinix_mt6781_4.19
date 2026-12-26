@@ -121,12 +121,12 @@ enum {
  * (can be overridden by platform header).
  */
 #ifndef DEFAULT_PM_POWEROFF_TICK_SHADER
-#define DEFAULT_PM_POWEROFF_TICK_SHADER (20) /* 20ms stay-hot (Virtues R1.032) */
+#define DEFAULT_PM_POWEROFF_TICK_SHADER (40) /* 40ms stay-hot (Virtues R1.242) */
 #endif
 
 /* Default scheduling tick granuality (can be overridden by platform header) */
 #ifndef DEFAULT_JS_SCHEDULING_PERIOD_NS
-#define DEFAULT_JS_SCHEDULING_PERIOD_NS    (100000000u) /* 100ms */
+#define DEFAULT_JS_SCHEDULING_PERIOD_NS    (100000000u) /* 100ms keep 200ms soft-stop (Virtues R1.242) */
 #endif
 
 /* Default minimum number of scheduling ticks before jobs are soft-stopped.
@@ -242,7 +242,7 @@ enum {
  * @note the resolution is nanoseconds (ns) here, because that's the format
  * often used by the OS.
  */
-#define DEFAULT_JS_CTX_TIMESLICE_NS (50000000) /* 50ms */
+#define DEFAULT_JS_CTX_TIMESLICE_NS (8000000) /* 8ms 120Hz frame-aligned (Virtues R1.242) */
 
 /* Maximum frequency (in kHz) that the GPU can be clocked. For some platforms
  * this isn't available, so we simply define a dummy value here. If devfreq
