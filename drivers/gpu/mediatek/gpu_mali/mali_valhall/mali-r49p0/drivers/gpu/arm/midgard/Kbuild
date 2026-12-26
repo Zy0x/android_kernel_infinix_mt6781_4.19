@@ -153,6 +153,11 @@ CFLAGS_mmu/mali_kbase_mmu.o += -O3
 CFLAGS_backend/gpu/mali_kbase_jm_as.o += -O3
 CFLAGS_backend/gpu/mali_kbase_jm_hw.o += -O3
 CFLAGS_backend/gpu/mali_kbase_jm_rb.o += -O3
+CFLAGS_mali_kbase_core_linux.o += -O3
+CFLAGS_mali_kbase_mem_linux.o += -O3
+CFLAGS_mali_kbase_js.o += -O3
+CFLAGS_backend/gpu/mali_kbase_irq_linux.o += -O3
+CFLAGS_mmu/mali_kbase_mmu_hw_direct.o += -O3
 
 #
 # Kernel Modules

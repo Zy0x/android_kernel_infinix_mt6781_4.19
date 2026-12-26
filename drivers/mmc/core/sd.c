@@ -1426,9 +1426,12 @@ static int mmc_sd_hw_reset(struct mmc_host *host)
 	 * 96M->78M (1 POR) -> 48M HS (2 PORs) -> 39M HS (1 POR) -> 24M DS.
 	 */
 	if (host->caps & MMC_CAP_UHS_SDR104) {
-		/* Immediate 1-strike step-down from 182->156->91 MHz without stalling */
+		/* Immediate 1-strike step-down from 182->156->91 MHz without stalling;
+		 * Virtues R1.245: use 180s decay window on borderline 91/78 MHz so a
+		 * 2nd POR escapes cleanly to 45.5 MHz HS instead of repeating 436ms freezes.
+		 */
 		max_retries = (host->f_max > 105000000) ? 0 : 1;
-		decay_window = 15 * HZ;
+		decay_window = (host->f_max > 105000000) ? (15 * HZ) : (180 * HZ);
 	} else if (host->caps & MMC_CAP_SD_HIGHSPEED) {
 		max_retries = 2;
 		decay_window = 30 * HZ;

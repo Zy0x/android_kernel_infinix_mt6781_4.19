@@ -20,6 +20,7 @@
  */
 
 #include <mali_kbase.h>
+#include <mali_kbase_native_mgm.h>
 #include <linux/mm.h>
 #include <linux/compaction.h>
 #include <linux/jiffies.h>
@@ -860,6 +861,45 @@ int kbase_mem_pool_alloc_pages(struct kbase_mem_pool *pool, size_t nr_small_page
 
 		i += (size_t)err;
 	} else {
+		/*
+		 * Virtues R1.245: cross-group 2MB pool borrowing for native MGM.
+		 * Vulkan (group 0) and GLES (group 6) share physical order-9 pages
+		 * safely because kbase_native_mgm_dev ignores group_id on alloc/free
+		 * and large pages carry no per-group metadata.
+		 */
+		if (i != nr_small_pages && !pool->next_pool && pool->order &&
+		    pool->kbdev->mgm_dev == &kbase_native_mgm_dev) {
+			unsigned int peer_gid;
+
+			for (peer_gid = 0;
+			     peer_gid < MEMORY_GROUP_MANAGER_NR_GROUPS && i != nr_small_pages;
+			     peer_gid++) {
+				struct kbase_mem_pool *peer;
+				size_t rem_internal, steal;
+
+				if (peer_gid == pool->group_id)
+					continue;
+				peer = &pool->kbdev->mem_pools.large[peer_gid];
+				kbase_mem_pool_lock(peer);
+				rem_internal = (nr_small_pages - i) >> pool->order;
+				steal = min(rem_internal, kbase_mem_pool_size(peer));
+				while (steal--) {
+					uint j;
+
+					p = kbase_mem_pool_remove_locked(peer,
+						ALLOCATE_IN_PROGRESS);
+					pages[i++] = as_tagged_tag(page_to_phys(p),
+						HUGE_HEAD | HUGE_PAGE);
+					for (j = 1; j < (1u << pool->order); j++) {
+						pages[i++] = as_tagged_tag(
+							page_to_phys(p) + PAGE_SIZE * j,
+							HUGE_PAGE);
+					}
+				}
+				kbase_mem_pool_unlock(peer);
+			}
+		}
+
 		/* Get any remaining pages from kernel */
 		while (i != nr_small_pages) {
 			if (unlikely(!can_alloc_page(pool, page_owner)))

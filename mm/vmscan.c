@@ -2856,20 +2856,34 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 	 * lruvec even if it has plenty of old anonymous pages unless the
 	 * system is under heavy pressure.
 	 */
-	if (!inactive_list_is_low(lruvec, true, sc, false) &&
-	    lruvec_lru_size(lruvec, LRU_INACTIVE_FILE, sc->reclaim_idx) >> sc->priority) {
-		scan_balance = SCAN_FILE;
-		goto out;
+	{
+		/*
+		 * Virtues R1.245: Classic LRU Game-Aware File Cache Shield.
+		 * While a foreground game (sysctl_sol_game_pid > 0) is active and
+		 * >25% ZRAM swap headroom exists, avoid blind SCAN_FILE-only
+		 * dumping of MicroSD game assets; bias reclaim toward cold BG anon.
+		 */
+		bool sol_game_active = READ_ONCE(sysctl_sol_game_pid) > 0 &&
+			swappiness > 0 &&
+			mem_cgroup_get_nr_swap_pages(memcg) > (total_swap_pages >> 2);
+
+		if ((!sol_game_active || sc->priority <= 2 ||
+		     !(lruvec_lru_size(lruvec, LRU_INACTIVE_ANON, sc->reclaim_idx) >> sc->priority)) &&
+		    !inactive_list_is_low(lruvec, true, sc, false) &&
+		    lruvec_lru_size(lruvec, LRU_INACTIVE_FILE, sc->reclaim_idx) >> sc->priority) {
+			scan_balance = SCAN_FILE;
+			goto out;
+		}
+
+		scan_balance = SCAN_FRACT;
+
+		/*
+		 * With swappiness at 100, anonymous and file have the same priority.
+		 * This scanning priority is essentially the inverse of IO cost.
+		 */
+		anon_prio = sol_game_active ? max_t(int, swappiness, 95) : swappiness;
+		file_prio = 200 - anon_prio;
 	}
-
-	scan_balance = SCAN_FRACT;
-
-	/*
-	 * With swappiness at 100, anonymous and file have the same priority.
-	 * This scanning priority is essentially the inverse of IO cost.
-	 */
-	anon_prio = swappiness;
-	file_prio = 200 - anon_prio;
 
 	/*
 	 * OK, so we have swap space and a fair amount of page cache

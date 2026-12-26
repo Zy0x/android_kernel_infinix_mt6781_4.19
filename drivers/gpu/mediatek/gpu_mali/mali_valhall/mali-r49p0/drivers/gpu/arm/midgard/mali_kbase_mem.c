@@ -276,7 +276,7 @@ int kbase_mem_init(struct kbase_device *kbdev)
 		err = kbase_mem_pool_group_init(&kbdev->mem_pools, kbdev, &mem_pool_defaults, NULL);
 #if IS_ENABLED(CONFIG_LARGE_PAGE_SUPPORT) || IS_ENABLED(CONFIG_MALI_2MB_ALLOC)
 		if (!err && kbase_large_page_alloc_enabled()) {
-			size_t prewarm = min_t(size_t, 24,
+			size_t prewarm = min_t(size_t, 32,
 				kbase_mem_pool_max_size(&kbdev->mem_pools.large[0]));
 			if (prewarm)
 				(void)kbase_mem_pool_grow(&kbdev->mem_pools.large[0], prewarm, NULL);
