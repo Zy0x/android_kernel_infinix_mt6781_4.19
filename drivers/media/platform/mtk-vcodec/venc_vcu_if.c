@@ -501,6 +501,15 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 	}
 
 	if (vcu_enc_send_msg(vcu, &out, sizeof(out))) {
+		/* Stock MT6781 vpud (HEVC/HEIF) rejects optional dynamic hint IDs
+		 * (e.g. NONREFP/DETECTED_FRAMERATE/RFS_ON/OPRATE/COLOR_DESC/NONREFPFREQ)
+		 * after VENC_SET_PARAM_ENC. Never abort the encode session for them.
+		 */
+		if (id >= VENC_SET_PARAM_SCENARIO) {
+			mtk_vcodec_debug(vcu,
+				"ignore optional AP_IPIMSG_ENC_SET_PARAM %d fail (vpud)", id);
+			return 0;
+		}
 		mtk_vcodec_err(vcu,
 			"AP_IPIMSG_ENC_SET_PARAM %d fail", id);
 		return -EINVAL;
