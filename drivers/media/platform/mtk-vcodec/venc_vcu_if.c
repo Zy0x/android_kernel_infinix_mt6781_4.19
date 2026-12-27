@@ -442,6 +442,10 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 		out.data[0] = enc_param->scenario;
 		break;
 	case VENC_SET_PARAM_NONREFP:
+		if (!enc_param->nonrefp) {
+			mtk_vcodec_debug(vcu, "skip vpud set_param NONREFP=0 (unsupported by HEVC)");
+			return 0;
+		}
 		out.data_item = 1;
 		out.data[0] = enc_param->nonrefp;
 		break;

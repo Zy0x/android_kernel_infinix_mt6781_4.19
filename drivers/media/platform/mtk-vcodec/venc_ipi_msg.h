@@ -493,9 +493,7 @@ struct ring_input_list {
 struct venc_vsi {
 	struct venc_vcu_config config;
 #if !IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCODEC_LEGACY)
-#if !IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCODEC_LEGACY)
 	__u32  sizeimage[VIDEO_MAX_PLANES];
-#endif
 #endif
 	struct ring_input_list list_free;
 	struct venc_info       venc;
