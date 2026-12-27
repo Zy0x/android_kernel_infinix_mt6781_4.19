@@ -3071,7 +3071,7 @@ static int __dv2_algo_cc_cv_with_ta_cv(struct dv2_algo_info *info)
 		vbus = 0;
 	if (vbat > 0) {
 		bool cv_taper = g_lynx_hyper_charge &&
-			(battery_get_uisoc() >= 92 || data->ita_measure < 1450U);
+			(battery_get_uisoc() >= 86 || data->ita_measure < 1800U);
 		vbus_errhi_hold = ((u32)vbat * (cv_taper ? 2095U : 2130U)) / 1000U;
 		vbus_errhi_back = ((u32)vbat * (cv_taper ? 2105U : 2137U)) / 1000U;
 		if (g_lynx_hyper_charge) {
@@ -3206,7 +3206,7 @@ cc_cv:
 		u32 eff_ita = (vbat >= 4380) ?
 			(data->ita_measure + 300U) :
 			max_t(u32, data->ita_measure, idvchg_lmt);
-		bool cv_taper_cap = (battery_get_uisoc() >= 92 || data->ita_measure < 1450U);
+		bool cv_taper_cap = (battery_get_uisoc() >= 86 || data->ita_measure < 1800U);
 		u32 vbus_pct_cap = (vbat > 0) ?
 			(((u32)vbat * (cv_taper_cap ? 120U : 135U)) / 1000U) : 580U;
 		u32 vbus_headroom = min_t(u32, 240U + div1000(eff_ita * 180U), vbus_pct_cap);
