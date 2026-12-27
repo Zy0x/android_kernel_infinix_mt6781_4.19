@@ -625,11 +625,17 @@ void mtk_vdec_dvfs_begin(struct mtk_vcodec_ctx *ctx)
 					&vdec_freq_steps[0],
 					vdec_freq_step_size);
 
+		mutex_lock(&vdec_pm_lock);
+		if (vdec_4k_hold && vdec_freq_step_size > 0 &&
+		    target_freq_64 < vdec_freq_steps[0]) {
+			cancel_delayed_work(&vdec_idle_work);
+			target_freq_64 = vdec_freq_steps[0];
+		}
 		vdec_freq = target_freq_64;
 		if (vdec_cur_job != 0)
 			vdec_cur_job->mhz = (int)target_freq_64;
-
 		mtk_pm_qos_update_request(&vdec_qos_req_f, target_freq_64);
+		mutex_unlock(&vdec_pm_lock);
 	} else if (vdec_cur_job != 0) {
 		vdec_cur_job->start = get_time_us();
 		target_freq = est_freq(vdec_cur_job->handle, &vdec_jobs,
@@ -643,17 +649,34 @@ void mtk_vdec_dvfs_begin(struct mtk_vcodec_ctx *ctx)
 			target_freq = (target_freq * 110) / 100;
 		target_freq_64 = match_freq(target_freq, &vdec_freq_steps[0],
 					vdec_freq_step_size);
-		if (target_freq > 0) {
+		mutex_lock(&vdec_pm_lock);
+		if (vdec_4k_hold && vdec_freq_step_size > 0) {
+			cancel_delayed_work(&vdec_idle_work);
+			if (target_freq_64 < vdec_freq_steps[0])
+				target_freq_64 = vdec_freq_steps[0];
+			vdec_freq = target_freq_64;
+			vdec_cur_job->mhz = (int)target_freq_64;
+			mtk_pm_qos_update_request(&vdec_qos_req_f, target_freq_64);
+		} else if (target_freq > 0) {
 			vdec_freq = target_freq;
 			if (vdec_freq > target_freq_64)
 				vdec_freq = target_freq_64;
 			vdec_cur_job->mhz = (int)target_freq_64;
 			mtk_pm_qos_update_request(&vdec_qos_req_f, target_freq_64);
 		}
+		mutex_unlock(&vdec_pm_lock);
 	} else {
 		target_freq_64 = match_freq(DEFAULT_MHZ, &vdec_freq_steps[0],
 						vdec_freq_step_size);
+		mutex_lock(&vdec_pm_lock);
+		if (vdec_4k_hold && vdec_freq_step_size > 0) {
+			cancel_delayed_work(&vdec_idle_work);
+			if (target_freq_64 < vdec_freq_steps[0])
+				target_freq_64 = vdec_freq_steps[0];
+			vdec_freq = target_freq_64;
+		}
 		mtk_pm_qos_update_request(&vdec_qos_req_f, target_freq_64);
+		mutex_unlock(&vdec_pm_lock);
 	}
 	mutex_unlock(&ctx->dev->dec_dvfs_mutex);
 #endif
@@ -713,6 +736,15 @@ void mtk_vdec_emi_bw_begin(struct mtk_vcodec_ctx *ctx)
 		u64 bw_h = clamp_t(u64, ctx->q_data[MTK_Q_DATA_DST].coded_height,
 				   1088ULL, 2304ULL);
 		u64 emi_freq = (vdec_freq > 0) ? vdec_freq : STD_VDEC_FREQ;
+#if DEC_DVFS
+		/* Preserve 4K EMI BW floor while a concurrent 4K stream is held. */
+		if (vdec_4k_hold) {
+			bw_w = max_t(u64, bw_w, 3840ULL);
+			bw_h = max_t(u64, bw_h, 2176ULL);
+			if (vdec_freq_step_size > 0 && emi_freq < vdec_freq_steps[0])
+				emi_freq = vdec_freq_steps[0];
+		}
+#endif
 
 		emi_bw = 8LL * bw_w * bw_h * 2 * 10 * 3 * emi_freq / 2;
 		emi_bw_input = 8LL * 3 * emi_freq / STD_VDEC_FREQ / 2;
