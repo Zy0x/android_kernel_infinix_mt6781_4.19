@@ -537,8 +537,12 @@ static int venc_set_param(unsigned long handle,
 			break;
 
 		for (i = 0; i < MTK_VCODEC_MAX_PLANES; i++) {
+#if !IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCODEC_LEGACY)
 			enc_prm->sizeimage[i] =
 				inst->vsi->sizeimage[i];
+#else
+			enc_prm->sizeimage[i] = 0;
+#endif
 			mtk_vcodec_debug(inst, "sizeimage[%d] size=0x%x", i,
 							 enc_prm->sizeimage[i]);
 		}
