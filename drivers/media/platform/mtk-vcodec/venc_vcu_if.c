@@ -465,60 +465,27 @@ int vcu_enc_set_param(struct venc_vcu_inst *vcu,
 		out.data_item = 1;
 		out.data[0] = enc_param->operationrate;
 		break;
+	case VENC_SET_PARAM_TS_MODE:
 	case VENC_SET_PARAM_BITRATE_MODE:
-		out.data_item = 1;
-		out.data[0] = enc_param->bitratemode;
-		break;
 	case VENC_SET_PARAM_ROI_ON:
-		out.data_item = 1;
-		out.data[0] = enc_param->roion;
-		break;
 	case VENC_SET_PARAM_HEIF_GRID_SIZE:
-		out.data_item = 1;
-		out.data[0] = enc_param->heif_grid_size;
-		break;
+	case VENC_SET_PARAM_TSVC:
+	case VENC_SET_PARAM_ADJUST_MAX_QP:
+	case VENC_SET_PARAM_ADJUST_MIN_QP:
+	case VENC_SET_PARAM_ADJUST_I_P_QP_DELTA:
+	case VENC_SET_PARAM_ADJUST_FRAME_LEVEL_QP:
+	case VENC_SET_PARAM_MAX_REFP_NUM:
+	case VENC_SET_PARAM_REFP_DISTANCE:
+	case VENC_SET_PARAM_REFP_FRMNUM:
+	case VENC_SET_PARAM_ENABLE_DUMMY_NAL:
+		mtk_vcodec_debug(vcu, "skip unsupported vpud set_param id %d (via vsi)", id);
+		return 0;
 	case VENC_SET_PARAM_COLOR_DESC:
 		out.data_item = 0; // passed via vsi
 		break;
 	case VENC_SET_PARAM_SEC_MODE:
 		out.data_item = 1;
 		out.data[0] = enc_param->svp_mode;
-		break;
-	case VENC_SET_PARAM_TSVC:
-		out.data_item = 1;
-		out.data[0] = enc_param->tsvc;
-		break;
-	case VENC_SET_PARAM_ADJUST_MAX_QP:
-		out.data_item = 1;
-		out.data[0] = enc_param->max_qp;
-		break;
-	case VENC_SET_PARAM_ADJUST_MIN_QP:
-		out.data_item = 1;
-		out.data[0] = enc_param->min_qp;
-		break;
-	case VENC_SET_PARAM_ADJUST_I_P_QP_DELTA:
-		out.data_item = 1;
-		out.data[0] = enc_param->i_p_qp_delta;
-		break;
-	case VENC_SET_PARAM_ADJUST_FRAME_LEVEL_QP:
-		out.data_item = 1;
-		out.data[0] = enc_param->frame_level_qp;
-		break;
-	case VENC_SET_PARAM_MAX_REFP_NUM:
-		out.data_item = 1;
-		out.data[0] = enc_param->maxrefpnum;
-		break;
-	case VENC_SET_PARAM_REFP_DISTANCE:
-		out.data_item = 1;
-		out.data[0] = enc_param->refpdistance;
-		break;
-	case VENC_SET_PARAM_REFP_FRMNUM:
-		out.data_item = 1;
-		out.data[0] = enc_param->refpfrmnum;
-		break;
-	case VENC_SET_PARAM_ENABLE_DUMMY_NAL:
-		out.data_item = 1;
-		out.data[0] = enc_param->dummynal;
 		break;
 	default:
 		mtk_vcodec_err(vcu, "id %d not supported", id);
