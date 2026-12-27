@@ -10,6 +10,9 @@
 #include <linux/pm_runtime.h>
 #include <soc/mediatek/smi.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
+#include <linux/mutex.h>
+#include <linux/atomic.h>
 #include "smi_public.h"
 #include "mtk_vcodec_dec_pm.h"
 #include "mtk_vcodec_util.h"
@@ -35,6 +38,30 @@ static u32 vdec_freq_step_size;
 static u64 vdec_freq_steps[MAX_FREQ_STEP];
 static struct codec_history *vdec_hists;
 static struct codec_job *vdec_jobs;
+static DEFINE_MUTEX(vdec_pm_lock);
+static bool vdec_4k_hold;
+static bool vdec_dvfs_ready;
+static atomic_t vdec_active_jobs = ATOMIC_INIT(0);
+static void mtk_vdec_emi_bw_end(void);
+static void mtk_vdec_idle_work_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(vdec_idle_work, mtk_vdec_idle_work_fn);
+
+static void mtk_vdec_idle_work_fn(struct work_struct *work)
+{
+	int freq_idx;
+
+	mutex_lock(&vdec_pm_lock);
+	if (vdec_dvfs_ready && atomic_read(&vdec_active_jobs) == 0 &&
+	    vdec_4k_hold) {
+		vdec_4k_hold = false;
+		freq_idx = (vdec_freq_step_size == 0) ? 0 :
+				(vdec_freq_step_size - 1);
+		mtk_pm_qos_update_request(&vdec_qos_req_f,
+					vdec_freq_steps[freq_idx]);
+		mtk_vdec_emi_bw_end();
+	}
+	mutex_unlock(&vdec_pm_lock);
+}
 #endif
 
 #if DEC_EMI_BW
@@ -498,6 +525,10 @@ void mtk_prepare_vdec_dvfs(void)
 					&vdec_freq_step_size);
 	if (ret < 0)
 		pr_debug("Failed to get vdec freq steps (%d)\n", ret);
+	mutex_lock(&vdec_pm_lock);
+	vdec_dvfs_ready = true;
+	vdec_4k_hold = false;
+	mutex_unlock(&vdec_pm_lock);
 #endif
 }
 
@@ -506,6 +537,11 @@ void mtk_unprepare_vdec_dvfs(void)
 #if DEC_DVFS
 	int freq_idx = 0;
 
+	mutex_lock(&vdec_pm_lock);
+	vdec_dvfs_ready = false;
+	vdec_4k_hold = false;
+	mutex_unlock(&vdec_pm_lock);
+	cancel_delayed_work_sync(&vdec_idle_work);
 	freq_idx = (vdec_freq_step_size == 0) ? 0 : (vdec_freq_step_size - 1);
 	mtk_pm_qos_update_request(&vdec_qos_req_f, vdec_freq_steps[freq_idx]);
 	mtk_pm_qos_remove_request(&vdec_qos_req_f);
@@ -557,7 +593,22 @@ void mtk_vdec_dvfs_begin(struct mtk_vcodec_ctx *ctx)
 	mutex_lock(&ctx->dev->dec_dvfs_mutex);
 	vdec_cur_job = move_job_to_head(&ctx->id, &vdec_jobs);
 
-	if (ctx->dec_params.operating_rate > 0 &&
+	/* Lock peak 546 MHz immediately for >1080p streams (4K30/60/120). */
+	if ((ctx->q_data[MTK_Q_DATA_DST].coded_width > 1920 ||
+	     ctx->q_data[MTK_Q_DATA_DST].coded_height > 1088) &&
+	    vdec_freq_step_size > 0) {
+		cancel_delayed_work(&vdec_idle_work);
+		mutex_lock(&vdec_pm_lock);
+		vdec_4k_hold = true;
+		target_freq_64 = vdec_freq_steps[0];
+		vdec_freq = target_freq_64;
+		if (vdec_cur_job != 0) {
+			vdec_cur_job->start = get_time_us();
+			vdec_cur_job->mhz = (int)target_freq_64;
+		}
+		mtk_pm_qos_update_request(&vdec_qos_req_f, target_freq_64);
+		mutex_unlock(&vdec_pm_lock);
+	} else if (ctx->dec_params.operating_rate > 0 &&
 		(ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc ==
 		V4L2_PIX_FMT_H264 ||
 		ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc ==
@@ -627,8 +678,19 @@ void mtk_vdec_dvfs_end(struct mtk_vcodec_ctx *ctx)
 		pr_debug("no vdec job, probably error handling path\n");
 	}
 
-	freq_idx = (vdec_freq_step_size == 0) ? 0 : (vdec_freq_step_size - 1);
-	mtk_pm_qos_update_request(&vdec_qos_req_f, vdec_freq_steps[freq_idx]);
+	if (vdec_jobs == NULL) {
+		mutex_lock(&vdec_pm_lock);
+		if (vdec_4k_hold && vdec_dvfs_ready) {
+			mod_delayed_work(system_wq, &vdec_idle_work,
+					  msecs_to_jiffies(100));
+		} else if (atomic_read(&vdec_active_jobs) == 0) {
+			freq_idx = (vdec_freq_step_size == 0) ? 0 :
+					(vdec_freq_step_size - 1);
+			mtk_pm_qos_update_request(&vdec_qos_req_f,
+						vdec_freq_steps[freq_idx]);
+		}
+		mutex_unlock(&vdec_pm_lock);
+	}
 	mutex_unlock(&ctx->dev->dec_dvfs_mutex);
 #endif
 }
@@ -645,10 +707,18 @@ void mtk_vdec_emi_bw_begin(struct mtk_vcodec_ctx *ctx)
 	if (vdec_freq_step_size > 1)
 		b_freq_idx = vdec_freq_step_size - 1;
 
-	emi_bw = 8LL * 1920 * 1080 * 2 * 10 * 3 * vdec_freq / 2;
-	emi_bw_input = 8LL * 3 * vdec_freq / STD_VDEC_FREQ / 2;
-	emi_bw_output = 1920LL * 1088 * 9 * 20 * 10 * vdec_freq /
-			4 / 3 / STD_VDEC_FREQ / 1024 / 1024;
+	{
+		u64 bw_w = clamp_t(u64, ctx->q_data[MTK_Q_DATA_DST].coded_width,
+				   1920ULL, 4096ULL);
+		u64 bw_h = clamp_t(u64, ctx->q_data[MTK_Q_DATA_DST].coded_height,
+				   1088ULL, 2304ULL);
+		u64 emi_freq = (vdec_freq > 0) ? vdec_freq : STD_VDEC_FREQ;
+
+		emi_bw = 8LL * bw_w * bw_h * 2 * 10 * 3 * emi_freq / 2;
+		emi_bw_input = 8LL * 3 * emi_freq / STD_VDEC_FREQ / 2;
+		emi_bw_output = bw_w * bw_h * 9 * 20 * 10 * emi_freq /
+				4 / 3 / STD_VDEC_FREQ / 1024 / 1024;
+	}
 
 	switch (ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc) {
 	case V4L2_PIX_FMT_H264:
@@ -714,6 +784,7 @@ static void mtk_vdec_emi_bw_end(void)
 void mtk_vdec_pmqos_prelock(struct mtk_vcodec_ctx *ctx, int hw_id)
 {
 #if DEC_DVFS
+	atomic_inc(&vdec_active_jobs);
 	mutex_lock(&ctx->dev->dec_dvfs_mutex);
 	add_job(&ctx->id, &vdec_jobs);
 	mutex_unlock(&ctx->dev->dec_dvfs_mutex);
@@ -723,13 +794,29 @@ void mtk_vdec_pmqos_prelock(struct mtk_vcodec_ctx *ctx, int hw_id)
 void mtk_vdec_pmqos_begin_frame(struct mtk_vcodec_ctx *ctx, int hw_id)
 {
 	mtk_vdec_dvfs_begin(ctx);
+#if DEC_DVFS
+	mutex_lock(&vdec_pm_lock);
 	mtk_vdec_emi_bw_begin(ctx);
+	mutex_unlock(&vdec_pm_lock);
+#else
+	mtk_vdec_emi_bw_begin(ctx);
+#endif
 }
 
 void mtk_vdec_pmqos_end_frame(struct mtk_vcodec_ctx *ctx, int hw_id)
 {
+#if DEC_DVFS
+	if (atomic_dec_return(&vdec_active_jobs) < 0)
+		atomic_set(&vdec_active_jobs, 0);
+	mtk_vdec_dvfs_end(ctx);
+	mutex_lock(&vdec_pm_lock);
+	if (atomic_read(&vdec_active_jobs) == 0 && !vdec_4k_hold)
+		mtk_vdec_emi_bw_end();
+	mutex_unlock(&vdec_pm_lock);
+#else
 	mtk_vdec_dvfs_end(ctx);
 	mtk_vdec_emi_bw_end();
+#endif
 }
 
 
