@@ -2236,6 +2236,26 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 	if (ctx->dec_param_change & MTK_DEC_PARAM_DECODE_MODE)
 		vdec_if_set_param(ctx, SET_PARAM_DECODE_MODE, &ctx->dec_params.decode_mode);
 
+	/* Skip Matroska/WebM VP9 CodecPrivate (e.g. 9B csd-0) before first frame
+	 * header: stock MTK VP9 vdec marks it unsupported and kills the instance.
+	 * VP9 uncompressed header always begins with frame_marker=0b10 (0x80 mask).
+	 */
+	if (ctx->q_data[MTK_Q_DATA_SRC].fmt &&
+	    ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc == V4L2_PIX_FMT_VP9 &&
+	    src_mem->size > 0 && src_mem->size <= 16 &&
+	    (!src_mem->va || (((const u8 *)src_mem->va)[0] & 0xc0) != 0x80)) {
+		vb2_v4l2 = to_vb2_v4l2_buffer(vb);
+		vb2_v4l2->flags |= V4L2_BUF_FLAG_OUTPUT_NOT_GENERATED;
+		src_buf = v4l2_m2m_src_buf_remove(ctx->m2m_ctx);
+		if (src_buf)
+			v4l2_m2m_buf_done(to_vb2_v4l2_buffer(src_buf),
+					  VB2_BUF_STATE_DONE);
+		mtk_v4l2_debug(1, "[%d] skip VP9 csd/metadata size=%zu in INIT",
+				ctx->id, src_mem->size);
+		mtk_vdec_queue_noseqheader_event(ctx);
+		return;
+	}
+
 	ret = vdec_if_decode(ctx, src_mem, NULL, &src_chg);
 	mtk_vdec_set_param(ctx);
 
@@ -2244,9 +2264,15 @@ static void vb2ops_vdec_buf_queue(struct vb2_buffer *vb)
 	 */
 	res_chg = ((src_chg & VDEC_RES_CHANGE) != 0U) ? true : false;
 	mtk_vcodec_unsupport = ((src_chg & VDEC_HW_NOT_SUPPORT) != 0) ?
-						   true : false;
+			       true : false;
 	need_seq_header = ((src_chg & VDEC_NEED_SEQ_HEADER) != 0U) ?
-					  true : false;
+			  true : false;
+	if (ctx->q_data[MTK_Q_DATA_SRC].fmt &&
+	    ctx->q_data[MTK_Q_DATA_SRC].fmt->fourcc == V4L2_PIX_FMT_VP9 &&
+	    src_mem->size <= 16 && mtk_vcodec_unsupport) {
+		mtk_vcodec_unsupport = false;
+		need_seq_header = true;
+	}
 	if (ret || !res_chg || mtk_vcodec_unsupport
 		|| need_seq_header) {
 		/*

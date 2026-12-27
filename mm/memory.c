@@ -5022,7 +5022,13 @@ vm_fault_t handle_speculative_fault(struct mm_struct *mm,
 		inc_mm_counter_fast(mm, MM_ANONPAGES);
 		page_add_new_anon_rmap(page, vma, addr, false);
 		mem_cgroup_commit_charge(page, memcg, false, false);
-		lru_cache_add_active_or_unevictable(page, vma);
+		if (likely((vma_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED))
+			SetPageActive(page);
+		else if (!TestSetPageMlocked(page)) {
+			__mod_zone_page_state(page_zone(page), NR_MLOCK, 1);
+			count_vm_event(UNEVICTABLE_PGMLOCKED);
+		}
+		lru_cache_add(page);
 		set_pte_at(mm, addr, ptep, entry);
 		update_mmu_cache(vma, addr, ptep);
 		pte_unmap_unlock(ptep, ptl);
