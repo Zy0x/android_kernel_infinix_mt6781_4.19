@@ -201,6 +201,7 @@ struct nvt_ts_data {
 	struct delayed_work fw_alive_work;
 	struct workqueue_struct *fw_alive_wq;
 	unsigned long last_irq_jiffies;
+	unsigned long last_host_cmd_jiffies;
 	uint8_t fw_alive_fail_cnt;
 	uint8_t fw_alive_last_status;
 	bool has_active_touch;

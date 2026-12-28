@@ -9,6 +9,7 @@
 #include <linux/freezer.h>
 #include <linux/kthread.h>
 #include <linux/mm.h>
+#include <linux/ratelimit.h>
 #include <linux/rtmutex.h>
 #include <linux/sched.h>
 #include <uapi/linux/sched/types.h>
@@ -177,7 +178,7 @@ void ion_heap_freelist_add(struct ion_heap *heap, struct ion_buffer *buffer)
 {
 	long nice;
 	size_t free_list_size = 0;
-	size_t unit = 200 * 1024 * 1024; //200M
+	size_t unit = 64 * 1024 * 1024; //64M (R1.264: tuned for 6GB RAM)
 
 	spin_lock(&heap->free_lock);
 	list_add(&buffer->list, &heap->free_list);
@@ -186,12 +187,9 @@ void ion_heap_freelist_add(struct ion_heap *heap, struct ion_buffer *buffer)
 	free_list_size = heap->free_list_size;
 	switch (free_list_size / unit) {
 	case 0:
-	case 1:
-	case 2:
 		nice = 0;
 		break;
-	case 3:
-	case 4:
+	case 1:
 		nice = -5;
 		break;
 	default:
@@ -200,7 +198,7 @@ void ion_heap_freelist_add(struct ion_heap *heap, struct ion_buffer *buffer)
 	}
 	spin_unlock(&heap->free_lock);
 
-	if (free_list_size > unit) {
+	if (free_list_size > 256 * 1024 * 1024 && printk_ratelimit()) {
 		ion_info("[ion_dbg] warning: free_list_size=%zu, heap_id:%u, nice:%ld\n",
 			 heap->free_list_size, heap->id, nice);
 	}

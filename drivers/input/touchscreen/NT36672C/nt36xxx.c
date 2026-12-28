@@ -390,6 +390,22 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 		return 0;
 	}
 
+	/* R1.264: Wait briefly for active finger swipe-up to finish before host cmd */
+	{
+		int wait_cnt;
+
+		for (wait_cnt = 0; wait_cnt < 20; wait_cnt++) {
+			unsigned long last_irq = READ_ONCE(ts->last_irq_jiffies);
+
+			if (!bTouchIsAwake)
+				break;
+			if (!READ_ONCE(ts->has_active_touch) &&
+			    time_after_eq(jiffies, last_irq + msecs_to_jiffies(25)))
+				break;
+			msleep(10);
+		}
+	}
+
 	mutex_lock(&ts->lock);
 
 	ts->last_cmd = cmd;
@@ -461,6 +477,9 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 		}
 	}
 
+	/* R1.264: Restore EVENT_BUF_ADDR page & stamp grace window for touch IRQ */
+	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+	WRITE_ONCE(ts->last_host_cmd_jiffies, jiffies);
 	ts->last_cmd_ack = ack;
 	ts->last_cmd_ret = ret;
 	mutex_unlock(&ts->lock);
@@ -1765,7 +1784,13 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #if POINT_DATA_CHECKSUM
 	if (POINT_DATA_LEN >= POINT_DATA_CHECKSUM_LEN) {
-		ret = nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
+		unsigned long cmd_jiff = READ_ONCE(ts->last_host_cmd_jiffies);
+		bool cmd_grace = cmd_jiff &&
+			time_before(jiffies, cmd_jiff + msecs_to_jiffies(50));
+
+		ret = cmd_grace ?
+		      (nvt_point_checksum_ok(point_data, POINT_DATA_CHECKSUM_LEN) ? 0 : -1) :
+		      nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
 		if (ret) {
 			/*
 			 * R1.261: Retry once immediately on transient SPI checksum glitch
@@ -1777,14 +1802,16 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
 			if (ret < 0) {
 				ts->spi_err_cnt++;
-				ts->csum_err_cnt++;
+				if (!cmd_grace)
+					ts->csum_err_cnt++;
 				goto XFER_ERROR;
 			}
 #if NVT_TOUCH_WDT_RECOVERY
 			if (nvt_wdt_fw_recovery(point_data)) {
 				NVT_ERR("Recover for fw reset (retry), %02X\n", point_data[1]);
 				nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME);
-				ts->csum_err_cnt++;
+				if (!cmd_grace)
+					ts->csum_err_cnt++;
 				goto XFER_ERROR;
 			}
 #endif
@@ -1792,12 +1819,16 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #if NVT_TOUCH_ESD_PROTECT
 				nvt_esd_check_enable(true);
 #endif
-				ts->csum_err_cnt++;
+				if (!cmd_grace)
+					ts->csum_err_cnt++;
 				goto XFER_ERROR;
 			}
-			ret = nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
+			ret = cmd_grace ?
+			      (nvt_point_checksum_ok(point_data, POINT_DATA_CHECKSUM_LEN) ? 0 : -1) :
+			      nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
 			if (ret) {
-				ts->csum_err_cnt++;
+				if (!cmd_grace)
+					ts->csum_err_cnt++;
 				goto XFER_ERROR;
 			}
 		}
@@ -2104,6 +2135,7 @@ static void nvt_release_all_touches_locked(void)
 	ts->last_xy_valid = false;
 	ts->last_frame_kt = 0;
 	ts->has_active_touch = false;
+	WRITE_ONCE(ts->last_irq_jiffies, jiffies);
 }
 
 static void nvt_fw_alive_work_func(struct work_struct *work)

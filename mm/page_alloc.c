@@ -3739,6 +3739,17 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 	if (!order)
 		return NULL;
 
+	/* Virtues R1.264: Mid-game opportunistic costly high-order allocs (__GFP_NORETRY,
+	 * e.g. Mali 2MB or ION high-order with instant order-0 fallback) must never stall
+	 * threads in synchronous direct compaction.
+	 */
+	if (READ_ONCE(sysctl_sol_game_pid) > 0 &&
+	    order > PAGE_ALLOC_COSTLY_ORDER &&
+	    (gfp_mask & __GFP_NORETRY)) {
+		*compact_result = COMPACT_SKIPPED;
+		return NULL;
+	}
+
 	/* Wake background kcompactd and keep high-priority render/game tasks
 	 * (nice <= -10) off blocking sync compaction to prevent 500-1100ms hitches.
 	 */
