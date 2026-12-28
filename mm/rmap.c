@@ -50,6 +50,7 @@
 #include <linux/sched/mm.h>
 #include <linux/sched/task.h>
 #include <linux/sched/sysctl.h>
+#include <linux/sched/signal.h>
 #include <linux/pagemap.h>
 #include <linux/swap.h>
 #include <linux/swapops.h>
@@ -749,7 +750,8 @@ struct page_referenced_arg {
 	int referenced;
 	unsigned long vm_flags;
 	struct mem_cgroup *memcg;
-	bool protect_game_anon;
+	int protect_game_anon;
+	bool game_hit;
 };
 /*
  * arg: page_referenced_arg will be passed
@@ -805,21 +807,37 @@ static bool page_referenced_one(struct page *page, struct vm_area_struct *vma,
 	int referenced = 0;
 
 #ifdef CONFIG_MEMCG
-	if (pra->protect_game_anon && PageAnon(page) && vma->vm_mm) {
+	/*
+	 * Virtues R1.263: 2-tier foreground game anon shield:
+	 *  tier >= 1: protect explicit sysctl_sol_game_pid even at priority==1
+	 *  tier >= 2: also protect heavy foreground apps (oom_score_adj==0,
+	 *             anon RSS >= 128MB) even without Lynx or across PID gaps.
+	 */
+	if (pra->protect_game_anon > 0 && PageAnon(page) && vma->vm_mm) {
 		int gpid = READ_ONCE(sysctl_sol_game_pid);
+		bool shield = false;
+		struct task_struct *owner;
 
-		if (unlikely(gpid > 0)) {
-			struct task_struct *owner;
+		rcu_read_lock();
+		owner = rcu_dereference(vma->vm_mm->owner);
+		if (owner) {
+			if (unlikely(gpid > 0 && owner->tgid == gpid)) {
+				shield = true;
+			} else if (pra->protect_game_anon >= 2) {
+				struct signal_struct *sig = READ_ONCE(owner->signal);
 
-			rcu_read_lock();
-			owner = rcu_dereference(vma->vm_mm->owner);
-			if (owner && owner->tgid == gpid) {
-				rcu_read_unlock();
-				pra->referenced++;
-				pra->vm_flags |= vma->vm_flags;
-				return false;
+				if (sig && READ_ONCE(sig->oom_score_adj) == 0 &&
+				    get_mm_counter(vma->vm_mm, MM_ANONPAGES) >=
+					(128UL << (20 - PAGE_SHIFT)))
+					shield = true;
 			}
-			rcu_read_unlock();
+		}
+		rcu_read_unlock();
+		if (shield) {
+			pra->referenced++;
+			pra->game_hit = true;
+			pra->vm_flags |= vma->vm_flags;
+			return false;
 		}
 	}
 #endif
@@ -902,13 +920,15 @@ static int __page_referenced(struct page *page,
 			     int is_locked,
 			     struct mem_cgroup *memcg,
 			     unsigned long *vm_flags,
-			     bool protect_game_anon)
+			     int protect_game_anon,
+			     bool *game_hit)
 {
 	int we_locked = 0;
 	struct page_referenced_arg pra = {
 		.mapcount = total_mapcount(page),
 		.memcg = memcg,
 		.protect_game_anon = protect_game_anon,
+		.game_hit = false,
 	};
 	struct rmap_walk_control rwc = {
 		.rmap_one = page_referenced_one,
@@ -917,6 +937,8 @@ static int __page_referenced(struct page *page,
 	};
 
 	*vm_flags = 0;
+	if (game_hit)
+		*game_hit = false;
 	if (!page_mapped(page))
 		return 0;
 
@@ -940,6 +962,8 @@ static int __page_referenced(struct page *page,
 
 	rmap_walk(page, &rwc);
 	*vm_flags = pra.vm_flags;
+	if (game_hit)
+		*game_hit = pra.game_hit;
 
 	if (we_locked)
 		unlock_page(page);
@@ -952,17 +976,18 @@ int page_referenced(struct page *page,
 		    struct mem_cgroup *memcg,
 		    unsigned long *vm_flags)
 {
-	return __page_referenced(page, is_locked, memcg, vm_flags, false);
+	return __page_referenced(page, is_locked, memcg, vm_flags, 0, NULL);
 }
 
 int page_referenced_reclaim(struct page *page,
 			    int is_locked,
 			    struct mem_cgroup *memcg,
 			    unsigned long *vm_flags,
-			    bool protect_game_anon)
+			    int protect_game_anon,
+			    bool *game_hit)
 {
 	return __page_referenced(page, is_locked, memcg, vm_flags,
-				 protect_game_anon);
+				 protect_game_anon, game_hit);
 }
 
 static bool page_mkclean_one(struct page *page, struct vm_area_struct *vma,

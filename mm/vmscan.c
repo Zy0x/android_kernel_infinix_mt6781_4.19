@@ -1439,8 +1439,12 @@ static enum page_references page_check_references(struct page *page,
 	int referenced_ptes, referenced_page;
 	unsigned long vm_flags;
 
-	referenced_ptes = page_referenced_reclaim(page, 1, sc->target_mem_cgroup,
-						  &vm_flags, sc->priority > 1);
+	{
+		int game_prot = (sc->priority > 1) ? 2 : (sc->priority > 0 ? 1 : 0);
+
+		referenced_ptes = page_referenced_reclaim(page, 1, sc->target_mem_cgroup,
+							  &vm_flags, game_prot, NULL);
+	}
 	referenced_page = TestClearPageReferenced(page);
 
 	/*
@@ -2611,21 +2615,28 @@ static void shrink_active_list(unsigned long nr_to_scan,
 			}
 		}
 
-		if (page_referenced(page, 0, sc->target_mem_cgroup,
-				    &vm_flags)) {
-			nr_rotated += hpage_nr_pages(page);
-			/*
-			 * Identify referenced, file-backed active pages and
-			 * give them one more trip around the active list. So
-			 * that executable code get better chances to stay in
-			 * memory under moderate memory pressure.  Anon pages
-			 * are not likely to be evicted by use-once streaming
-			 * IO, plus JVM can create lots of anon VM_EXEC pages,
-			 * so we ignore them here.
-			 */
-			if ((vm_flags & VM_EXEC) && page_is_file_cache(page)) {
-				list_add(&page->lru, &l_active);
-				continue;
+		{
+			int game_prot = (!file && sc->priority > 2) ? 2 : 0;
+			bool game_hit = false;
+
+			if (page_referenced_reclaim(page, 0, sc->target_mem_cgroup,
+						    &vm_flags, game_prot, &game_hit)) {
+				nr_rotated += hpage_nr_pages(page);
+				/*
+				 * Identify referenced, file-backed active pages and
+				 * give them one more trip around the active list. So
+				 * that executable code get better chances to stay in
+				 * memory under moderate memory pressure.  Anon pages
+				 * are not likely to be evicted by use-once streaming
+				 * IO, plus JVM can create lots of anon VM_EXEC pages,
+				 * so we ignore them here (except protected foreground
+				 * game anon to stop Active<->Inactive ping-pong).
+				 */
+				if (((vm_flags & VM_EXEC) && page_is_file_cache(page)) ||
+				    (game_hit && !file)) {
+					list_add(&page->lru, &l_active);
+					continue;
+				}
 			}
 		}
 
@@ -2881,7 +2892,11 @@ static void get_scan_count(struct lruvec *lruvec, struct mem_cgroup *memcg,
 		 * With swappiness at 100, anonymous and file have the same priority.
 		 * This scanning priority is essentially the inverse of IO cost.
 		 */
-		anon_prio = sol_game_active ? max_t(int, swappiness, 95) : swappiness;
+		if (sol_game_active)
+			anon_prio = (sc->priority > 4) ? max_t(int, swappiness, 60)
+						       : min_t(int, swappiness, 40);
+		else
+			anon_prio = swappiness;
 		file_prio = 200 - anon_prio;
 	}
 

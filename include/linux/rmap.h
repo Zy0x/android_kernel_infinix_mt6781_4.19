@@ -215,7 +215,7 @@ int page_referenced(struct page *, int is_locked,
 			struct mem_cgroup *memcg, unsigned long *vm_flags);
 int page_referenced_reclaim(struct page *, int is_locked,
 			    struct mem_cgroup *memcg, unsigned long *vm_flags,
-			    bool protect_game_anon);
+			    int protect_game_anon, bool *game_hit);
 
 bool try_to_unmap(struct page *page, enum ttu_flags flags,
 				struct vm_area_struct *vma);
@@ -317,9 +317,11 @@ static inline int page_referenced(struct page *page, int is_locked,
 static inline int page_referenced_reclaim(struct page *page, int is_locked,
 					  struct mem_cgroup *memcg,
 					  unsigned long *vm_flags,
-					  bool protect_game_anon)
+					  int protect_game_anon, bool *game_hit)
 {
 	*vm_flags = 0;
+	if (game_hit)
+		*game_hit = false;
 	return 0;
 }
 
