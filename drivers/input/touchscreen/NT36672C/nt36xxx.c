@@ -66,6 +66,8 @@ uint8_t esd_retry;
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
 #define NVT_FW_ACTIVE_IRQ_GUARD_MS	2000
 #define NVT_FW_STUCK_FINGER_MS		6000
+#define NVT_FW_STUCK_XFER_MS		800
+#define NVT_FW_STUCK_FALLBACK_MS	5000
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -1765,8 +1767,39 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	if (POINT_DATA_LEN >= POINT_DATA_CHECKSUM_LEN) {
 		ret = nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
 		if (ret) {
-			ts->csum_err_cnt++;
-			goto XFER_ERROR;
+			/*
+			 * R1.261: Retry once immediately on transient SPI checksum glitch
+			 * so a missed finger-UP packet heals in <1ms instead of freezing touch.
+			 */
+			udelay(150);
+			nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+			memset(point_data, 0, sizeof(point_data));
+			ret = CTP_SPI_READ(ts->client, point_data, POINT_DATA_LEN + 1);
+			if (ret < 0) {
+				ts->spi_err_cnt++;
+				ts->csum_err_cnt++;
+				goto XFER_ERROR;
+			}
+#if NVT_TOUCH_WDT_RECOVERY
+			if (nvt_wdt_fw_recovery(point_data)) {
+				NVT_ERR("Recover for fw reset (retry), %02X\n", point_data[1]);
+				nvt_update_firmware(BOOT_UPDATE_FIRMWARE_NAME);
+				ts->csum_err_cnt++;
+				goto XFER_ERROR;
+			}
+#endif
+			if (nvt_fw_recovery(point_data)) {
+#if NVT_TOUCH_ESD_PROTECT
+				nvt_esd_check_enable(true);
+#endif
+				ts->csum_err_cnt++;
+				goto XFER_ERROR;
+			}
+			ret = nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
+			if (ret) {
+				ts->csum_err_cnt++;
+				goto XFER_ERROR;
+			}
 		}
 	}
 #endif				/* POINT_DATA_CHECKSUM */
@@ -1966,7 +1999,7 @@ XFER_ERROR:
 	if (ts->has_active_touch && ts->fw_alive_wq &&
 	    bTouchIsAwake && !READ_ONCE(nvt_display_suspended))
 		mod_delayed_work(ts->fw_alive_wq, &ts->fw_alive_work,
-				 msecs_to_jiffies(NVT_FW_STUCK_CHECK_MS));
+				 msecs_to_jiffies(NVT_FW_STUCK_XFER_MS));
 
 	mutex_unlock(&ts->lock);
 
@@ -2162,6 +2195,7 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 				 */
 				bool ev_valid = false;
 				bool any_down = false;
+				bool fwinfo_echo = false;
 				uint8_t k;
 
 				for (ev_try = 0; ev_try < 3; ev_try++) {
@@ -2189,6 +2223,8 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 							ev_valid = true;
 							break;
 						}
+						if ((uint8_t)(ev[1] + ev[2]) == 0xFF)
+							fwinfo_echo = true;
 					} else if (is_sentinel) {
 						sentinel_hits++;
 					}
@@ -2210,12 +2246,14 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 						stuck_touch = true;
 						stuck_reason = "empty";
 					}
-				} else if (sentinel_hits == 3 && idle_ms >= NVT_FW_STUCK_SENTINEL_MS) {
+				} else if (idle_ms >= NVT_FW_STUCK_CHECK_MS &&
+					   (sentinel_hits >= 1 || fwinfo_echo || (irq_val == 1 && !ev_csum_ok))) {
 					stuck_touch = true;
-					stuck_reason = "sentinel3x";
-				} else if (idle_ms >= NVT_FW_STUCK_FINGER_MS * 2) {
+					stuck_reason = (sentinel_hits >= 1) ? "sentinel_partial" :
+						       fwinfo_echo ? "fwinfo_echo" : "irq_idle_nocsum";
+				} else if (idle_ms >= NVT_FW_STUCK_FALLBACK_MS) {
 					stuck_touch = true;
-					stuck_reason = "fallback12s";
+					stuck_reason = "fallback5s";
 				}
 			}
 		}
