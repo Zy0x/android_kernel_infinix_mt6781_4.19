@@ -877,6 +877,15 @@ static int mtk_spi_probe(struct platform_device *pdev)
 		goto err_put_master;
 	}
 
+	/* R1.262: Keep touch SPI3 kthread RT (SCHED_FIFO) so heavy VENC/game load never starves NT36672C IRQ handling */
+	if (!master->rt &&
+	    !of_find_property(pdev->dev.of_node, "mediatek,kthread-rt", NULL) &&
+	    (res->start == 0x11013000 ||
+	     of_alias_get_id(pdev->dev.of_node, "spi") == 3)) {
+		master->rt = true;
+		dev_info(&pdev->dev, "Enabling RT kthread for touch SPI3 bus\n");
+	}
+
 	mdata->base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(mdata->base)) {
 		ret = PTR_ERR(mdata->base);

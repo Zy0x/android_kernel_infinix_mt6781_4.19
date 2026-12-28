@@ -59,15 +59,15 @@ uint8_t esd_retry;
 #endif				/* #if NVT_TOUCH_ESD_PROTECT */
 
 #define NVT_FW_ALIVE_PERIOD_MS		5000
-#define NVT_FW_STUCK_CHECK_MS		2500
-#define NVT_FW_STUCK_POLL_MS		1000
-#define NVT_FW_STUCK_SENTINEL_MS	3000
+#define NVT_FW_STUCK_CHECK_MS		220
+#define NVT_FW_STUCK_POLL_MS		250
+#define NVT_FW_STUCK_SENTINEL_MS	220
 #define NVT_FW_ALIVE_RETRY_MS		500
 #define NVT_FW_ALIVE_IDLE_GUARD_MS	2000
-#define NVT_FW_ACTIVE_IRQ_GUARD_MS	2000
-#define NVT_FW_STUCK_FINGER_MS		6000
-#define NVT_FW_STUCK_XFER_MS		800
-#define NVT_FW_STUCK_FALLBACK_MS	5000
+#define NVT_FW_ACTIVE_IRQ_GUARD_MS	220
+#define NVT_FW_STUCK_FINGER_MS		1500
+#define NVT_FW_STUCK_XFER_MS		220
+#define NVT_FW_STUCK_FALLBACK_MS	1500
 
 struct nvt_ts_data *ts;
 char novatek_firmware[25] = "novatek_ts_fw.bin";
@@ -2138,6 +2138,13 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 	if (!bTouchIsAwake || READ_ONCE(nvt_display_suspended)) {
 		mutex_unlock(&ts->lock);
 		return;
+	}
+
+	last_irq = READ_ONCE(ts->last_irq_jiffies);
+	if (ts->has_active_touch &&
+	    time_before(jiffies, last_irq + msecs_to_jiffies(NVT_FW_ACTIVE_IRQ_GUARD_MS))) {
+		mutex_unlock(&ts->lock);
+		goto rearm;
 	}
 
 	/*
