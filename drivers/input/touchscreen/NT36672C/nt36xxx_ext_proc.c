@@ -21,6 +21,7 @@
 #include <linux/seq_file.h>
 #include <linux/uaccess.h>
 #include <linux/string.h>
+#include <linux/math64.h>
 
 #include "nt36xxx.h"
 
@@ -37,6 +38,7 @@
 #define NVT_EDGE_GUARD "nvt_edge_guard"
 #define NVT_IRQ_BIG_CORES "nvt_irq_big_cores"
 #define NVT_WAKEUP_GESTURE "nvt_wakeup_gesture"
+#define NVT_COMPAT_MODE "nvt_compat_mode"
 
 #define BUS_TRANSFER_LENGTH  256
 
@@ -62,6 +64,7 @@ static struct proc_dir_entry *NVT_proc_micro_gain_entry;
 static struct proc_dir_entry *NVT_proc_edge_guard_entry;
 static struct proc_dir_entry *NVT_proc_irq_big_cores_entry;
 static struct proc_dir_entry *NVT_proc_wakeup_gesture_entry;
+static struct proc_dir_entry *NVT_proc_compat_mode_entry;
 
 /*******************************************************
 Description:
@@ -572,6 +575,48 @@ static ssize_t nvt_game_mode_write(struct file *file, const char __user *buf,
 	return ret < 0 ? ret : (ssize_t)count;
 }
 
+static int nvt_compat_mode_show(struct seq_file *m, void *v)
+{
+	if (!ts || !ts->client)
+		return -ENODEV;
+	seq_printf(m, "compat=%d ext_unsup=%d fail_streak=%u pid=0x%04X fw_ver=0x%02X xy=%ux%u spi_hz=%u\n",
+		   ts->compat_mode ? 1 : 0, ts->ext_cmd_unsupported ? 1 : 0,
+		   ts->cmd_fail_streak, ts->nvt_pid, ts->fw_ver,
+		   ts->x_num, ts->y_num, ts->client->max_speed_hz);
+	return 0;
+}
+
+static int nvt_compat_mode_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nvt_compat_mode_show, NULL);
+}
+
+static ssize_t nvt_compat_mode_write(struct file *file, const char __user *buf,
+				     size_t count, loff_t *ppos)
+{
+	char kbuf[16];
+	long val = 0;
+
+	if (count == 0 || count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, buf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (kstrtol(strim(kbuf), 0, &val))
+		return -EINVAL;
+	nvt_set_compat_mode(val != 0);
+	return count;
+}
+
+static const struct file_operations nvt_compat_mode_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_compat_mode_open,
+	.read = seq_read,
+	.write = nvt_compat_mode_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 static const struct file_operations nvt_game_mode_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_game_mode_open,
@@ -683,21 +728,28 @@ static int nvt_touch_stats_show(struct seq_file *m, void *v)
 
 	mutex_lock(&ts->lock);
 	ev_addr = ts->mmap ? ts->mmap->EVENT_BUF_ADDR : 0;
-	seq_printf(m, "awake=%u pid=0x%04X fw_ver=0x%02X ev_buf=0x%05X spi_hz=%u spi_req=%u game=%d hop_fix=%d jitter=%d(0x%02X) smooth=%d(0x%02X) gain=%u eg=%u qos=%d irq_big=%d\n",
-		   bTouchIsAwake, ts->nvt_pid, ts->fw_ver, ev_addr,
-		   ts->client->max_speed_hz, ts->spi_max_hz_req,
-		   ts->game_mode_enabled ? 1 : 0, ts->hopping_fix_freq ? 1 : 0,
-		   ts->has_jitter_level ? 1 : 0, ts->jitter_level,
-		   ts->has_smooth_level ? 1 : 0, ts->smooth_level,
-		   ts->micro_gain, ts->edge_guard_px, ts->touch_qos_active ? 1 : 0,
-		   ts->irq_big_cores ? 1 : 0);
-	seq_printf(m, "irq=%llu frame=%llu spi_err=%llu csum_err=%llu dup_xy=%llu micro_move=%llu\n",
-		   ts->irq_cnt, ts->frame_cnt, ts->spi_err_cnt, ts->csum_err_cnt,
-		   ts->dup_xy_cnt, ts->micro_move_cnt);
-	seq_printf(m, "dt_us(last/min/max)=%u/%u/%u last_xy=(%u,%u) last_d=(%d,%d)\n",
-		   ts->dt_us_last,
-		   (ts->dt_us_min == U32_MAX) ? 0 : ts->dt_us_min,
-		   ts->dt_us_max, ts->last_x, ts->last_y, ts->last_dx, ts->last_dy);
+	{
+		u32 dt_avg = ts->dt_us_cnt ? (u32)div64_u64(ts->dt_us_sum, ts->dt_us_cnt) : 0;
+		u32 hz_x10 = dt_avg ? (10000000U / dt_avg) : 0;
+
+		seq_printf(m, "awake=%u pid=0x%04X fw_ver=0x%02X xy=%ux%u ev_buf=0x%05X spi_hz=%u spi_req=%u game=%d compat=%d ext_unsup=%d hop_fix=%d jitter=%d(0x%02X) smooth=%d(0x%02X) gain=%u eg=%u qos=%d irq_big=%d\n",
+			   bTouchIsAwake, ts->nvt_pid, ts->fw_ver, ts->x_num, ts->y_num, ev_addr,
+			   ts->client->max_speed_hz, ts->spi_max_hz_req,
+			   ts->game_mode_enabled ? 1 : 0, ts->compat_mode ? 1 : 0,
+			   ts->ext_cmd_unsupported ? 1 : 0, ts->hopping_fix_freq ? 1 : 0,
+			   ts->has_jitter_level ? 1 : 0, ts->jitter_level,
+			   ts->has_smooth_level ? 1 : 0, ts->smooth_level,
+			   ts->micro_gain, ts->edge_guard_px, ts->touch_qos_active ? 1 : 0,
+			   ts->irq_big_cores ? 1 : 0);
+		seq_printf(m, "irq=%llu frame=%llu spi_err=%llu csum_err=%llu dup_xy=%llu micro_move=%llu\n",
+			   ts->irq_cnt, ts->frame_cnt, ts->spi_err_cnt, ts->csum_err_cnt,
+			   ts->dup_xy_cnt, ts->micro_move_cnt);
+		seq_printf(m, "dt_us(last/avg/min/max)=%u/%u/%u/%u hz_avg=%u.%u samples=%u last_xy=(%u,%u) last_d=(%d,%d)\n",
+			   ts->dt_us_last, dt_avg,
+			   (ts->dt_us_min == U32_MAX) ? 0 : ts->dt_us_min,
+			   ts->dt_us_max, hz_x10 / 10, hz_x10 % 10, ts->dt_us_cnt,
+			   ts->last_x, ts->last_y, ts->last_dx, ts->last_dy);
+	}
 	seq_printf(m, "last_cmd=0x%02X sub=0x%02X val=0x%02X ack=0x%02X ret=%d\n",
 		   ts->last_cmd, ts->last_cmd_sub, ts->last_cmd_val,
 		   ts->last_cmd_ack, ts->last_cmd_ret);
@@ -960,6 +1012,10 @@ int32_t nvt_extra_proc_init(void)
 	if (NVT_proc_wakeup_gesture_entry == NULL)
 		NVT_ERR("create proc/%s Failed!\n", NVT_WAKEUP_GESTURE);
 
+	NVT_proc_compat_mode_entry = proc_create(NVT_COMPAT_MODE, 0664, NULL, &nvt_compat_mode_fops);
+	if (NVT_proc_compat_mode_entry == NULL)
+		NVT_ERR("create proc/%s Failed!\n", NVT_COMPAT_MODE);
+
 	return 0;
 }
 
@@ -1035,6 +1091,11 @@ void nvt_extra_proc_deinit(void)
 	if (NVT_proc_wakeup_gesture_entry != NULL) {
 		remove_proc_entry(NVT_WAKEUP_GESTURE, NULL);
 		NVT_proc_wakeup_gesture_entry = NULL;
+	}
+
+	if (NVT_proc_compat_mode_entry != NULL) {
+		remove_proc_entry(NVT_COMPAT_MODE, NULL);
+		NVT_proc_compat_mode_entry = NULL;
 	}
 }
 #endif

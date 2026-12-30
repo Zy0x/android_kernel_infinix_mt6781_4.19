@@ -1023,14 +1023,43 @@ void Boot_Update_Firmware(struct kthread_work *work)
 	ret = update_firmware_request(BOOT_UPDATE_FIRMWARE_NAME);
 	if (ret == 0) {
 		uint8_t bin_ver = *(fw_entry->data + FW_BIN_VER_OFFSET);
-		NVT_LOG("On-chip FW ver=0x%02X, binary FW ver=0x%02X\n", ts->fw_ver, bin_ver);
-		if (ts->fw_ver == bin_ver && ts->fw_ver > 0) {
-			NVT_LOG("Firmware version matches (0x%02X), skipping redundant flash update\n", ts->fw_ver);
-			update_firmware_release();
-			if (!IS_ERR_OR_NULL(bin_map)) {
-				kfree(bin_map);
-				bin_map = NULL;
-			}
+		uint8_t bin_ver_bar = *(fw_entry->data + FW_BIN_VER_BAR_OFFSET);
+		uint8_t bin_x_num = *(fw_entry->data + FW_BIN_VER_OFFSET + 2);
+		uint8_t bin_y_num = *(fw_entry->data + FW_BIN_VER_OFFSET + 3);
+		bool bin_valid = ((uint8_t)(bin_ver + bin_ver_bar) == 0xFF);
+		bool chip_healthy = (ts->fw_ver > 0 && ts->x_num > 0 && ts->y_num > 0);
+		bool geom_mismatch = (chip_healthy && bin_x_num > 0 && bin_y_num > 0 &&
+				      (bin_x_num != ts->x_num || bin_y_num != ts->y_num));
+		bool skip_flash = false;
+
+		NVT_LOG("On-chip FW ver=0x%02X (%ux%u pid=0x%04X), bin FW ver=0x%02X (%ux%u valid=%d)\n",
+			ts->fw_ver, ts->x_num, ts->y_num, ts->nvt_pid,
+			bin_ver, bin_x_num, bin_y_num, bin_valid ? 1 : 0);
+
+		if (!bin_valid) {
+			NVT_ERR("Safe FW Shield: binary checksum invalid (0x%02X+0x%02X!=0xFF), skipping flash\n",
+				bin_ver, bin_ver_bar);
+			skip_flash = true;
+		} else if (chip_healthy && ts->compat_mode) {
+			NVT_LOG("Safe FW Shield: compat_mode active, keeping healthy on-chip FW 0x%02X\n",
+				ts->fw_ver);
+			skip_flash = true;
+		} else if (geom_mismatch) {
+			NVT_LOG("Safe FW Shield: panel geometry mismatch (chip %ux%u vs bin %ux%u) — protecting OEM/3rd-party panel\n",
+				ts->x_num, ts->y_num, bin_x_num, bin_y_num);
+			skip_flash = true;
+		} else if (chip_healthy && ts->fw_ver >= bin_ver) {
+			NVT_LOG("Safe FW Shield: on-chip FW 0x%02X >= bin 0x%02X, skipping redundant/downgrade flash\n",
+				ts->fw_ver, bin_ver);
+			skip_flash = true;
+		}
+
+		update_firmware_release();
+		if (!IS_ERR_OR_NULL(bin_map)) {
+			kfree(bin_map);
+			bin_map = NULL;
+		}
+		if (skip_flash) {
 			if (ts && ts->mmap)
 				nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 			if (!nvt_is_display_suspended()) {
@@ -1039,11 +1068,6 @@ void Boot_Update_Firmware(struct kthread_work *work)
 			}
 			mutex_unlock(&ts->lock);
 			return;
-		}
-		update_firmware_release();
-		if (!IS_ERR_OR_NULL(bin_map)) {
-			kfree(bin_map);
-			bin_map = NULL;
 		}
 	}
 

@@ -378,6 +378,17 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 	if (!ts || !ts->client || !ts->mmap)
 		return -ENODEV;
 
+	if (ts->compat_mode || ts->ext_cmd_unsupported) {
+		ts->last_cmd = cmd;
+		ts->last_cmd_sub = has_subcmd ? subcmd : 0;
+		ts->last_cmd_val = has_val ? val : 0;
+		ts->last_cmd_ack = 0xFE;
+		ts->last_cmd_ret = -EOPNOTSUPP;
+		if (ack_out)
+			*ack_out = 0xFE;
+		return -EOPNOTSUPP;
+	}
+
 	if (cmd == EVENTBUFFER_HOPPING_FIX_FREQ_ON) {
 		ts->hopping_fix_freq = false;
 		ts->last_cmd = cmd;
@@ -458,6 +469,7 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 	}
 
 	if (ret == 0) {
+		ts->cmd_fail_streak = 0;
 		if (cmd == EVENTBUFFER_GAME_ON)
 			ts->game_mode_enabled = true;
 		else if (cmd == EVENTBUFFER_GAME_OFF)
@@ -474,6 +486,25 @@ int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 				ts->has_smooth_level = true;
 				ts->smooth_level = val;
 			}
+		}
+	} else if (ret == -ETIMEDOUT || ack != 0x00) {
+		if (ts->cmd_fail_streak < 255)
+			ts->cmd_fail_streak++;
+		/*
+		 * R1.265 OEM/Third-Party Capability Guard:
+		 * If a non-BOE replacement panel (pid != 0x6243) rejects extended
+		 * host commands twice in a row, auto-latch safe compatibility mode
+		 * so resume/game-mode switches stop hammering unsupported SPI cmds.
+		 */
+		if (ts->cmd_fail_streak >= 2 && ts->nvt_pid != 0x0000 &&
+		    ts->nvt_pid != 0x6243 && !ts->ext_cmd_unsupported) {
+			ts->ext_cmd_unsupported = true;
+			ts->compat_mode = true;
+			ts->game_mode_enabled = false;
+			ts->has_jitter_level = false;
+			ts->has_smooth_level = false;
+			NVT_ERR("Capability Guard: PID=0x%04X rejected cmd=0x%02X (%u fails) -> auto-enabling Touch Safe Compat Mode\n",
+				ts->nvt_pid, cmd, ts->cmd_fail_streak);
 		}
 	}
 
@@ -504,13 +535,48 @@ int32_t nvt_set_game_mode(bool enable)
 		return ret;
 
 	mutex_lock(&ts->lock);
-	if (ret == 0)
+	if (ret == 0) {
 		ts->game_mode_enabled = enable;
-	else if (!enable)
+		/* R1.265: Reset rolling polling-rate window on mode switch for clean A/B */
+		ts->dt_us_last = 0;
+		ts->dt_us_min = U32_MAX;
+		ts->dt_us_max = 0;
+		ts->dt_us_sum = 0;
+		ts->dt_us_cnt = 0;
+		ts->last_frame_kt = 0;
+	} else if (!enable) {
 		ts->game_mode_enabled = false;
+	}
 	mutex_unlock(&ts->lock);
 
 	return ret;
+}
+
+int32_t nvt_set_compat_mode(bool enable)
+{
+	if (!ts || !ts->client)
+		return -ENODEV;
+
+	mutex_lock(&ts->lock);
+	ts->compat_mode = enable;
+	if (enable) {
+		ts->game_mode_enabled = false;
+		ts->hopping_fix_freq = false;
+		ts->has_jitter_level = false;
+		ts->has_smooth_level = false;
+	} else {
+		ts->ext_cmd_unsupported = false;
+		ts->cmd_fail_streak = 0;
+	}
+	mutex_unlock(&ts->lock);
+
+	if (enable && ts->client->max_speed_hz > 4000000)
+		nvt_set_spi_speed(4000000);
+
+	NVT_LOG("Touch Safe Compatibility Mode %s (pid=0x%04X fw=0x%02X xy=%ux%u spi_hz=%u)\n",
+		enable ? "ENABLED" : "DISABLED", ts->nvt_pid, ts->fw_ver,
+		ts->x_num, ts->y_num, ts->client->max_speed_hz);
+	return 0;
 }
 
 int32_t nvt_set_spi_speed(uint32_t hz)
@@ -559,6 +625,8 @@ void nvt_reset_touch_stats(void)
 	ts->dt_us_last = 0;
 	ts->dt_us_min = U32_MAX;
 	ts->dt_us_max = 0;
+	ts->dt_us_sum = 0;
+	ts->dt_us_cnt = 0;
 	ts->last_x = 0;
 	ts->last_y = 0;
 	ts->last_dx = 0;
@@ -782,6 +850,12 @@ void nvt_reapply_touch_modes(void)
 	if (ts->spi_max_hz_req >= NVT_SPI_SPEED_MIN && ts->spi_max_hz_req <= NVT_SPI_SPEED_MAX &&
 	    ts->client->max_speed_hz != ts->spi_max_hz_req)
 		nvt_set_spi_speed(ts->spi_max_hz_req);
+
+	if (ts->compat_mode || ts->ext_cmd_unsupported) {
+		if (ts->irq_big_cores)
+			nvt_set_irq_big_cores(true);
+		return;
+	}
 
 	if (ts->game_mode_enabled)
 		nvt_set_game_mode(true);
@@ -1930,6 +2004,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 							ts->dt_us_min = dtu;
 						if (dtu > ts->dt_us_max)
 							ts->dt_us_max = dtu;
+						if (dtu >= 1500 && dtu <= 40000) {
+							ts->dt_us_sum += dtu;
+							ts->dt_us_cnt++;
+						}
 					}
 				}
 				ts->last_frame_kt = now_kt;
@@ -2250,7 +2328,11 @@ static void nvt_fw_alive_work_func(struct work_struct *work)
 					}
 					is_sentinel = (ev_ret >= 0 &&
 						       ((ev[1] == 0x43 && ev[2] == 0x62 && ev[3] == 0xFF && ev[4] == 0xFF) ||
-							(ev[1] == 0x50 && ev[2] == 0x60 && ev[3] == 0xFF && ev[4] == 0xFF)));
+							(ev[1] == 0x50 && ev[2] == 0x60 && ev[3] == 0xFF && ev[4] == 0xFF) ||
+							(ts->expected_pid != 0 &&
+							 ev[1] == (uint8_t)(ts->expected_pid & 0xFF) &&
+							 ev[2] == (uint8_t)(ts->expected_pid >> 8) &&
+							 ev[3] == 0xFF && ev[4] == 0xFF)));
 					if (ev_ret >= 0 && !is_sentinel) {
 #if POINT_DATA_CHECKSUM
 						ev_csum_ok = (POINT_DATA_LEN < POINT_DATA_CHECKSUM_LEN) ||

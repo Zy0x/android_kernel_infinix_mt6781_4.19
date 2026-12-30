@@ -826,10 +826,21 @@ static bool page_referenced_one(struct page *page, struct vm_area_struct *vma,
 			} else if (pra->protect_game_anon >= 2) {
 				struct signal_struct *sig = READ_ONCE(owner->signal);
 
-				if (sig && READ_ONCE(sig->oom_score_adj) == 0 &&
-				    get_mm_counter(vma->vm_mm, MM_ANONPAGES) >=
-					(128UL << (20 - PAGE_SHIFT)))
-					shield = true;
+				if (sig) {
+					short adj = READ_ONCE(sig->oom_score_adj);
+
+					/*
+					 * R1.265: Also shield persistent MediaProvider FUSE daemon
+					 * (adj==-700, comm=="rs.media.module") up to priority>=2 so
+					 * post-game storage open()/stat() avoids multi-second ZRAM stalls.
+					 */
+					if ((adj == 0 &&
+					     get_mm_counter(vma->vm_mm, MM_ANONPAGES) >=
+						(128UL << (20 - PAGE_SHIFT))) ||
+					    (adj == -700 &&
+					     !strncmp(owner->comm, "rs.media.module", 15)))
+						shield = true;
+				}
 			}
 		}
 		rcu_read_unlock();

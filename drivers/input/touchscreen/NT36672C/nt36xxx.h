@@ -173,6 +173,11 @@ struct nvt_ts_data {
 	u32 dt_us_last;
 	u32 dt_us_min;
 	u32 dt_us_max;
+	u64 dt_us_sum;
+	u32 dt_us_cnt;
+	bool compat_mode;
+	bool ext_cmd_unsupported;
+	u8 cmd_fail_streak;
 	uint32_t last_x;
 	uint32_t last_y;
 	int32_t last_dx;
@@ -286,6 +291,7 @@ int32_t nvt_write_addr(uint32_t addr, uint8_t data);
 int32_t nvt_send_host_cmd(uint8_t cmd, uint8_t subcmd, bool has_subcmd,
 			  uint8_t val, bool has_val, uint8_t *ack_out);
 int32_t nvt_set_game_mode(bool enable);
+int32_t nvt_set_compat_mode(bool enable);
 int32_t nvt_set_spi_speed(uint32_t hz);
 void nvt_reapply_touch_modes(void);
 void nvt_set_micro_gain(uint8_t gain);
